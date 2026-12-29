@@ -66,8 +66,8 @@ Close the server and the games before running these.
 
 The game files, WSE2 and Diplomacy 4.litdum belong to others, so they are not distributed here. `setup_dev.py`
 prepares them from the copies on your own computer: it decompiles the Workshop mod and applies the changes in
-`patches\` on top. Some launcher backgrounds and sounds are left out for the same reason; the launcher works
-without them.
+`patches\` on top. The launcher's inventory, party, face and character screens are made the same way
+(`tools/make_launcher_art.py`). Its music and one background are left out; the launcher works without them.
 
 To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

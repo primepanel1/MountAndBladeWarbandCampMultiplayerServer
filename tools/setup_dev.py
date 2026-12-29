@@ -259,6 +259,8 @@ def main() -> int:
         script(DEV / "tools" / "wor_patches.py", "apply")
     make_runtimes()
     compile_modules(args.rebuild)
+    step("Making the launcher images from the Workshop mod")
+    script(DEV / "tools" / "make_launcher_art.py")
     if not args.no_bundles:
         make_bundles()
     print("\nREADY.\n  1. server\\start_server.bat\n  2. client_a\\start_client.bat\n  3. client_b\\start_client.bat")
