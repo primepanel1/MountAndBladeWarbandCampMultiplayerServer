@@ -8,6 +8,7 @@
 !*.md
 !/.gitignore
 !/.gitattributes
+!/LICENSE
 !/requirements.txt
 !/patches/litdum_src/*.patch
 !/tools/decompcli/*

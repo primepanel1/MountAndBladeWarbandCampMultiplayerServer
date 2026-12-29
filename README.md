@@ -82,6 +82,15 @@ prepares them from the copies on your own computer: it decompiles the Workshop m
 
 To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## License
+
+Our own code is licensed under the [GNU General Public License v3.0](LICENSE): you may use, change and share it, and
+if you distribute a modified version you must share its source under the same license. Contributions are accepted
+under the same license.
+
+This does not cover work that belongs to others. Mount & Blade: Warband, WSE2, Diplomacy 4.litdum and the third-party
+parts listed below keep their own terms.
+
 ## Credits
 
 The authors of Diplomacy 4.litdum, WSE2 (K700), [cuellius/decomp](https://github.com/cuellius/decomp) (GPL-3.0;
