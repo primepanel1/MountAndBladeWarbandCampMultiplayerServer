@@ -6,7 +6,7 @@
 It holds this repository's files, a Python 3.11 with the packages we use and a
 .NET 8 runtime (for the decompiler), all taken from this PC. No game file, no
 WSE2, no Workshop mod: setup takes those from the player's own copies.
-Needs Windows, the packages of requirements.txt and the .NET 8 runtime.
+Needs Windows, the packages of installer/requirements.txt and the .NET 8 runtime.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from wor_version import VERSION  # noqa: E402
 CSC = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 PACKAGES = ("PyQt5", "PyQt5-Qt5", "PyQt5-sip", "numpy", "pillow", "bitstruct", "cryptography", "cffi", "pycparser")
 NOT_SOURCE = ("tests/", ".github/", "requirements-dev.txt", ".gitignore", ".gitattributes", "installer/Setup.cs",
-              "installer/build_installer.py", "CONTRIBUTING.md")
+              "installer/build_installer.py", "installer/requirements.txt", "CONTRIBUTING.md")
 LIB_SKIP = {"site-packages", "test", "tests", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "__pycache__",
             "pydoc_data"}
 DLL_SKIP = re.compile(r"_test|_ctypes_test|_tkinter|tcl86|tk86|xxlimited|\.cat$|\.ico$|\.pdb$|_msi", re.I)

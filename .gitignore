@@ -10,6 +10,7 @@
 !/.gitattributes
 !/LICENSE
 !/installer/Setup.cs
+!/installer/requirements.txt
 !/requirements.txt
 !/requirements-dev.txt
 !/patches/litdum_src/*.patch
