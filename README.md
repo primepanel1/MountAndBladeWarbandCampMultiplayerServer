@@ -4,6 +4,17 @@ A mod project that makes the campaign map of Mount & Blade: Warband playable tog
 the same world, lords and caravans are synchronised from the server, and battles are fought on a separate
 battle server. Work in progress.
 
+## The story behind this project
+
+I started this project in 2021. Back then I had neither the technical knowledge nor the means it needed, and over
+the years I could not bring it to a stable point.
+
+When the AI wave arrived, I picked it up again in 2025 and started new attempts. Lately, a heavy workload and my
+personal life have kept me from finishing it.
+
+Keeping it on my own computer without developing it felt like a betrayal of the Warband community. So I decided to
+share it as open source. I hope everyone will contribute to this project and that we can finish it together.
+
 ## Quick setup
 
 **Requirements** (Windows 10/11, about 35 GB of free space):
