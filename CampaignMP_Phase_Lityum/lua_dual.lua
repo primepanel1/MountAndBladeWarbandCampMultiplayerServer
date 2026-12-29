@@ -2021,6 +2021,25 @@ local function nq_alive(p)
   return p ~= nil and nq.alive[p] == nq.gen and cf("party_is_active", p)
 end
 
+-- For the scan. A party the game just made is disabled until it is adopted
+-- (script remote_player_hide_map_npcs) and a disabled party reads inactive, so
+-- nq_alive turned every new caravan, farmer and bandit away and a new world
+-- stayed empty (29.12.2026). The engine's list leaves out removed parties only.
+local function nq_exists(p)
+  if nq_alive(p) then
+    return true
+  end
+  if p == nil or nq.alive[p] ~= nq.gen then
+    return false
+  end
+  for q in game.partiesIt() do
+    if q == p then
+      return true
+    end
+  end
+  return false
+end
+
 local function nq_init()
   -- remote_player_npc_consts ran in npc_init; the registers are read once.
   if not run_script("remote_player_npc_consts") then
@@ -2113,7 +2132,7 @@ end
 
 -- One party of the local scan. Owner: publish it. Follower: hide strangers.
 local function nq_scan_one(p, owner)
-  if not nq_alive(p) then
+  if not nq_exists(p) then
     return -- removed since the id list was made
   end
   if p <= nq.spe then
