@@ -1,0 +1,74 @@
+"""Checks on the files themselves: syntax, patches, nothing private."""
+import re
+import subprocess
+
+import pytest
+from conftest import DEV
+
+
+def tracked(*patterns: str) -> list[str]:
+    # also files not yet added, so a problem shows before the commit
+    out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", *patterns],
+                         cwd=DEV, capture_output=True, check=True).stdout.decode()
+    return sorted(f for f in out.split("\0") if f and (DEV / f).is_file())
+
+
+def test_python_syntax():
+    bad = []
+    for f in tracked("*.py"):
+        try:
+            compile((DEV / f).read_bytes(), f, "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            bad.append("%s:%s %s" % (f, exc.lineno, exc.msg))
+    assert not bad
+
+
+def test_lua_syntax():
+    """With LuaJIT, the Lua of the game (so its limits, like 200 locals, count)."""
+    lua = pytest.importorskip("lupa.luajit21").LuaRuntime(encoding=None)
+    load = lua.eval("function(s, name) local f, err = loadstring(s, name); return err end")
+    files = tracked("*.lua")
+    assert files
+    bad = [err.decode(errors="replace") for f in files
+           if (err := load((DEV / f).read_bytes(), b"@" + f.encode()))]
+    assert not bad
+
+
+def test_patches_are_well_formed():
+    patches = tracked("patches/*.patch")
+    assert patches
+    for f in patches:
+        r = subprocess.run(["git", "apply", "--numstat", "-p1", "-"], cwd=DEV,
+                           input=(DEV / f).read_bytes(), capture_output=True)
+        assert r.returncode == 0, "%s: %s" % (f, r.stderr.decode(errors="replace"))
+        names = [ln.split("\t")[2] for ln in r.stdout.decode().splitlines()]
+        assert names == [f.rsplit("/", 1)[1][:-len(".patch")]], f
+
+
+PRIVATE = {
+    "private IP address": rb"\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b",
+    "Windows user folder": rb"[A-Za-z]:[\\/]+Users[\\/]+(?!Public\b|<|%|you\b|name\b)\w+",
+    "Steam ID": rb"\b7656119\d{10}\b|\bSTEAM_[01]:[01]:\d+",
+    "e-mail address": rb"\b[\w.+-]+@(?!users\.noreply\.)[\w-]+\.(?:com|net|org|io|dev)\b",
+    "secret key": rb"\bgh[pousr]_\w{30,}|\bgithub_pat_\w{20,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+}
+ALLOWED = {("LAUNCHER_PRIME/mount_launcher/views/settings_page.py", b"192.168.1.50")}   # example text
+
+
+def test_nothing_private():
+    found = []
+    for f in tracked():
+        if f == "tests/test_repo.py":
+            continue
+        data = (DEV / f).read_bytes()
+        for what, pattern in PRIVATE.items():
+            for m in re.finditer(pattern, data):
+                if (f, m.group()) not in ALLOWED:
+                    found.append("%s: %s (%s)" % (f, what, m.group().decode(errors="replace")))
+    assert not found
+
+
+def test_no_game_or_personal_files():
+    bad = re.compile(r"\.(dds|brf|sco|sav|dat|log|dmp|ogg|mp3|wav)$|(^|/)runtime/|^LAUNCHER_PRIME/save/"
+                     r"|launcher_server\.json$|world_state\.json$|LAUNCHER_PRIME/config\.json$", re.I)
+    assert not [f for f in tracked() if bad.search(f)]

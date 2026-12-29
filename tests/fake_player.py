@@ -1,0 +1,109 @@
+"""A player without the game: speaks the link protocol like start_net_link.py.
+
+Sends its state ten times a second, acknowledges events and rebuilds nothing:
+the raw lines are kept in .lines for the tests to look at.
+"""
+from __future__ import annotations
+
+import socket
+import threading
+import time
+
+
+def wait_for(cond, timeout: float = 5.0, what: str = "condition"):
+    """Poll cond() until it is true; fail with a readable message."""
+    end = time.time() + timeout
+    while time.time() < end:
+        got = cond()
+        if got:
+            return got
+        time.sleep(0.02)
+    raise AssertionError("timed out waiting for " + what)
+
+
+class FakePlayer:
+    def __init__(self, port: int, slot: int, x: int = 0, y: int = 0, n: int = 10,
+                 hours: int = 10, ack: bool = True, live: bool = True) -> None:
+        self.slot, self.x, self.y, self.n, self.hours = slot, x, y, n, hours
+        self.ack = ack
+        self.live = live              # False: connected, but the game sends no state
+        self.lines: list[str] = []
+        self.events: list[tuple[str, str, str]] = []   # every delivery: (id, type, data)
+        self._next = 1
+        self._open = True
+        self._lock = threading.Lock()
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.sock.settimeout(0.2)
+        self.send("HELLO|%d|1" % slot)
+        self.send("HB|50|1")
+        for loop in (self._read, self._tick):
+            threading.Thread(target=loop, daemon=True).start()
+
+    def send(self, line: str) -> None:
+        with self._lock:
+            self.sock.sendall((line + "\n").encode())
+
+    def event(self, kind: str, data: str = "", eid: str | None = None) -> str:
+        if eid is None:
+            eid, self._next = "c%d" % self._next, self._next + 1
+        self.send("EV|%s|%s|%s" % (eid, kind, data))
+        return eid
+
+    def table(self, tag: str, epoch: int, rows: str) -> None:
+        self.send("%s|%d|0|%s" % (tag, epoch, rows))
+
+    def got(self, tag: str) -> list[str]:
+        return [ln for ln in list(self.lines) if ln.split("|", 1)[0] == tag]
+
+    def wait_line(self, tag: str, match=lambda ln: True, timeout: float = 5.0) -> str:
+        return wait_for(lambda: next((ln for ln in reversed(self.got(tag)) if match(ln)), None),
+                        timeout, "%s line on slot %d" % (tag, self.slot))
+
+    def wait_event(self, kind: str, timeout: float = 5.0) -> str:
+        """Data of the first event of this type."""
+        ev = wait_for(lambda: next((e for e in list(self.events) if e[1] == kind), None),
+                      timeout, "%s event on slot %d" % (kind, self.slot))
+        return ev[2]
+
+    def wait_owner(self, slot: int, timeout: float = 5.0) -> int:
+        """Wait until this slot simulates the world; returns the epoch."""
+        ln = self.wait_line("OWN", lambda s: s.split("|")[2] == str(slot), timeout)
+        return int(ln.split("|")[1])
+
+    def _tick(self) -> None:
+        while self._open:
+            if self.live:
+                try:
+                    self.send("ST|%d|%d|%d|%d|0|0" % (self.x, self.y, self.n, self.hours))
+                except OSError:
+                    return
+            time.sleep(0.1)
+
+    def _read(self) -> None:
+        buf = b""
+        while self._open:
+            try:
+                chunk = self.sock.recv(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if not chunk:
+                return
+            buf += chunk
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                line = raw.decode()
+                if line.startswith("EV|"):
+                    _, eid, kind, data = line.split("|", 3)
+                    self.events.append((eid, kind, data))
+                    if self.ack:
+                        try:
+                            self.send("EA|" + eid)
+                        except OSError:
+                            return
+                self.lines.append(line)
+
+    def close(self) -> None:
+        self._open = False
+        self.sock.close()
