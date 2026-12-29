@@ -377,6 +377,7 @@ def build_server(out: Path, cp: Copier) -> None:
             "campaign_state.txt",
             "wor_layout.py",
             "wor_embed.py",
+            "install_paths.py",
             "console_tile.py",
         ),
     )
@@ -517,332 +518,6 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
 # entry-point files written into the bundles
 # --------------------------------------------------------------------------- #
 
-SERVER_BAT = r"""@echo off
-title WoR SERVER
-cd /d "%~dp0"
-py -3 start_server.py %*
-if errorlevel 1 pause
-"""
-
-CLIENT_BAT = r"""@echo off
-title WoR CLIENT
-cd /d "%~dp0"
-py -3 start_client.py %*
-if errorlevel 1 pause
-"""
-
-CLIENT_PY = r'''#!/usr/bin/env python3
-"""Pin this bundle as the game root, sync server addresses, open the launcher.
-
-Without this bootstrap the launcher's find_warband_exe() can fall back to the
-Steam registry and drive a completely different install, which is exactly what
-breaks a portable copy.
-"""
-
-from __future__ import annotations
-
-import json
-import runpy
-import sys
-from pathlib import Path
-
-HERE = Path(__file__).resolve().parent
-LAUNCHER = HERE / "LAUNCHER_PRIME"
-LIT = HERE / "CampaignMP_Phase_Lityum"
-
-SERVER_KEYS = (
-    "controller_host",
-    "controller_port",
-    "controller_alt_ports",
-    "battle_host",
-    "battle_port",
-    "location_host",
-    "location_port",
-    "ipc_host",
-    "ipc_port",
-)
-
-
-def read_json(path: Path) -> dict:
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def main() -> int:
-    launcher_py = LAUNCHER / "launcher.py"
-    if not launcher_py.is_file():
-        print("launcher.py missing at %s" % launcher_py)
-        return 1
-
-    bundle_cfg = read_json(HERE / "config.json")
-
-    # 1) Pin the game root to this bundle so warband_exe.parent == bundle root,
-    #    and mark this install as a client so HARITAYA CIK joins the dedicated
-    #    server instead of starting its own controller + Location Manager.
-    exe = HERE / "mb_warband.exe"
-    lp_cfg_path = LAUNCHER / "config.json"
-    lp_cfg = read_json(lp_cfg_path)
-    wanted = {"client_mode": True}
-    if exe.is_file():
-        wanted["game_executable"] = str(exe)
-    # Editing config.json at the bundle root has to be enough, so mirror the
-    # identity keys into the launcher config that _launch_prefs() reads.
-    if str(bundle_cfg.get("player_name") or "").strip():
-        wanted["player_name"] = str(bundle_cfg["player_name"]).strip()
-    if any(lp_cfg.get(k) != v for k, v in wanted.items()):
-        lp_cfg.update(wanted)
-        try:
-            lp_cfg_path.write_text(json.dumps(lp_cfg, indent=2), encoding="utf-8")
-            print("client mode on; game root pinned: %s" % exe)
-        except OSError as exc:
-            print("WARN could not write launcher config: %s" % exc)
-    if not exe.is_file():
-        print("WARN mb_warband.exe missing at bundle root; launcher may pick the")
-        print("     Steam install instead. Set game_executable in config.json.")
-
-    # 2) Push server addresses into the file the phase scripts actually read.
-    seeded = {k: bundle_cfg[k] for k in SERVER_KEYS if k in bundle_cfg}
-    if seeded:
-        target = LIT / "launcher_server.json"
-        seeded = {**read_json(target), **seeded}      # keeps the player number of the last login
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(json.dumps(seeded, indent=2), encoding="utf-8")
-            print("server: controller=%s:%s  battle=%s:%s  location=%s:%s"
-                  % (seeded.get("controller_host"), seeded.get("controller_port"),
-                     seeded.get("battle_host"), seeded.get("battle_port"),
-                     seeded.get("location_host"), seeded.get("location_port")))
-        except OSError as exc:
-            print("WARN could not write launcher_server.json: %s" % exc)
-
-    # 3) Run the launcher in-process so its relative imports resolve.
-    sys.path.insert(0, str(LAUNCHER))
-    runpy.run_path(str(launcher_py), run_name="__main__")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-'''
-
-SERVER_PY = r'''#!/usr/bin/env python3
-"""Start every War Of Realms server process, each in its own console.
-
-This bundle root behaves like a Warband install root, so the phase scripts
-resolve their siblings without any path juggling.
-
-  start_server.bat              start everything
-  py -3 start_server.py --check  only report config / ports
-"""
-
-from __future__ import annotations
-
-import argparse
-import json
-import socket
-import subprocess
-import sys
-import time
-from pathlib import Path
-
-HERE = Path(__file__).resolve().parent
-LIT = HERE / "CampaignMP_Phase_Lityum"
-P11 = HERE / "CampaignMP_Phase11"
-CONFIG = HERE / "config.json"
-
-NEW_CONSOLE = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
-
-
-def load_config() -> dict:
-    defaults = {
-        "bind_host": "0.0.0.0",
-        "controller_port": 27100,
-        "controller_alt_ports": "8080,80",
-        "battle_port": 7248,
-        "location_base_port": 7250,
-        "ipc_port": 8765,
-    }
-    if CONFIG.is_file():
-        try:
-            defaults.update(json.loads(CONFIG.read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError) as exc:
-            print("config.json unreadable (%s), using defaults" % exc)
-    return defaults
-
-
-def lan_ipv4() -> str:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
-    finally:
-        sock.close()
-
-
-def spawn(title: str, script: Path, cwd: Path) -> subprocess.Popen | None:
-    if not script.is_file():
-        print("  !! MISSING %s" % script)
-        print("     (this console will not start)")
-        return None
-    print("  start %-26s %s" % (title, script.name))
-    if sys.platform == "win32":
-        # Trailing pause: without it a crashing child closes its console
-        # instantly and the traceback is lost.
-        line = 'cmd /c title %s & "%s" "%s" & echo. & echo [%s] exited & pause' % (
-            title,
-            sys.executable,
-            script,
-            title,
-        )
-        return subprocess.Popen(line, cwd=str(cwd), creationflags=NEW_CONSOLE)
-    return subprocess.Popen([sys.executable, str(script)], cwd=str(cwd))
-
-
-def wait_ipc(port: int, timeout: float) -> bool:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1.0):
-                return True
-        except OSError:
-            time.sleep(0.5)
-    return False
-
-
-def publish_addresses(cfg: dict, ip: str) -> None:
-    """Advertise a reachable address instead of loopback."""
-    payload = {
-        "controller_host": ip,
-        "controller_port": int(cfg["controller_port"]),
-        "controller_alt_ports": str(cfg["controller_alt_ports"]),
-        "battle_host": ip,
-        "battle_port": int(cfg["battle_port"]),
-        "location_host": ip,
-        "location_port": int(cfg["location_base_port"]),
-        "ipc_host": ip,
-        "ipc_port": int(cfg["ipc_port"]),
-    }
-    target = LIT / "launcher_server.json"
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        print("  launcher_server.json -> %s" % ip)
-    except OSError as exc:
-        print("  WARN could not write launcher_server.json: %s" % exc)
-
-
-def ensure_litdum_battle_junction() -> None:
-    if sys.platform != "win32":
-        return
-    lit_mod = LIT / "runtime" / "Modules" / "LitdumBattle"
-    p8_mod = HERE / "CampaignMP_Phase8" / "runtime" / "Modules" / "LitdumBattle"
-    if not lit_mod.is_dir():
-        return
-    if p8_mod.exists():
-        rc = subprocess.call(
-            ["cmd", "/c", "fsutil", "reparsepoint", "query", str(p8_mod)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        if rc == 0:
-            return
-    if p8_mod.exists() and p8_mod.is_dir():
-        import shutil
-        shutil.rmtree(p8_mod)
-    rc = subprocess.call(["cmd", "/c", "mklink", "/J", str(p8_mod), str(lit_mod)])
-    if rc == 0:
-        print("  LitdumBattle junction: Phase8 -> Lityum")
-    else:
-        print("  WARN LitdumBattle junction failed — see README")
-
-
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--check", action="store_true", help="report config, start nothing")
-    args = ap.parse_args()
-
-    cfg = load_config()
-    ip = lan_ipv4()
-
-    print("=" * 58)
-    print("WoR SERVER")
-    print("bundle  %s" % HERE)
-    print("LAN IP  %s" % ip)
-    print("=" * 58)
-    print("HTTP controller   %s:%s (alt %s)"
-          % (ip, cfg["controller_port"], cfg["controller_alt_ports"]))
-    print("Battle servers    UDP %s, then counting down (one per battle)" % cfg["battle_port"])
-    print("Location servers  UDP %s+" % cfg["location_base_port"])
-    print("Manager IPC       TCP %s" % cfg["ipc_port"])
-    print()
-
-    if args.check:
-        return 0
-
-    publish_addresses(cfg, ip)
-    ensure_litdum_battle_junction()
-    print("Starting consoles...")
-    children: dict[str, subprocess.Popen] = {}
-    ctrl = spawn("HTTP controller", LIT / "external_controller" / "controller.py",
-                 LIT / "external_controller")
-    if ctrl:
-        children["HTTP controller"] = ctrl
-    time.sleep(2.0)
-    mgr = spawn("Location manager", P11 / "start_location_manager.py", P11)
-    if mgr:
-        children["Location manager"] = mgr
-    time.sleep(1.0)
-    battle = spawn("Battle daemon", LIT / "start_battle_daemon.py", LIT)
-    if battle:
-        children["Battle daemon"] = battle
-
-    print()
-    if ctrl and wait_ipc(int(cfg["controller_port"]), 20.0):
-        print("  HTTP controller answering on %s" % cfg["controller_port"])
-    elif ctrl:
-        print("  WARN controller not answering on %s -- see its console"
-              % cfg["controller_port"])
-    if mgr and wait_ipc(int(cfg["ipc_port"]), 40.0):
-        print("  Location manager IPC OK")
-    elif mgr:
-        print("  WARN manager IPC not answering on %s -- see its console"
-              % cfg["ipc_port"])
-
-    print()
-    print("=" * 58)
-    if len(children) >= 2:
-        print("SERVER LIVE")
-    else:
-        print("SERVER PARTIALLY UP (%d/3 consoles)" % len(children))
-    print("Clients should point controller_host at %s" % ip)
-    print("Battle dedicated runs from boot (Battle daemon console). Accept starts a round.")
-    print("=" * 58)
-    print()
-    print("Watching consoles. Ctrl+C closes this window only.")
-    try:
-        while children:
-            time.sleep(2.0)
-            for name in [n for n, p in children.items() if p.poll() is not None]:
-                print("  !! %s console exited (code %s)" % (name, children[name].returncode))
-                children.pop(name)
-        print("All consoles have exited.")
-    except KeyboardInterrupt:
-        print("Detached. The other consoles keep running.")
-    input("Press Enter to close this window...")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-'''
-
 SERVER_README = """WoR SERVER bundle
 =================
 
@@ -938,14 +613,12 @@ reach the menu before starting the second.
 
 
 def copy_entry_overlay(out: Path, kind: str) -> None:
-    """Console Hub start scripts (bundle_entry/<kind>) over the classic ones."""
+    """The start scripts (bundle_entry/<kind>)."""
     for src in sorted((DEV / "bundle_entry" / kind).glob("*.*")):
         shutil.copy2(src, out / src.name)
 
 
 def write_server_entry(out: Path) -> None:
-    (out / "start_server.bat").write_text(SERVER_BAT, encoding="ascii")
-    (out / "start_server.py").write_text(SERVER_PY, encoding="utf-8")
     (out / "README.txt").write_text(SERVER_README, encoding="utf-8")
     cfg = {
         "bind_host": "0.0.0.0",
@@ -956,12 +629,10 @@ def write_server_entry(out: Path) -> None:
         "ipc_port": 8765,
     }
     (out / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-    print("  wrote start_server.bat / start_server.py / config.json / README.txt")
+    print("  wrote config.json / README.txt")
 
 
 def write_client_entry(out: Path, copy: int = 0) -> None:
-    (out / "start_client.bat").write_text(CLIENT_BAT, encoding="ascii")
-    (out / "start_client.py").write_text(CLIENT_PY, encoding="utf-8")
     (out / "README.txt").write_text(CLIENT_README, encoding="utf-8")
     cfg_path = out / "config.json"
     cfg: dict = {}
@@ -1016,7 +687,7 @@ def write_client_entry(out: Path, copy: int = 0) -> None:
     lit_cfg.parent.mkdir(parents=True, exist_ok=True)
     lit_cfg.write_text(json.dumps(seeded, indent=2), encoding="utf-8")
     (lit_cfg.parent / "client_copy.txt").write_text("%d\n" % copy, encoding="ascii")
-    print("  wrote start_client.bat / config.json / launcher_server.json / README.txt")
+    print("  wrote config.json / launcher_server.json / README.txt")
 
 
 # --------------------------------------------------------------------------- #

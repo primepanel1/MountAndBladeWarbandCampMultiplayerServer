@@ -63,6 +63,7 @@ import store as store_mod
 import wor_tls
 from protocol import HOST_SLOT, PLAYER_SLOTS
 from store import Denied
+from wor_version import VERSION, misfit
 
 LINK_PORT_OFFSET = 1          # link port = HTTP port + 1
 PROTO = 3
@@ -182,8 +183,10 @@ class Gate:
             mode, name = str(req.get("mode")), str(req.get("name", ""))[:64]
         except (ValueError, AttributeError):
             raise Denied("bad_request", "not a login") from None
-        if req.get("proto") != PROTO:
-            raise Denied("old_client", "client and server have different versions")
+        theirs = str(req.get("version", ""))[:20]
+        wrong = misfit(theirs) or ("old_client" if req.get("proto") != PROTO else "")
+        if wrong:
+            raise Denied(wrong, "client %s, server %s" % (theirs or "without a version", VERSION))
         out = {"purpose": "game" if req.get("purpose") == "game" else "login", "token": ""}
         if mode == "host":
             if not ip.startswith("127.") or not hmac.compare_digest(

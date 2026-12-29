@@ -47,6 +47,10 @@ def test_password_login_gives_a_session_that_works(server):
     ({"mode": "register", "name": "Clara", "password": PASSWORD, "invite": "AAAA-BBBB-CCCC-DDDD"}, "bad_invite"),
     ({"mode": "admin"}, "bad_request"),
     ({"mode": "login", "name": "Anna", "password": PASSWORD, "proto": 1}, "old_client"),
+    ({"mode": "login", "name": "Anna", "password": PASSWORD, "version": ""}, "old_client"),
+    ({"mode": "login", "name": "Anna", "password": PASSWORD, "version": "0.4.9"}, "old_client"),
+    ({"mode": "login", "name": "Anna", "password": PASSWORD, "version": "999.0.0"}, "old_server"),
+    ({"mode": "session", "token": "made-up", "version": "x" * 500}, "old_client"),
 ])
 def test_refused_logins(server, auth, code):
     assert denied(log_in(server.link_port, purpose="game", **auth)) == code

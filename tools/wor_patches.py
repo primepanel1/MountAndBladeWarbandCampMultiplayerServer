@@ -99,24 +99,52 @@ def check() -> int:
     return 1 if stale else 0
 
 
+HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
+
+
+def patched(old: bytes, patch: bytes) -> bytes:
+    """old with a patch made by diff() applied. ValueError if it does not fit
+    exactly. (Not `git apply`: players who install the mod have no git.)"""
+    src, out, at = old.splitlines(keepends=True), [], 0
+    lines = patch.splitlines(keepends=True)
+    i = next((k for k, ln in enumerate(lines) if ln.startswith(b"@@")), len(lines))
+    while i < len(lines):
+        m = HUNK.match(lines[i])
+        if not m:
+            raise ValueError("line %d of the patch is not a hunk" % (i + 1))
+        left = int(m[2] or 1)
+        start = int(m[1]) - (1 if left else 0)
+        out += src[at:start]
+        at, i = start, i + 1
+        while i < len(lines) and not lines[i].startswith(b"@@"):
+            kind, text = lines[i][:1], lines[i][1:]
+            if i + 1 < len(lines) and lines[i + 1].startswith(b"\\"):      # no newline at the end of the file
+                text = text[:-1]
+            if kind in (b" ", b"-"):
+                if at >= len(src) or src[at] != text:
+                    raise ValueError("line %d is not what it was" % (at + 1))
+                at += 1
+            if kind in (b" ", b"+"):
+                out.append(text)
+            i += 1
+    return b"".join(out + src[at:])
+
+
 def apply(force: bool = False) -> int:
     need_base()
     SRC.mkdir(parents=True, exist_ok=True)
     if not force and (SRC / "module_scripts.py").is_file() and check():
         sys.exit("litdum_src has changes that are not in patches/. Export them first, "
                  "or use --force to throw them away.")
-    with tempfile.TemporaryDirectory() as td:
-        for p in BASE.iterdir():
-            Path(td, p.name).write_bytes(lf(p.read_bytes()))
-        for p in sorted(PATCHES.glob("*.patch")):
-            r = subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "-p1",
-                                "--whitespace=nowarn", "-"],
-                               cwd=td, input=lf(p.read_bytes()), capture_output=True)
-            if r.returncode:
-                sys.exit("%s does not apply. The Workshop mod or a header was probably updated.\n%s"
-                         % (p.name, r.stderr.decode(errors="replace")))
-        for p in Path(td).iterdir():
-            (SRC / p.name).write_bytes(p.read_bytes())
+    files = {p.name: lf(p.read_bytes()) for p in BASE.iterdir()}
+    for p in sorted(PATCHES.glob("*.patch")):
+        name = p.name[:-len(".patch")]
+        try:
+            files[name] = patched(files[name], lf(p.read_bytes()))
+        except (KeyError, ValueError) as exc:
+            sys.exit("%s does not apply. The Workshop mod or a header was probably updated.\n%s" % (p.name, exc))
+    for name, data in files.items():
+        (SRC / name).write_bytes(data)
     print("litdum_src ready")
     return 0
 

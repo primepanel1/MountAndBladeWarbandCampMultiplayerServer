@@ -9,13 +9,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WARBAND = HERE.parent
 P7_RT = WARBAND / "CampaignMP_Phase7" / "runtime"
-# Same Steam library as this install; the default Steam path otherwise.
-WORKSHOP = Path(__file__).resolve().parent.joinpath(
-    "../../../../workshop/content/48700/1518700104").resolve()
-if not WORKSHOP.is_dir():
-    WORKSHOP = Path(
-        r"C:\Program Files (x86)\Steam\steamapps\workshop\content\48700\1518700104"
-    )
+from install_paths import workshop_dir  # noqa: E402
+
+WORKSHOP = workshop_dir()
 MOD = "Diplomacy_4.litdum"
 
 

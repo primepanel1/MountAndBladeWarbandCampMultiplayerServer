@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -20,22 +21,29 @@ import zipfile
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent
-GAME = DEV.parent
 LIT = DEV / "CampaignMP_Phase_Lityum"
+sys.path[:0] = [str(LIT), str(DEV / "tools")]
+import install_paths  # noqa: E402
+import ms_headers  # noqa: E402
+
+GAME = install_paths.game_dir()
+WORKSHOP = install_paths.workshop_dir()
 P7, P8, P10 = (DEV / ("CampaignMP_Phase%d" % n) for n in (7, 8, 10))
 DIST = DEV / "CampaignMP_WSE2_PoC" / "wse2_dist"
 SDK = DIST / "WSE2 SDK"
 UPSTREAM = DEV / "_upstream"
 BASE = UPSTREAM / "base"
-WORKSHOP = (GAME / ".." / ".." / "workshop" / "content" / "48700" / "1518700104").resolve()
 
 WSE2_SHA256 = "2fca0da4928e97ac241ea15d6667155823995fb774ee977907387c6242ed05da"
-HEADERS_URL = "https://github.com/diegoami/diplomacy-plus-for-warband.git"
-HEADERS_COMMIT = "8b7118a10444f11a8808b77f3ddf5097fd1fa656"
-HEADERS_DIR = "Module_system 1.165"
+DOTNET = DEV / "dotnet"       # an installed copy brings its own
 
 ENGINE_DIRS = ("Data", "DirectX", "GLShaders", "GLShadersOptimized", "Skins", "Sounds",
                "Textures", "TexturesHD", "music", "languages")
+# The client swaps these pictures while the game starts. An installed copy must
+# not do that in the Steam folder, so its texture folders are its own: links
+# to the game's files, and real copies of these.
+SWAPPED = ("loadscreen.dds", "loadscreen2.dds", "warrider_logo.dds")
+OWN_ENGINE_DIRS = ("Textures", "TexturesHD")
 WSE2_FILES = ("mb_warband_wse2.exe", "mb_warband_wse2_dedicated.exe", "wse2_launcher.exe",
               "fmodex64.dll", "fmodex_wse2.dll", "lua51.dll", "lua5164.dll", "msvcr120.dll",
               "steam_api64.dll", "steam_api_wse2.dll", "steam_appid.txt", "postFX.fx",
@@ -67,6 +75,8 @@ def works(*args) -> bool:
 
 
 def has_dotnet8() -> bool:
+    if DOTNET.is_dir():
+        return True
     try:
         out = subprocess.run(["dotnet", "--list-runtimes"], capture_output=True, text=True).stdout
     except OSError:
@@ -76,19 +86,17 @@ def has_dotnet8() -> bool:
 
 def problems(zip_path: Path | None) -> list[str]:
     out = []
-    if DEV.name.lower() != "dev" or not (GAME / "mb_warband.exe").is_file():
+    if not (GAME / "mb_warband.exe").is_file():
         out.append("Clone the repo as 'dev' inside the 'MountBlade Warband' folder "
                    "(next to mb_warband.exe). Now it is in %s" % DEV)
     if not (WORKSHOP / "scripts.txt").is_file():
         out.append("Subscribe to Workshop item 1518700104 (Diplomacy 4.litdum) and let Steam download it: "
                    "https://steamcommunity.com/sharedfiles/filedetails/?id=1518700104")
-    if not works("py", "-2", "-c", "1"):
-        out.append("Python 2.7 is missing (the Module System needs it; 'py -2' must work)")
-    if not works("git", "--version"):
-        out.append("git is missing")
+    if sys.version_info >= (3, 13):
+        out.append("Use Python 3.11 or 3.12 (the module compiler needs lib2to3, which 3.13 no longer has)")
     if not (BASE / "module_scripts.py").is_file() and not has_dotnet8():
         out.append(".NET 8 runtime is missing (x64)")
-    missing = [m for m in ("PyQt5", "bitstruct", "PIL", "numpy")
+    missing = [m for m in ("PyQt5", "bitstruct", "PIL", "numpy", "cryptography")
                if not works(sys.executable, "-c", "import " + m)]
     if missing:
         out.append("Python packages missing (%s): py -3 -m pip install -r requirements.txt" % ", ".join(missing))
@@ -98,11 +106,15 @@ def problems(zip_path: Path | None) -> list[str]:
     return out
 
 
-def unpack_wse2(zip_path: Path | None) -> None:
+def unpack_wse2(zip_path: Path | None, strict: bool = False) -> None:
     if (DIST / "mb_warband_wse2.exe").is_file():
         return
     step("Unpacking WSE2")
+    if not zip_path or not zip_path.is_file():
+        sys.exit("WSE2.zip is needed")
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+    if digest != WSE2_SHA256 and strict:
+        sys.exit("This is not WSE2 1.1.5.0. The game only works with exactly this version.")
     if digest != WSE2_SHA256:
         print("WARNING: not the WSE2.zip this project was tested with (1.1.5.0).\n"
               "  expected %s\n  got      %s" % (WSE2_SHA256, digest))
@@ -123,23 +135,25 @@ def make_base() -> None:
     if (BASE / "module_scripts.py").is_file():
         return
     step("Decompiling the Workshop mod")
-    repo = UPSTREAM / "module_system"
-    if not (repo / ".git").is_dir():
-        run("git", "init", "-q", repo)
-    run("git", "-C", repo, "fetch", "-q", "--depth", "1", HEADERS_URL, HEADERS_COMMIT)
     tmp = UPSTREAM / "base_tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    names = subprocess.run(["git", "-C", str(repo), "ls-tree", "--name-only", HEADERS_COMMIT + ":" + HEADERS_DIR],
-                           capture_output=True, text=True, check=True).stdout.split("\n")
-    for name in names:
-        if name.startswith(("header_", "process_")) and name.endswith(".py"):
-            data = subprocess.run(["git", "-C", str(repo), "show", "%s:%s/%s" % (HEADERS_COMMIT, HEADERS_DIR, name)],
-                                  capture_output=True, check=True).stdout
-            (tmp / name).write_bytes(data)
+    ms_headers.fetch(tmp)
     for src in SDK.glob("header_*_addon.py"):
         shutil.copyfile(src, tmp / src.name)
-    run(DEV / "tools" / "decompcli" / "DecompCli.exe", WORKSHOP, tmp)
+    if DOTNET.is_dir():
+        os.environ["DOTNET_ROOT"] = str(DOTNET)
+    # From a copy: the decompiler wants every file for itself and fails when the
+    # game, a virus scanner or another setup has one open.
+    mod = UPSTREAM / "mod_tmp"
+    shutil.rmtree(mod, ignore_errors=True)
+    (mod / "Data").mkdir(parents=True)
+    for src in WORKSHOP.glob("*.txt"):
+        shutil.copyfile(src, mod / src.name)
+    for src in (WORKSHOP / "Data").glob("*.txt"):
+        shutil.copyfile(src, mod / "Data" / src.name)
+    run(DEV / "tools" / "decompcli" / "DecompCli.exe", mod, tmp)
+    shutil.rmtree(mod, ignore_errors=True)
     if not (tmp / "module_scripts.py").is_file():
         sys.exit("The decompiler wrote nothing")
     tmp.rename(BASE)
@@ -165,6 +179,36 @@ def link(dst: Path, src: Path) -> None:
         subprocess.run(["cmd", "/c", "mklink", "/J", str(dst), str(src)], check=True, stdout=subprocess.DEVNULL)
 
 
+def share_tree(src: Path, dst: Path, own=()) -> None:
+    """dst gets every file of src without using space (hard links), or as a
+    copy on another drive. Files named in own are always copies: they may be
+    written to, and that must not reach src."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        to = dst / item.name
+        if item.is_dir():
+            share_tree(item, to, own)
+            continue
+        if to.is_file():
+            if item.name.lower() in own or to.stat().st_size == item.stat().st_size:
+                continue
+            to.unlink()
+        try:
+            if item.name.lower() in own:
+                raise OSError
+            os.link(item, to)
+        except OSError:
+            shutil.copy2(item, to)
+
+
+def engine_dir(name: str) -> Path:
+    if name not in OWN_ENGINE_DIRS or not install_paths.installed():
+        return GAME / name
+    if (GAME / name).is_dir():
+        share_tree(GAME / name, DEV / "engine" / name, SWAPPED)
+    return DEV / "engine" / name
+
+
 def make_runtime(rt: Path, private_server: bool) -> None:
     rt.mkdir(parents=True, exist_ok=True)
     for folder, names in ((DIST, WSE2_FILES), (GAME, GAME_FILES)):
@@ -178,7 +222,7 @@ def make_runtime(rt: Path, private_server: bool) -> None:
         cfg = cfg.replace("bHttpServerQueries=true", "bHttpServerQueries=false")
     (rt / "server_config.ini").write_text(cfg, encoding="utf-8")
     for name in ENGINE_DIRS:
-        link(rt / name, GAME / name)
+        link(rt / name, engine_dir(name))
 
 
 def make_runtimes() -> None:
@@ -188,7 +232,7 @@ def make_runtimes() -> None:
     for phase in (P7, P8):  # own copy: WSE2 adds a file the game does not have
         common = phase / "runtime" / "CommonRes"
         if not common.is_dir():
-            shutil.copytree(GAME / "CommonRes", common)
+            share_tree(GAME / "CommonRes", common)
         shutil.copy2(DIST / "CommonRes" / "core_physics_materials.brf", common)
         sys.path.append(str(P7))
         from server_passwords import fill

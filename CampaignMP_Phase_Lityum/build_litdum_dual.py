@@ -12,13 +12,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MS = ROOT / "litdum_src"
-# Same Steam library as this install; the default Steam path otherwise.
-WORKSHOP = Path(__file__).resolve().parent.joinpath(
-    "../../../../workshop/content/48700/1518700104").resolve()
-if not WORKSHOP.is_dir():
-    WORKSHOP = Path(
-        r"C:\Program Files (x86)\Steam\steamapps\workshop\content\48700\1518700104"
-    )
+from install_paths import workshop_dir  # noqa: E402
+
+sys.path.insert(0, str(ROOT.parent / "tools"))
+import ms_compile  # noqa: E402
+
+WORKSHOP = workshop_dir()
 
 JUNCTION_DIRS = (
     "Data",
@@ -112,27 +111,11 @@ def compile_campaign():
     out = prepare_module(folder, "Diplomacy_4.litdum A")
     if out is None:
         return 1
-    export = str(out).replace("\\", "/")
-    if not export.endswith("/"):
-        export += "/"
-    MS.joinpath("module_rp_slot.py").write_text(
-        "rp_local_slot = 0\nrp_enabled = 1\n", encoding="ascii"
-    )
-    MS.joinpath("module_info.py").write_text(
-        "\nexport_dir = %r\n" % export, encoding="ascii"
-    )
     print("Compiling", folder, "->", out)
-    for step in STEPS:
-        print("==== %s ====" % step)
-        rc = subprocess.call(["py", "-2", step], cwd=str(MS))
-        if rc != 0:
-            sys.stderr.write("FAILED %s rc=%s\n" % (step, rc))
-            return rc
-    for pyc in MS.glob("*.pyc"):
-        try:
-            pyc.unlink()
-        except OSError:
-            pass
+    rc = ms_compile.compile_module(MS, ROOT.parent / "_build" / folder, STEPS, out,
+                                   "rp_local_slot = 0\nrp_enabled = 1\n")
+    if rc:
+        return rc
     lua_src = ROOT / "lua_dual.lua"
     lua_dst = out / "lua" / "main.lua"
     lua_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -156,9 +139,6 @@ def main():
     rc = compile_campaign()
     if rc:
         return rc
-    MS.joinpath("module_rp_slot.py").write_text(
-        "rp_local_slot = 0\nrp_enabled = 0\n", encoding="ascii"
-    )
     # Re-apply town/castle/village seamless MP patch (no menu restore — keeps Zendar).
     patch = ROOT.parent / "CampaignMP_Phase11" / "patch_seamless_menus.py"
     if patch.is_file():

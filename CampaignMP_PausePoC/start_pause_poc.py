@@ -611,18 +611,47 @@ def _bring_on_screen(hwnd) -> None:
     time.sleep(0.2)
 
 
-def _click_client_center(hwnd) -> None:
-    _bring_on_screen(hwnd)
+def _center(hwnd) -> POINT:
     rc = RECT()
     user32.GetClientRect(hwnd, ctypes.byref(rc))
     pt = POINT(rc.right // 2, rc.bottom // 2)
     user32.ClientToScreen(hwnd, ctypes.byref(pt))
-    time.sleep(0.04)
-    user32.SetCursorPos(pt.x, pt.y)
-    time.sleep(0.04)
-    user32.mouse_event(0x0002, 0, 0, 0, 0)
-    time.sleep(0.03)
-    user32.mouse_event(0x0004, 0, 0, 0, 0)
+    return pt
+
+
+def _on_top(hwnd, on: bool) -> None:
+    user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1 if on else -2), 0, 0, 0, 0,
+                        0x0001 | 0x0002 | 0x0010)      # NOSIZE NOMOVE NOACTIVATE
+
+
+def _uncovered(hwnd) -> bool:
+    """Would a click at the window's center reach it, and not a window that
+    lies over it? 29.12.2026: on a new PC the firewall's questions did."""
+    user32.WindowFromPoint.argtypes = [POINT]
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    return user32.GetAncestor(user32.WindowFromPoint(_center(hwnd)), 2) == int(hwnd)
+
+
+def _click_client_center(hwnd) -> bool:
+    """False, without a click, when another window is in the way."""
+    _bring_on_screen(hwnd)
+    _on_top(hwnd, True)
+    try:
+        time.sleep(0.04)
+        if not _uncovered(hwnd):
+            return False
+        pt = _center(hwnd)
+        user32.SetCursorPos(pt.x, pt.y)
+        time.sleep(0.04)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        time.sleep(0.03)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.4)      # Windows picks the window when the game reads the click, not now
+        return True
+    finally:
+        _on_top(hwnd, False)
 
 
 def click_engine_menu(pid: int, ready: Path) -> int:
@@ -658,7 +687,14 @@ def click_engine_menu(pid: int, ready: Path) -> int:
                 int(hwnd), _window_title(hwnd), ready.is_file()
             ))
             _foreground(hwnd)
-            _click_client_center(hwnd)
+            told = False
+            while not _click_client_center(hwnd):
+                if not _pid_alive(pid):
+                    return 1
+                if not told:
+                    _log("another window covers the game: close it and the game goes on")
+                    told = True
+                time.sleep(1.0)
             time.sleep(0.2)
             if _pid_alive(pid):
                 hwnd = _find_game_hwnd(pid) or hwnd

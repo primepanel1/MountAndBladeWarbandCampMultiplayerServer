@@ -95,6 +95,9 @@ def wait_pause_poc(proc) -> str:
                 (LIT_DIR / "location_bridge_stop.txt").write_text("1\n", encoding="utf-8")
             except OSError:
                 pass
+            from start_litdum_client import stop_sidecars
+
+            stop_sidecars()
 
 
 def restore_shared_boot_art() -> None:

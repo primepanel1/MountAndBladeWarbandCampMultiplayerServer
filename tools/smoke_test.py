@@ -9,6 +9,8 @@
     py -3 tools/smoke_test.py --town       player A visits a town (~3 min)
     py -3 tools/smoke_test.py --players 3  a third game, needs client_c\\ (setup_dev.py --clients 3)
     py -3 tools/smoke_test.py --players 3 --two    two battles at the same time (~6 min)
+    py -3 tools/smoke_test.py --installed D:\\WoR   test installations made with the setup file:
+                                           server, player_a and player_b in D:\\WoR
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
@@ -58,10 +60,10 @@ def clients() -> list[int]:
 
 def test_accounts() -> list[str]:
     """A copy of the world with a test player per client. Their session keys."""
-    sys.path.insert(0, str(GAME / "server" / P7 / "external_controller"))
+    sys.path.insert(0, str(GAME / SLOTS[HOST] / P7 / "external_controller"))
     import store
 
-    live_db = GAME / "server" / P7 / "wor.db"
+    live_db = GAME / SLOTS[HOST] / P7 / "wor.db"
     for old in LOGS.glob("test.db*"):
         old.unlink()
     path = LOGS / "test.db"
@@ -84,12 +86,18 @@ def spawn(name: str, bundle: str, script: str, *args: str) -> None:
     path = GAME / bundle / script
     log = LOGS / ("%s.log" % name.replace(" ", "_"))
     env = dict(os.environ, WOR_EMBEDDED="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-    if bundle.startswith("client"):
+    slot = next(s for s, b in SLOTS.items() if b == bundle)
+    if slot != HOST:
         env.pop("WOR_DB", None)
-        env["WOR_SESSION_TOKEN"] = SESSIONS["abc".index(bundle[-1])]
+        env["WOR_SESSION_TOKEN"] = SESSIONS[slot]
+    python = GAME / bundle / "python" / "python.exe"
+    if python.is_file():            # an installed copy: only its own Python, nothing else of this PC
+        env["PATH"] = os.path.join(os.environ["SystemRoot"], "System32") + ";" + os.path.join(
+            os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0")
+        env.pop("PYTHONPATH", None)
     with log.open("wb") as f:
         procs.append((name, subprocess.Popen(
-            [sys.executable, str(path), *args], cwd=path.parent, env=env, stdin=subprocess.DEVNULL,
+            [str(python) if python.is_file() else sys.executable, str(path), *args], cwd=path.parent, env=env, stdin=subprocess.DEVNULL,
             stdout=f, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)))
 
 
@@ -101,7 +109,7 @@ def running(image: str) -> bool:
 
 def ask_server(url: str) -> dict:
     """As the server's owner: with the key the controller wrote at its start."""
-    key = (GAME / "server" / P7 / "secrets" / "admin.key").read_text(encoding="ascii")
+    key = (GAME / SLOTS[HOST] / P7 / "secrets" / "admin.key").read_text(encoding="ascii")
     with urllib.request.urlopen(urllib.request.Request(url, headers={"X-WoR-Key": key}), timeout=3) as r:
         return json.loads(r.read())
 
@@ -195,7 +203,7 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
     that player's battle window is killed once the fight is on; with retreat,
     that player leaves for good if it is still undecided after 75 s (nobody
     plays the two characters, so the last one standing would never fall)."""
-    battle_lua = GAME / "server" / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
+    battle_lua = GAME / SLOTS[HOST] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
 
     def lua_log() -> str:
         return battle_lua.read_text(encoding="utf-8", errors="replace")
@@ -258,12 +266,13 @@ def fight_together() -> None:
         raise RuntimeError("no small party near player A: %s" % parties)
     say("player A attacks party %s with %s soldiers" % (target[2], target[6]))
     attack_together(target[2], drop=1)
-    for slot in (0, 1):
+    def outcome(slot: int) -> str:
         log = (lua_dir(slot) / "poc_status.txt").read_text(encoding="utf-8", errors="replace").splitlines()
-        text = next((ln for ln in reversed(log) if "pve battle:" in ln), None)
-        if not text:
-            raise RuntimeError(NAMES[slot] + " never got the battle's outcome")
-        say("ok    %s: %s" % (NAMES[slot], text))
+        return next((ln for ln in reversed(log) if "pve battle:" in ln), "")
+
+    for slot in (0, 1):
+        wait(lambda _st, s=slot: outcome(s) != "", 15, NAMES[slot] + " got the battle's outcome")
+        say("      " + outcome(slot))
 
 
 def holds(slot: int, lord: int) -> int:
@@ -485,7 +494,7 @@ def two_battles() -> None:
     time.sleep(14)
     before = {s: army(s) for s in clients()}
     battles = lambda: battle_status()["battles"]            # noqa: E731
-    cache = GAME / "server" / LIT / "runtime" / "battle_cache"
+    cache = GAME / SLOTS[HOST] / LIT / "runtime" / "battle_cache"
 
     def duel_step(slot: int, action: int, target: int) -> None:
         cmd(lua_dir(slot), "gv|g_rp_duel_target|%d" % target)
@@ -510,7 +519,7 @@ def two_battles() -> None:
     if len({b["server"] for b in running_now}) != 2:
         raise RuntimeError("both battles are on one server: %s" % running_now)
     folder = {b["battle_id"]: cache / ("server%d" % b["server"]) if b["server"] else cache for b in running_now}
-    logs = {b["battle_id"]: GAME / "server" / (BATTLE_RT + str(b["server"] or "")) / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
+    logs = {b["battle_id"]: GAME / SLOTS[HOST] / (BATTLE_RT + str(b["server"] or "")) / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
             for b in running_now}
 
     def on_field(bid: int) -> bool:
@@ -544,11 +553,11 @@ def two_battles() -> None:
 
 def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool) -> None:
     say("starting the server")
-    spawn("controller", "server", LIT + "/external_controller/controller.py")
+    spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
-    spawn("location manager", "server", "CampaignMP_Phase11/start_location_manager.py")
-    spawn("battle daemon", "server", LIT + "/start_battle_daemon.py")
-    spawn("world host", "server", LIT + "/start_world_host.py")
+    spawn("location manager", SLOTS[HOST], "CampaignMP_Phase11/start_location_manager.py")
+    spawn("battle daemon", SLOTS[HOST], LIT + "/start_battle_daemon.py")
+    spawn("world host", SLOTS[HOST], LIT + "/start_world_host.py")
     wait(lambda st: live(st, HOST), 180, "world host is on the map")
     for slot in clients():
         spawn("client %d" % slot, SLOTS[slot], LIT + "/start_litdum_client.py", "--no-sidecars")
@@ -557,14 +566,17 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
         wait(lambda st: live(st, slot), 180, NAMES[slot] + " is on the map")
     first = wait(lambda st: st["npc"]["owner"] == HOST and st["npc"]["lords"]["parties"] > 50
                  and st["npc"]["centers"]["parties"] > 100, 60, "world host simulates the lords and centers")
+    # A new world starts with its bandits only; the rest comes with the hours.
+    wait(lambda st: st["npc"]["others"]["parties"] > 50, 40, "bandits, farmers and caravans are on the map")
     say("watching for %d s" % watch)
     time.sleep(watch)
     last = status()
     for slot in SLOTS:
         if not live(last, slot) or last[str(slot)]["st_count"] <= first[str(slot)]["st_count"]:
             raise RuntimeError(NAMES[slot] + " stopped reporting")
-    if last["npc"]["lords"]["rx"] <= first["npc"]["lords"]["rx"]:
-        raise RuntimeError("the lord table stopped changing")
+    # Lords of a new world wait in their castles for their first orders; the others never stand still.
+    if all(last["npc"][k]["rx"] <= first["npc"][k]["rx"] for k in ("lords", "others")):
+        raise RuntimeError("the map parties stopped moving")
     everyone_sees_everyone()
     walk_apart()
     cheat()
@@ -614,7 +626,13 @@ def main() -> int:
     ap.add_argument("--players", type=int, choices=(2, 3), default=2)
     ap.add_argument("--two", action="store_true")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--installed", type=Path)
     args = ap.parse_args()
+    if args.installed:
+        home = args.installed.resolve()
+        SLOTS.update({0: str(home / "player_a"), 1: str(home / "player_b"), HOST: str(home / "server")})
+        for slot in clients():      # two on one PC, see server_access.client_copy
+            (Path(SLOTS[slot]) / LIT / "client_copy.txt").write_text("%d\n" % slot, encoding="ascii")
     if args.players == 3:
         SLOTS[2] = "client_c"
     elif args.two:

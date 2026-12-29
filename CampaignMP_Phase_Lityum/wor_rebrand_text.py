@@ -24,6 +24,8 @@ import os
 import sys
 from pathlib import Path
 
+from install_paths import installed
+
 LIT = Path(__file__).resolve().parent
 DEV = LIT.parent
 ROOT = DEV.parent
@@ -46,7 +48,7 @@ ID_PREFIXES = ("str_", "qstr_", "menu_", "mno_", "ip_", "dlga_", "trp_", "pt_",
 TXT_FILES = ("strings.txt", "quick_strings.txt", "menus.txt", "info_pages.txt")
 MODULES = ("LitdumSrc", "LitdumSrcA", "LitdumBattle")
 HOMES = ("CampaignMP_Phase_Lityum", "CampaignMP_Phase7", "CampaignMP_Phase8")
-BUNDLES = ("dev", "server", "client_a", "client_b")
+BUNDLES = (DEV.name,) if installed() else ("dev", "server", "client_a", "client_b")
 SOURCES = ("module_strings.py", "module_remote_player.py", "module_game_menus.py",
            "module_info_pages.py", "module_presentations.py")
 

@@ -13,6 +13,7 @@ import threading
 import time
 
 import wor_tls
+from wor_version import VERSION
 
 
 def wait_for(cond, timeout: float = 5.0, what: str = "condition"):
@@ -52,7 +53,7 @@ def log_in(port: int, **auth) -> str:
     """The server's answer to one login try."""
     stream = open_link(port)
     try:
-        stream.sendall(("AUTH|" + json.dumps(dict({"proto": 3, "purpose": "login"}, **auth)) + "\n").encode())
+        stream.sendall(("AUTH|" + json.dumps(dict({"proto": 3, "version": VERSION, "purpose": "login"}, **auth)) + "\n").encode())
         return read_line(stream)[0]
     finally:
         stream.close()
@@ -70,7 +71,7 @@ class FakePlayer:
         self._open = True
         self._lock = threading.Lock()
         self.stream = open_link(port)
-        self.send("AUTH|" + json.dumps(dict({"proto": 3, "purpose": "game"}, **auth)))
+        self.send("AUTH|" + json.dumps(dict({"proto": 3, "version": VERSION, "purpose": "game"}, **auth)))
         self.welcome, self._rest = read_line(self.stream)
         assert self.welcome.startswith("WELCOME|"), self.welcome
         self.stream.sock.settimeout(0.2)

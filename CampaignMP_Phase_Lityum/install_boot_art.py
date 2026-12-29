@@ -17,13 +17,9 @@ WARBAND = LIT.parent
 P10 = WARBAND / "CampaignMP_Phase10"
 POC = WARBAND / "CampaignMP_PausePoC"
 PRIME = WARBAND / "LAUNCHER_PRIME"
-# Same Steam library as this install; the default Steam path otherwise.
-WORKSHOP_TEX = Path(__file__).resolve().parent.joinpath(
-    "../../../../workshop/content/48700/1518700104/Textures").resolve()
-if not WORKSHOP_TEX.is_dir():
-    WORKSHOP_TEX = Path(
-        r"C:\Program Files (x86)\Steam\steamapps\workshop\content\48700\1518700104\Textures"
-    )
+from install_paths import workshop_dir  # noqa: E402
+
+WORKSHOP_TEX = workshop_dir() / "Textures"
 BOOT_ART = LIT / "runtime" / "boot_art"
 OVERRIDE_NAMES = {
     "loadscreen.dds",
@@ -156,8 +152,8 @@ def overlay_textures(mod: Path, art: Path) -> None:
         try:
             os.link(str(src), str(dst))
             linked += 1
-        except OSError:
-            pass
+        except OSError:      # another drive
+            shutil.copy2(src, dst)
     for name in OVERRIDE_NAMES:
         src = art / name
         if not src.is_file():
@@ -190,6 +186,10 @@ def _replace_file(src: Path, dst: Path) -> None:
 
 def install_battle_art_in_bundles() -> None:
     """Bundle LitdumBattle folders are real copies: swap the art files in place."""
+    from install_paths import installed
+
+    if installed():
+        return
     jobs = []
     for bundle in ("server", "client_a", "client_b"):
         lit = WARBAND.parent / bundle / "CampaignMP_Phase_Lityum"

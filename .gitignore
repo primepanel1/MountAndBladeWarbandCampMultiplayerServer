@@ -9,6 +9,7 @@
 !/.gitignore
 !/.gitattributes
 !/LICENSE
+!/installer/Setup.cs
 !/requirements.txt
 !/requirements-dev.txt
 !/patches/litdum_src/*.patch

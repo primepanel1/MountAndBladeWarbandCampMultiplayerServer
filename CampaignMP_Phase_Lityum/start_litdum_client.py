@@ -150,11 +150,35 @@ def _group() -> str:
     return "client_b" if client_copy() % 2 else "client_a"
 
 
+_SIDECARS: list = []      # those without a window (quiet)
+
+
+def stop_sidecars() -> None:
+    """The game is over: end the helpers that have no window to close."""
+    while _SIDECARS:
+        proc = _SIDECARS.pop()
+        if proc.poll() is None:
+            proc.terminate()
+
+
 def _start_sidecar(title: str, script: Path) -> None:
     stop_name = script.stem.replace("start_", "") + "_stop.txt"
     stop = HERE / stop_name
     if stop.is_file():
         stop.unlink()
+    from wor_embed import popen_flags_no_window, quiet
+
+    if quiet():
+        import os
+
+        logs = WARBAND / "logs"
+        logs.mkdir(exist_ok=True)
+        with (logs / (script.stem + ".log")).open("w", encoding="utf-8") as out:
+            _SIDECARS.append(subprocess.Popen(
+                [sys.executable, "-u", str(script)], cwd=str(HERE), stdin=subprocess.DEVNULL, stdout=out,
+                stderr=subprocess.STDOUT, creationflags=popen_flags_no_window(),
+                env=dict(os.environ, WOR_EMBEDDED="1", PYTHONIOENCODING="utf-8")))
+        return
     group = _group()
     tagged = "[%s] %s" % (group[-1].upper(), title)
     if sys.platform == "win32":
@@ -215,8 +239,10 @@ def _org_clear() -> None:
 
 
 def _tile_client_consoles() -> None:
+    from wor_embed import quiet
+
     tile = HERE / "console_tile.py"
-    if not tile.is_file():
+    if quiet() or not tile.is_file():
         return
     group = _group()
     try:
@@ -442,7 +468,10 @@ def launch_litdum_client() -> subprocess.Popen | None:
     if _hub_owns_sidecars():
         _print("sidecars owned by Console Hub — skipping CMD windows")
     else:
-        _org_clear()
+        from wor_embed import quiet
+
+        if not quiet():
+            _org_clear()
         _start_client_bridge()
         _start_battle_sidecars()
         try:

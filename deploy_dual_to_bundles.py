@@ -48,6 +48,10 @@ FILES = (
      "CampaignMP_Phase11/location_manager/backends/native_windows.py"),
     ("CampaignMP_Phase7/server_passwords.py", "CampaignMP_Phase7/server_passwords.py"),
     ("CampaignMP_Phase7/external_controller/wor_tls.py", "CampaignMP_Phase7/external_controller/wor_tls.py"),
+    ("CampaignMP_Phase7/external_controller/wor_version.py", "CampaignMP_Phase7/external_controller/wor_version.py"),
+    *((LIT + "/" + n, LIT + "/" + n) for n in ("install_paths.py", "wor_embed.py", "install_boot_art.py",
+                                               "setup_litdum_battle.py", "start_litdum.py")),
+    *(("CampaignMP_Phase10/" + n,) * 2 for n in ("setup_location_mp.py", "setup_location_camp.py")),
     ("CampaignMP_Phase7/external_controller/store.py", "CampaignMP_Phase7/external_controller/store.py"),
     ("CampaignMP_Phase7/external_controller/audit.py", "CampaignMP_Phase7/external_controller/audit.py"),
     ("CampaignMP_Phase7/external_controller/accounts.py", "CampaignMP_Phase7/external_controller/accounts.py"),
@@ -72,11 +76,15 @@ FILES = (
     ("CampaignMP_PausePoC/start_pause_poc.py", "CampaignMP_PausePoC/start_pause_poc.py"),
     *((p, p) for p in ("LAUNCHER_PRIME/mount_launcher/" + f for f in (
         "app.py", "services/__init__.py", "services/language.py", "services/pause_poc.py",
-        "services/server_sync.py", "services/warband_worker.py",
+        "services/server_sync.py", "services/warband_worker.py", "services/brf_reader.py",
         "views/main_menu.py", "views/profile_hub.py", "views/settings_page.py"))),
 )
 
 MODULES = ("LitdumSrcA",)
+# Battles and towns: every player and the server need the same compiled text.
+FIGHT_MODULES = ((LIT + "/runtime/Modules/LitdumBattle",
+                  (LIT + "/runtime/Modules/LitdumBattle", "CampaignMP_Phase8/runtime/Modules/LitdumBattle")),
+                 ("CampaignMP_Phase10/runtime/Modules/LocationMP", ("CampaignMP_Phase10/runtime/Modules/LocationMP",)))
 # Text of the engine's own screens (network error boxes, server list ...),
 # read by Warband from Modules/<mod>/languages/<lang>/ui.csv over the game's
 # languages folder. Checked live 12.12.2026 (ui_camp on the map bar).
@@ -137,6 +145,11 @@ def main() -> int:
                 # Only main.lua is ours (lua_dual.lua). The other lua files
                 # come from Phase 10/11 and are deployed with those phases.
                 total += copy(src_mod / "lua" / "main.lua", dst_mod / "lua" / "main.lua", dry)
+        for src_mod, homes in FIGHT_MODULES:
+            for home in homes:
+                for f in (DEV / src_mod).glob("*.txt"):
+                    if f.name != "game_variables.txt":
+                        total += copy(f, broot / home / f.name, dry)
         for lang_dir in (DEV / UI_TEXT).iterdir():
             for mod in UI_MODULES:
                 for home in sorted(set(UI_MODULE_HOMES)):

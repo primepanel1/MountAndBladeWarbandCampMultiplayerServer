@@ -7,19 +7,17 @@ import re
 import struct
 from dataclasses import dataclass, field
 from functools import lru_cache
+import sys
 from pathlib import Path
 
 from mount_launcher.config import BASE_DIR
 from mount_launcher.services.brf_io import BrfReader
 
 MESH_INDEX_PATH = BASE_DIR / "assets" / "mesh_index.json"
-# Same Steam library as this install; the default Steam path otherwise.
-WORKSHOP_LITDUM = Path(__file__).resolve().parent.joinpath(
-    "../../../../../../workshop/content/48700/1518700104").resolve()
-if not WORKSHOP_LITDUM.is_dir():
-    WORKSHOP_LITDUM = Path(
-        r"C:\Program Files (x86)\Steam\steamapps\workshop\content\48700\1518700104"
-    )
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "CampaignMP_Phase_Lityum"))
+from install_paths import workshop_dir  # noqa: E402
+
+WORKSHOP_LITDUM = workshop_dir()
 
 
 @dataclass

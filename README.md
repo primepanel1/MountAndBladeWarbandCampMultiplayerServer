@@ -15,14 +15,41 @@ personal life have kept me from finishing it.
 Keeping it on my own computer without developing it felt like a betrayal of the Warband community. So I decided to
 share it as open source. I hope everyone will contribute to this project and that we can finish it together.
 
-## Quick setup
+## Installing (players and server owners)
+
+You need Windows 10 or 11, **Mount & Blade: Warband** on Steam and a Workshop subscription to
+**[Diplomacy 4.litdum](https://steamcommunity.com/sharedfiles/filedetails/?id=1518700104)**.
+
+1. Download `WarOfRealms-Setup-....exe` from the
+   [releases page](https://github.com/smmpanelscripts1/MountAndBladeWarbandCampMultiplayerServer/releases).
+   The file is not signed, so Windows warns about an unknown publisher: "More info", then "Run anyway". Its SHA-256
+   is next to it on the page.
+2. Setup finds the game and the mod itself and opens their Steam page when one is missing. It cannot include
+   **WSE2 1.1.5.0**: download `WSE2.zip` from its author's
+   [forum thread](https://forums.taleworlds.com/index.php/topic,384882.0.html) (the button opens it) and choose the file.
+3. Choose *Player* or *Server* and press Install. It takes a few minutes: the modules are compiled from your own copy of
+   the mod. Python and everything else it needs is inside. An internet connection is needed for a few public
+   header files.
+4. **Player:** open *War Of Realms* on the desktop, enter the server's address, your name and password and, the first
+   time, the invite code. **Server:** open *War Of Realms Server*; the ports to open are listed under
+   [Accounts and security](#accounts-and-security). At the first start the Windows Firewall asks about each program:
+   a server for others must be allowed.
+
+Nothing in your Steam folders is changed. An installation takes about 0.5 GB of its own (1.6 GB when the game is on another drive); the rest are links to
+the game. To update, run the newer setup file on the same folder: accounts, the world and settings stay. Client and
+server must have the same version (the first two numbers); the login window says so when they do not. If the
+Workshop mod itself was updated, run setup again. Uninstall it in the Windows settings.
+
+The rest of this page is for developers.
+
+## Developer setup
 
 **Requirements** (Windows 10/11, about 35 GB of free space):
 
 1. **Mount & Blade: Warband** on Steam
 2. A Steam Workshop subscription to **[Diplomacy 4.litdum](https://steamcommunity.com/sharedfiles/filedetails/?id=1518700104)** (in the same Steam library as the game)
 3. **WSE2 1.1.5.0** (`WSE2.zip`), from its author's [TaleWorlds forum thread](https://forums.taleworlds.com/index.php/topic,384882.0.html)
-4. **Python 3.11**, **Python 2.7** (`py -2` must work; the module compiler needs it), **Git**, **.NET 8 Runtime (x64)**
+4. **Python 3.11 or 3.12**, **Git**, **.NET 8 Runtime (x64)**
 
 The repo must be cloned into the game folder under the name `dev`:
 
@@ -80,9 +107,17 @@ trust.
 |---|---|
 | `lua_dual.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 deploy_dual_to_bundles.py` |
 | `CampaignMP_Phase_Lityum\litdum_src\*.py` (module source) | `py -3 CampaignMP_Phase_Lityum\build_litdum_dual.py`, then `py -3 deploy_dual_to_bundles.py` and `py -3 CampaignMP_Phase_Lityum\setup_world_host.py` |
-| The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 tools/setup_dev.py --rebuild --no-bundles`, then delete `server\`, `client_a\` and `client_b\` and run `py -3 tools/setup_dev.py` |
+| The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 tools/setup_dev.py --rebuild --no-bundles`, then `py -3 deploy_dual_to_bundles.py` |
 
 Close the server and the games before running these.
+
+## Making a release
+
+1. Raise `VERSION` in `CampaignMP_Phase7\external_controller\wor_version.py`. Clients and servers only play together
+   when the first two numbers are equal: raise the second one when the modules or the link between them changed.
+2. `py -3.11 installer/build_installer.py` builds the setup file in `_installer\` to try it here.
+3. Push a tag with that version (`v0.5.0`). GitHub builds the file again and makes a **draft** release, which is
+   published by hand.
 
 ## Folders
 
@@ -95,7 +130,8 @@ Close the server and the games before running these.
 | `LAUNCHER_PRIME\` | Game launcher (PyQt5) |
 | `wse2_native\` | Native hooks into WSE2 (LuaJIT FFI) |
 | `patches\litdum_src\` | Our changes to the module source |
-| `tools\` | Setup and patch tools |
+| `tools\` | Setup, compile and patch tools |
+| `installer\` | The setup file for players and servers |
 
 ## Why are some files not in the repo?
 

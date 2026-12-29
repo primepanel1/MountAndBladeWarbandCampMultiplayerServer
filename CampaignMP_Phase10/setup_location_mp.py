@@ -11,13 +11,10 @@ P10 = Path(__file__).resolve().parent
 LIT = P10.parent / "CampaignMP_Phase_Lityum"
 SRC = LIT / "runtime" / "Modules" / "LitdumSrc"
 OUT = P10 / "runtime" / "Modules" / "LocationMP"
-# Same Steam library as this install; the default Steam path otherwise.
-WORKSHOP = Path(__file__).resolve().parent.joinpath(
-    "../../../../workshop/content/48700/1518700104").resolve()
-if not WORKSHOP.is_dir():
-    WORKSHOP = Path(
-        r"C:\Program Files (x86)\Steam\steamapps\workshop\content\48700\1518700104"
-    )
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "CampaignMP_Phase_Lityum"))
+from install_paths import workshop_dir  # noqa: E402
+
+WORKSHOP = workshop_dir()
 JUNCTION_DIRS = (
     "Data",
     "languages",

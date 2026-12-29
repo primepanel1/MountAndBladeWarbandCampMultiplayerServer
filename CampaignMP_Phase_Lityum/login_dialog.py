@@ -6,6 +6,7 @@ only goes to the server, over the encrypted link; it is never written down.
 from __future__ import annotations
 
 import sys
+import webbrowser
 from pathlib import Path
 
 try:
@@ -19,6 +20,7 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server_access as sa  # noqa: E402
+from wor_version import RELEASES_URL, VERSION  # noqa: E402
 
 TEXT = {
     "wrong": "Ad veya şifre yanlış.",
@@ -30,7 +32,8 @@ TEXT = {
     "name_taken": "Bu ad alınmış.",
     "full": "Sunucuda boş oyuncu yeri yok.",
     "session": "Oturumun bitti. Yeniden giriş yap.",
-    "old_client": "Oyunun sürümü sunucuyla aynı değil. Oyunu güncelle.",
+    "old_client": "Oyunun sürümü (%s) sunucununkinden eski. Yeni kurulum dosyasını indirip çalıştır." % VERSION,
+    "old_server": "Sunucunun sürümü seninkinden (%s) eski. Sunucu sahibi sunucuyu güncellemeli." % VERSION,
     "changed": "Bu adresteki sunucunun kimliği tanıdığımızdan farklı. Araya giren biri olabilir. "
                "Sunucu sahibine sor. Sunucuyu yeniden kurduysa aşağıdaki kutuyu işaretleyip tekrar dene.",
 }
@@ -71,7 +74,7 @@ class LoginDialog(QDialog):
         super().__init__(parent)
         self.who = None
         self._call = None
-        self.setWindowTitle("War Of Realms - Giriş")
+        self.setWindowTitle("War Of Realms %s - Giriş" % VERSION)
         self.setMinimumWidth(430)
         self.setStyleSheet(STYLE)
         host, port = sa.server_address()
@@ -99,10 +102,14 @@ class LoginDialog(QDialog):
         for label, edit in (("Sunucu adresi", self.server), ("Ad", self.name), ("Şifre", self.password),
                             ("Şifre tekrar", self.again), ("Davet kodu", self.invite)):
             self.form.addRow(label, edit)
-        self.go = QPushButton("Giriş yap")
+        self.update_page = QPushButton("Güncellemeyi indir")
+        self.update_page.setAutoDefault(False)
+        self.update_page.clicked.connect(lambda: webbrowser.open(RELEASES_URL))
+        self.go = QPushButton("Bağlan")
         self.go.setDefault(True)
         cancel = QPushButton("Vazgeç")
         buttons = QHBoxLayout()
+        buttons.addWidget(self.update_page)
         buttons.addStretch()
         buttons.addWidget(cancel)
         buttons.addWidget(self.go)
@@ -126,7 +133,7 @@ class LoginDialog(QDialog):
         for edit in (self.again, self.invite):
             edit.setVisible(new)
             self.form.labelForField(edit).setVisible(new)
-        self.go.setText("Hesap aç" if new else "Giriş yap")
+        self.go.setText("Hesap aç ve bağlan" if new else "Bağlan")
         self.adjustSize()
 
     def _show_error(self, code: str, text: str = "") -> None:
@@ -134,6 +141,7 @@ class LoginDialog(QDialog):
         self.error.setVisible(bool(self.error.text()))
         self.trust.setChecked(False)
         self.trust.setVisible(code == "changed")
+        self.update_page.setVisible(code == "old_client")
         self.adjustSize()
 
     def _start(self) -> None:

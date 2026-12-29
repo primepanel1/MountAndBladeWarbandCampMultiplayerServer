@@ -14,13 +14,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 MS = ROOT / "litdum_src"
 OUT = ROOT / "runtime" / "Modules" / "LitdumSrc"
-# Same Steam library as this install; the default Steam path otherwise.
-WORKSHOP = Path(__file__).resolve().parent.joinpath(
-    "../../../../workshop/content/48700/1518700104").resolve()
-if not WORKSHOP.is_dir():
-    WORKSHOP = Path(
-        r"C:\Program Files (x86)\Steam\steamapps\workshop\content\48700\1518700104"
-    )
+from install_paths import workshop_dir  # noqa: E402
+
+sys.path.insert(0, str(ROOT.parent / "tools"))
+import ms_compile  # noqa: E402
+
+WORKSHOP = workshop_dir()
 MOD_TITLE = "Diplomacy_4.litdum src"
 
 JUNCTION_DIRS = (
@@ -109,20 +108,14 @@ def prepare_runtime():
         src = WORKSHOP / name
         if src.is_dir():
             _junction(src, OUT / name)
-    export = str(OUT).replace("\\", "/")
-    if not export.endswith("/"):
-        export += "/"
-    MS.joinpath("module_info.py").write_text(
-        "\nexport_dir = %r\n" % export, encoding="ascii"
-    )
     # LitdumSrc is the slot-0 multiplayer module (start_litdum_client SLOT_MODULES[0]),
     # so the remote-player triggers must stay compiled in. rp_enabled is a
     # compile-time constant: a 0 here silently strips polling, duel upload and the
     # other player's party from client A while client B keeps working.
-    MS.joinpath("module_rp_slot.py").write_text(
-        "rp_local_slot = 0\nrp_enabled = 1\n", encoding="ascii"
-    )
     return 0
+
+
+SLOT = "rp_local_slot = 0\nrp_enabled = 1\n"
 
 
 def main():
@@ -130,17 +123,9 @@ def main():
     if rc:
         return rc
     print("Compiling LitdumSrc ->", OUT)
-    for step in STEPS:
-        print("==== %s ====" % step)
-        rc = subprocess.call(["py", "-2", step], cwd=str(MS))
-        if rc != 0:
-            sys.stderr.write("FAILED %s rc=%s\n" % (step, rc))
-            return rc
-    for pyc in MS.glob("*.pyc"):
-        try:
-            pyc.unlink()
-        except OSError:
-            pass
+    rc = ms_compile.compile_module(MS, ROOT.parent / "_build" / "LitdumSrc", STEPS, OUT, SLOT)
+    if rc:
+        return rc
     print("Compile finished: LitdumSrc")
     lua_src = ROOT / "lua_main.lua"
     lua_dst = OUT / "lua" / "main.lua"

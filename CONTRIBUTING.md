@@ -35,6 +35,8 @@ py -3 tools/smoke_test.py
 This one needs the game, Steam running, and your change deployed to the bundles. It starts the server, the world
 host and both clients, checks that all three stay connected without script errors, and closes them again. Leave the
 mouse and keyboard alone while it runs. It plays on a copy of the server's database with two accounts of its own.
+`--town`, `--battle`, `--lord` and `--duel` add those parts. `--installed DIR` plays on copies made by the installer
+(`DIR\server`, `DIR\player_a`, `DIR\player_b`) instead of the bundles, in a brand-new world.
 
 Changed anything about battles? Add `--battle` (about 8 minutes). Both players then fight a bandit party on the same
 side, one of them drops out and comes back in the middle, and they fight a duel. After each battle the soldiers left

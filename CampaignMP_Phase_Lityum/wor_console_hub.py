@@ -459,58 +459,12 @@ def _watch_console_events() -> None:
         _exit_log("console watch failed: %s" % exc)
 
 
-_JOB = None
-
-
-def _children_die_with_hub() -> None:
-    """Put the hub in a Windows job that kills every process in it when the
-    last handle closes, i.e. when the hub dies in any way. Everything the hub
-    starts afterwards (controller, world host, games, sidecars) is in it.
-    12.12.2026: closing the console windows killed the hubs hard and left the
-    controller, the world host supervisor and three link sidecars running;
-    the next start fought them for the port and its place."""
-    global _JOB
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        class BASIC(ctypes.Structure):
-            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
-                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
-                        ("SchedulingClass", wintypes.DWORD)]
-
-        class IO(ctypes.Structure):
-            _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOps", "WriteOps", "OtherOps",
-                                                        "ReadBytes", "WriteBytes", "OtherBytes")]
-
-        class EXTENDED(ctypes.Structure):
-            _fields_ = [("Basic", BASIC), ("Io", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
-                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
-                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
-
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.CreateJobObjectW.restype = wintypes.HANDLE
-        k32.GetCurrentProcess.restype = wintypes.HANDLE
-        job = k32.CreateJobObjectW(None, None)
-        info = EXTENDED()
-        info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        ok = k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info))
-        ok = ok and k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(k32.GetCurrentProcess()))
-        if ok:
-            _JOB = job  # never closed: the handle goes when the hub process does
-            _exit_log("children die with the hub (job object)")
-        else:
-            _exit_log("job object failed: error %s" % ctypes.get_last_error())
-    except Exception as exc:  # noqa: BLE001
-        _exit_log("job object failed: %s" % exc)
-
-
 def main() -> int:
     _exit_log("hub start argv=%s" % " ".join(sys.argv[1:]))
     _watch_console_events()
-    _children_die_with_hub()
+    from wor_embed import children_die_with_me
+
+    _exit_log(children_die_with_me())
     import atexit
 
     atexit.register(lambda: _exit_log("hub python exit (atexit)"))

@@ -29,6 +29,7 @@ if str(P7 / "external_controller") not in sys.path:
     sys.path.append(str(P7 / "external_controller"))
 
 import wor_tls  # noqa: E402
+from wor_version import VERSION  # noqa: E402
 from protocol import HOST_SLOT, PLAYER_SLOTS, letter  # noqa: E402,F401  (HOST_SLOT: start_net_link)
 from launcher_server import load_launcher_server  # noqa: E402
 
@@ -184,7 +185,7 @@ def connect(host: str, port: int, auth: dict, timeout: float = 5.0) -> tuple:
         if (expected and expected != seen) or (mark and mark != wor_tls.short_fingerprint(seen)):
             raise LoginError("changed", "%s is not the server it was before" % where)
         sock.settimeout(20.0)
-        stream.sendall(("AUTH|" + json.dumps(dict(auth, proto=PROTO)) + "\n").encode("utf-8"))
+        stream.sendall(("AUTH|" + json.dumps(dict(auth, proto=PROTO, version=VERSION)) + "\n").encode("utf-8"))
         buf = b""
         while b"\n" not in buf:
             chunk = stream.recv()
