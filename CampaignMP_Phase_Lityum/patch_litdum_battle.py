@@ -5,9 +5,11 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import battle_server
+
 LIT = Path(__file__).resolve().parent
 P8 = LIT.parent / "CampaignMP_Phase8"
-RT = P8 / "runtime"
+RT = battle_server.RT
 MOD = LIT / "runtime" / "Modules" / "LitdumBattle"
 WARBAND = LIT.parent
 SHADER_FILES = [
@@ -185,7 +187,7 @@ def install_lua(mod: Path) -> None:
         raise FileNotFoundError(
             "lua_battle.lua missing from the server bundle and no lua/main.lua in LitdumBattle"
         )
-    state = LIT / "campaign_state.txt"
+    state = battle_server.CAMPAIGN_STATE
     if not state.is_file():
         state = P8 / "campaign_state.txt"
     if state.is_file():
@@ -288,7 +290,6 @@ def patch_all(mod: Path | None = None) -> int:
     src = P8 / "runtime" / "mb_warband_wse2.exe"
     if src.is_file():
         patch_mutex_exe(src, P8 / "runtime" / "mb_warband_wse2_p8a.exe", b"WSE2 MutE0")
-        patch_mutex_exe(src, P8 / "runtime" / "mb_warband_wse2_p8b.exe", b"WSE2 MutF0")
     print("patched", mod)
     return 0
 

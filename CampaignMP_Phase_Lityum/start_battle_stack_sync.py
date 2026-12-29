@@ -13,22 +13,8 @@ P7 = WARBAND / "CampaignMP_Phase7"
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
 import server_access  # noqa: E402
-from launcher_server import load_launcher_server  # noqa: E402
 from wor_layout import newest_lua_file  # noqa: E402
 
-# 12.12.2026: slot 0 read LitdumSrc (the single-player module, a stale file
-# with the new-game army), so battles used A's starting 60 every time.
-SLOT_MODULES = {0: "LitdumSrcA", 1: "LitdumSrcB"}
-SLOT_FALLBACK = {0: "LitdumSrc"}
-
-
-def newest_for_slot(slot: int, filename: str):
-    best = None
-    for mod in (SLOT_MODULES.get(int(slot), SLOT_MODULES[0]), SLOT_FALLBACK.get(int(slot))):
-        p = newest_lua_file(mod, filename) if mod else None
-        if p and p.is_file() and (best is None or p.stat().st_mtime > best.stat().st_mtime):
-            best = p
-    return best
 LOG = LIT / "battle_stack_sync.log"
 STOP = LIT / "battle_stack_sync_stop.txt"
 
@@ -43,9 +29,9 @@ def log(msg: str) -> None:
         pass
 
 
-def read_upload_body(slot: int) -> str:
-    stacks_path = newest_for_slot(slot, "party_stacks.txt")
-    terrain_path = newest_for_slot(slot, "terrain.txt")
+def read_upload_body() -> str:
+    stacks_path = newest_lua_file(server_access.MODULE, "party_stacks.txt")
+    terrain_path = newest_lua_file(server_access.MODULE, "terrain.txt")
     lines: list[str] = []
     if stacks_path and stacks_path.is_file():
         lines.extend(
@@ -62,29 +48,18 @@ def read_upload_body(slot: int) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def resolve_slot() -> int:
-    if len(sys.argv) > 1 and sys.argv[1].isdigit():
-        return 1 if int(sys.argv[1]) == 1 else 0
-    cfg = load_launcher_server()
-    try:
-        return 1 if int(cfg.get("player_slot", 0)) == 1 else 0
-    except (TypeError, ValueError):
-        return 0
-
-
 def main() -> int:
     if STOP.is_file():
         STOP.unlink()
-    slot = resolve_slot()
-    log("stack sync slot=%d mod=%s" % (slot, SLOT_MODULES[slot]))
+    log("stack sync mod=%s" % server_access.MODULE)
     last_body = ""
     while True:
         if STOP.is_file():
             log("stop requested")
             return 0
-        body = read_upload_body(slot)
+        body = read_upload_body()
         if body.strip() and body != last_body:
-            if server_access.ask(slot, "/warband/stacks", body.encode("utf-8")) is not None:
+            if server_access.ask(server_access.client_copy(), "/warband/stacks", body.encode("utf-8")) is not None:
                 log("uploaded %d bytes" % len(body))
                 last_body = body
         time.sleep(2.0)

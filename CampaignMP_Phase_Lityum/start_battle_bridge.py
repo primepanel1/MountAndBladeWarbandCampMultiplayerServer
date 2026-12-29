@@ -20,10 +20,7 @@ MODULE_NAME = "LitdumBattle"
 LOG = LIT / "battle_bridge.log"
 STOP = LIT / "battle_bridge_stop.txt"
 
-SLOT_META = {
-    0: ("campaign_a", "PlayerA", "p8a", "mb_warband_wse2_p8a.exe", ("LitdumSrc", "LitdumSrcA")),
-    1: ("campaign_b", "PlayerB", "p8b", "mb_warband_wse2_p8b.exe", ("LitdumSrcB",)),
-}
+APP_SLOT, EXE_NAME = "p8a", "mb_warband_wse2_p8a.exe"
 
 # LIT must come first: Phase 7 has its own, older join_battle.py.
 for _p in (P7, LIT):
@@ -31,7 +28,7 @@ for _p in (P7, LIT):
         sys.path.remove(str(_p))
     sys.path.insert(0, str(_p))
 
-from join_battle import dead_stacks, write_apply  # noqa: E402
+from join_battle import PROFILE_NAMES, dead_stacks, write_apply  # noqa: E402
 import server_access  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 from wor_layout import campaign_lua_dirs  # noqa: E402
@@ -49,18 +46,11 @@ def log(msg: str) -> None:
         pass
 
 
-def resolve_slot() -> int:
-    if len(sys.argv) > 1 and sys.argv[1].isdigit():
-        return 1 if int(sys.argv[1]) == 1 else 0
-    cfg = load_launcher_server()
-    try:
-        return 1 if int(cfg.get("player_slot", 0)) == 1 else 0
-    except (TypeError, ValueError):
-        return 0
-
-
 def battle_port_open(host: str, port: int) -> bool:
-    """True when the remote dedicated has bound UDP (same check as start_litdum_battle)."""
+    """True when the battle server is up. On another machine only the server
+    can know: it says "running" once the port is bound."""
+    if not host.startswith("127.") and host not in ("localhost", "0.0.0.0"):
+        return True
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.bind(("0.0.0.0", int(port)))
@@ -71,16 +61,12 @@ def battle_port_open(host: str, port: int) -> bool:
             sock.close()
         except OSError:
             pass
-        # Port taken locally usually means dedicated is up on this machine.
-        if host in ("127.0.0.1", "localhost", "0.0.0.0"):
-            return True
-        # For a remote host we rely on controller state=running after dedicated bind.
-        return False
+        return True
 
 
-def fetch_status(slot: int) -> dict | None:
+def fetch_status() -> dict | None:
     """What the server says about the battle, through the net link."""
-    text = server_access.ask(slot, "/warband/battle/status")
+    text = server_access.ask(server_access.client_copy(), "/warband/battle/status")
     try:
         return json.loads(text) if text else None
     except ValueError:
@@ -206,9 +192,9 @@ def sync_campaign_state(st: dict) -> None:
     log("synced campaign_state from server (%d bytes)" % len(cs))
 
 
-def battle_still_running(slot: int, bid: int) -> bool:
+def battle_still_running(bid: int) -> bool:
     """False once the controller says this battle is over (unreachable = keep going)."""
-    st = fetch_status(slot)
+    st = fetch_status()
     if not st:
         return True
     return str(st.get("state") or "") == "running" and int(st.get("battle_id") or 0) == int(bid)
@@ -219,13 +205,13 @@ def launch_battle_client(
 ) -> subprocess.Popen | None:
     from start_litdum_battle import client_env, install_live_profile
 
-    camp_key, profile, app_slot, exe_name, _mods = SLOT_META[slot]
-    exe = RT / exe_name
+    profile = PROFILE_NAMES[slot]
+    exe = RT / EXE_NAME
     if not exe.is_file():
         log("missing battle exe %s" % exe)
         return None
     pids = read_pids()
-    camp_pid = int(pids.get(camp_key) or 0)
+    camp_pid = int(pids.get(server_access.CAMPAIGN) or 0)
     if camp_pid and pid_alive(camp_pid):
         set_pid_visible(camp_pid, False)
     try:
@@ -234,11 +220,15 @@ def launch_battle_client(
         patch_all(MOD)
     except Exception as exc:
         log("patch_all warn: %s" % exc)
+    try:
+        server_access.own_mutex(exe)
+    except OSError as exc:
+        log("mutex warn: %s" % exc)
     write_team(host, port, team, password)
     install_live_profile(profile)
     flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
     for attempt in range(1, JOIN_ATTEMPTS + 1):
-        if not battle_still_running(slot, bid):
+        if not battle_still_running(bid):
             log("battle %s no longer running — not joining" % bid)
             return None
         # Old CONNECT / "Starting map" lines must not satisfy this attempt.
@@ -250,7 +240,7 @@ def launch_battle_client(
         proc = subprocess.Popen(
             [str(exe), "--module", MODULE_NAME, "--no-intro"],
             cwd=str(RT),
-            env=client_env(app_slot, profile),
+            env=client_env(APP_SLOT, profile),
             creationflags=flags,
         )
         log(
@@ -275,21 +265,19 @@ def launch_battle_client(
 
 
 def apply_casualties(slot: int, result_text: str) -> None:
-    mod_names = SLOT_META[slot][4]
     stacks = dead_stacks(result_text, slot)
-    for mod in mod_names:
-        for lua in campaign_lua_dirs(mod):
-            write_apply(lua, stacks)
+    for lua in campaign_lua_dirs(server_access.MODULE):
+        write_apply(lua, stacks)
     log("applied casualties %s" % stacks)
 
 
 def main() -> int:
     if STOP.is_file():
         STOP.unlink()
-    slot = resolve_slot()
+    slot = server_access.player_number()
     cfg = load_launcher_server()
-    camp_key = SLOT_META[slot][0]
-    log("battle bridge slot=%d (%s)" % (slot, camp_key))
+    camp_key = server_access.CAMPAIGN
+    log("battle bridge player %d" % slot)
     battle_proc: subprocess.Popen | None = None
     seen_battle = 0
     failed_battle = -1
@@ -312,7 +300,9 @@ def main() -> int:
             time.sleep(1.0)
             continue
 
-        st = fetch_status(slot) or {}
+        st = fetch_status() or {}
+        # The server knows which player this is.
+        slot = slot if st.get("you") is None else int(st["you"])
         state = str(st.get("state") or "idle")
         # This client's own config wins: the controller always reports the
         # address as it sees itself (127.0.0.1), which a client on another PC
@@ -346,11 +336,13 @@ def main() -> int:
                 time.sleep(0.5)
                 continue
             sync_campaign_state(st)
-            if slot == 1:
-                log("slot B — stagger 4s before connect")
-                time.sleep(4.0)
+            # One after the other: two joining at the same moment can stall one.
+            turn = parts.index(slot) if isinstance(parts, list) and slot in parts else 0
+            if turn:
+                log("waiting %d s before connecting" % (4 * turn))
+                time.sleep(4.0 * turn)
             # The server says which side this player is on.
-            team = int((st.get("teams") or {}).get(str(slot), slot))
+            team = int((st.get("teams") or {}).get(str(slot), 0))
             battle_proc = launch_battle_client(slot, team, host, port, str(st.get("password") or ""), bid)
             if battle_proc is None:
                 failed_battle = bid

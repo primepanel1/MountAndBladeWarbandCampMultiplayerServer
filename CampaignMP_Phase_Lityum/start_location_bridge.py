@@ -31,11 +31,11 @@ STOP = LIT / "location_bridge_stop.txt"
 PREWARM_MP_SCENE = "town_6_castle"
 PREWARM_KEY = "%s:1" % PREWARM_MP_SCENE
 
-SLOT_EXE = {
-    "PlayerA": ("p10a", "mb_warband_wse2_p10a.exe", 0),
-    "PlayerB": ("p10b", "mb_warband_wse2_p10b.exe", 1),
-}
-SLOT_CAMP = {"PlayerA": "campaign_a", "PlayerB": "campaign_b"}
+# The one player of this client folder, in its own files; on the town servers
+# he is Location<letter>, by his player number.
+ME = "PlayerA"
+SLOT_EXE = {ME: ("p10a", "mb_warband_wse2_p10a.exe", 0)}
+SLOT_CAMP = {ME: "campaign_a"}
 
 if str(P7) not in sys.path:
     sys.path.insert(0, str(P7))
@@ -61,14 +61,14 @@ from start_location_test import (  # noqa: E402
     write_mp_team,
 )
 from launcher_server import load_launcher_server  # noqa: E402
+import server_access  # noqa: E402
 from server_access import Towns  # noqa: E402
 from window_util import set_pid_visible  # noqa: E402
 from wor_layout import campaign_module_dirs  # noqa: E402
 
 _SRV_CFG = load_launcher_server()
 LOCATION_HOST = str(_SRV_CFG.get("location_host") or "127.0.0.1")
-SLOT = 1 if (sys.argv[1] if len(sys.argv) > 1 else str(_SRV_CFG.get("player_slot"))) == "1" else 0
-MGR = Towns(SLOT)
+MGR = Towns(server_access.client_copy())
 
 
 def log(msg: str) -> None:
@@ -94,16 +94,13 @@ def log_wait_once() -> None:
 
 def camp_mods() -> list[Path]:
     mods: list[Path] = []
-    for name in ("LitdumSrcA", "LitdumSrcB", "LitdumSrc"):
-        mods.extend(campaign_module_dirs(name))
+    mods.extend(campaign_module_dirs(server_access.MODULE))
     return [m for m in mods if (m / "lua").is_dir()]
 
 
 def campaigns_alive() -> bool:
     pids = read_pids()
-    a = pid_alive(int(pids.get("campaign_a") or 0))
-    b = pid_alive(int(pids.get("campaign_b") or 0))
-    if a or b:
+    if pid_alive(int(pids.get("campaign_a") or 0)):
         return True
     # Hub may start the bridge before pids are written, or pids go stale while
     # the WSE2 campaign exe is still up — detect the live process as fallback.
@@ -111,68 +108,19 @@ def campaigns_alive() -> bool:
 
 
 def _campaign_exe_running() -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.windll.kernel32
-        CreateToolhelp32Snapshot = kernel32.CreateToolhelp32Snapshot
-        Process32FirstW = kernel32.Process32FirstW
-        Process32NextW = kernel32.Process32NextW
-        CloseHandle = kernel32.CloseHandle
-        TH32CS_SNAPPROCESS = 0x00000002
-
-        class PROCESSENTRY32W(ctypes.Structure):
-            _fields_ = [
-                ("dwSize", wintypes.DWORD),
-                ("cntUsage", wintypes.DWORD),
-                ("th32ProcessID", wintypes.DWORD),
-                ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
-                ("th32ModuleID", wintypes.DWORD),
-                ("cntThreads", wintypes.DWORD),
-                ("th32ParentProcessID", wintypes.DWORD),
-                ("pcPriClassBase", ctypes.c_long),
-                ("dwFlags", wintypes.DWORD),
-                ("szExeFile", wintypes.WCHAR * 260),
-            ]
-
-        snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-        if snap == -1:
-            return False
-        entry = PROCESSENTRY32W()
-        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-        found_pids: dict[str, int] = {}
-        ok = Process32FirstW(snap, ctypes.byref(entry))
-        while ok:
-            name = (entry.szExeFile or "").lower()
-            pid = int(entry.th32ProcessID)
-            if name == "mb_warband_wse2_a.exe":
-                found_pids["campaign_a"] = pid
-            elif name == "mb_warband_wse2_b.exe":
-                found_pids["campaign_b"] = pid
-            elif (
-                name.startswith("mb_warband_wse2")
-                and "dedicated" not in name
-                and name.endswith(".exe")
-                and "campaign_a" not in found_pids
-            ):
-                # Generic client fallback (single-exe layouts).
-                found_pids.setdefault("campaign_a", pid)
-            ok = Process32NextW(snap, ctypes.byref(entry))
-        CloseHandle(snap)
-        if found_pids:
+    """This folder's game, found by its path: another client copy on this PC
+    runs an exe of the same name."""
+    root = str(WARBAND).lower().rstrip("\\/") + os.sep
+    for pid in _pids_for_image("mb_warband_wse2_a.exe"):
+        if _process_image_path(pid).lower().startswith(root):
             try:
                 cur = read_pids()
-                cur.update(found_pids)
+                cur["campaign_a"] = pid
                 write_pids(cur)
             except Exception:
                 pass
             return True
-        return False
-    except Exception:
-        return False
+    return False
 
 
 _BATTLE_CACHE: tuple[float, bool] = (0.0, False)
@@ -206,7 +154,7 @@ def battle_active() -> bool:
         try:
             from start_battle_bridge import fetch_status
 
-            st_obj = fetch_status(SLOT)
+            st_obj = fetch_status()
             if st_obj:
                 st = str(st_obj.get("state") or "").strip().lower()
                 if st in ("accepted", "starting", "running"):
@@ -377,9 +325,9 @@ def on_mp_quit(slot: str) -> None:
 
 
 def poll_leave_flags() -> None:
-    """ESC Quit writes leave_PlayerA/B.txt — restore campaign, do not relaunch."""
+    """ESC Quit writes leave_PlayerA.txt — restore campaign, do not relaunch."""
     lua = MOD / "lua"
-    for slot in ("PlayerA", "PlayerB"):
+    for slot in (ME,):
         path = lua / ("leave_%s.txt" % slot)
         if not path.is_file():
             continue
@@ -396,7 +344,7 @@ def poll_leave_flags() -> None:
 
 def clear_leave_flags() -> None:
     lua = MOD / "lua"
-    for slot in ("PlayerA", "PlayerB"):
+    for slot in (ME,):
         path = lua / ("leave_%s.txt" % slot)
         if path.is_file():
             try:
@@ -412,7 +360,7 @@ def reap_dead_mp_clients() -> None:
             on_mp_quit(slot)
 
 
-MP_EXES = ("mb_warband_wse2_p10a.exe", "mb_warband_wse2_p10b.exe")
+MP_EXES = ("mb_warband_wse2_p10a.exe",)
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
 
@@ -622,11 +570,11 @@ def prewarm() -> None:
 
 def stop_clients_restore_campaign() -> None:
     log("stopping Location MP clients (dedicated stays with manager)")
-    slots = list(SESSION.mp.keys()) or ["PlayerA", "PlayerB"]
+    slots = list(SESSION.mp.keys()) or [ME]
     kill_mp_clients_only()
     for slot in slots:
         clear_slot_request(slot)
-    set_campaign_hidden(["PlayerA", "PlayerB"], False)
+    set_campaign_hidden([ME], False)
     _merge_location_pids()
 
 
@@ -634,11 +582,11 @@ def stop_everything(restore_campaign: bool) -> None:
     """Stop MP clients only — Location Manager owns dedicated lifecycle."""
     log("stopping LocationMP clients (manager keeps dedications)")
     kill_mp_clients_only()
-    for slot in ("PlayerA", "PlayerB"):
+    for slot in (ME,):
         clear_slot_request(slot)
     write_mp_team(0, False)
     if restore_campaign:
-        set_campaign_hidden(["PlayerA", "PlayerB"], False)
+        set_campaign_hidden([ME], False)
     SESSION.clear_clients()
     SESSION.mp_scene = ""
     SESSION.key = ""
@@ -697,6 +645,10 @@ def _start_one_client(slot: str) -> int | None:
     if time.time() < CONNECT_COOLDOWN.get(slot, 0):
         return None
     app_slot, exe, team = meta
+    try:
+        server_access.own_mutex(P10 / "runtime" / exe)
+    except OSError as exc:
+        log("mutex warn: %s" % exc)
     # Keep campaign visible until MP actually connects — otherwise a black
     # DlEmWin leaves the player staring at nothing (campaign already hidden).
     status_path = MOD / "lua" / "poc_status.txt"
@@ -706,7 +658,8 @@ def _start_one_client(slot: str) -> int | None:
             "CONNECT result ok=true"
         )
     try:
-        proc = start_mp_client(app_slot, exe, slot, team, hidden=False, port=SESSION.port or PORT)
+        proc = start_mp_client(app_slot, exe, server_access.profile_names("Player")[server_access.player_number()],
+                               team, hidden=False, port=SESSION.port or PORT)
     except Exception as exc:
         log("mp client failed %s: %s — campaign stays up" % (slot, exc))
         _note_connect_fail(slot)
@@ -864,7 +817,7 @@ def main() -> int:
     OPTED_OUT.clear()
     CONNECT_COOLDOWN.clear()
     CONNECT_FAILS.clear()
-    set_campaign_hidden(["PlayerA", "PlayerB"], False)
+    set_campaign_hidden([ME], False)
     prewarm()
 
     pending_key = None

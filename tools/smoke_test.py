@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the server, the world host and both clients; check they talk; stop them.
+"""Start the server, the world host and the clients; check they talk; stop them.
 
     py -3 tools/smoke_test.py              needs server\\, client_a\\ and client_b\\
     py -3 tools/smoke_test.py --watch 60   watch the running game longer
@@ -7,6 +7,8 @@
     py -3 tools/smoke_test.py --duel       only the duel (~4 min)
     py -3 tools/smoke_test.py --lord       both beat a lord: one is captured, one escapes (~5 min)
     py -3 tools/smoke_test.py --town       player A visits a town (~3 min)
+    py -3 tools/smoke_test.py --players 3  a third game, needs client_c\\ (setup_dev.py --clients 3)
+    py -3 tools/smoke_test.py --players 3 --two    two battles at the same time (~6 min)
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
@@ -39,8 +41,9 @@ RECRUIT = 46      # Swadian recruit
 LORDS = range(261, 381)
 STATUS = "http://127.0.0.1:27100/warband/link/status"
 NO_WINDOW = 0x08000000
-SLOTS = {0: "client_a", 1: "client_b", 2: "server"}
-NAMES = {0: "client A", 1: "client B", 2: "world host"}
+HOST = 100
+SLOTS = {0: "client_a", 1: "client_b", HOST: "server"}
+NAMES = {0: "client A", 1: "client B", 2: "client C", HOST: "world host"}
 
 procs: list[tuple[str, subprocess.Popen]] = []
 
@@ -49,8 +52,12 @@ def say(msg: str) -> None:
     print(time.strftime("%H:%M:%S ") + msg, flush=True)
 
 
+def clients() -> list[int]:
+    return [s for s in SLOTS if s != HOST]
+
+
 def test_accounts() -> list[str]:
-    """A copy of the world with two test players. Their session keys."""
+    """A copy of the world with a test player per client. Their session keys."""
     sys.path.insert(0, str(GAME / "server" / P7 / "external_controller"))
     import store
 
@@ -68,7 +75,7 @@ def test_accounts() -> list[str]:
     for acc in db.accounts():
         db.remove(acc["name"])
     keys = [db.new_session(db.register(name, secrets.token_urlsafe(12), db.new_invite())["id"], remember=False)
-            for name in ("SmokeA", "SmokeB")]
+            for name in ("SmokeA", "SmokeB", "SmokeC")[:len(clients())]]
     db.close()
     return keys
 
@@ -79,7 +86,7 @@ def spawn(name: str, bundle: str, script: str, *args: str) -> None:
     env = dict(os.environ, WOR_EMBEDDED="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     if bundle.startswith("client"):
         env.pop("WOR_DB", None)
-        env["WOR_SESSION_TOKEN"] = SESSIONS["client_b" == bundle]
+        env["WOR_SESSION_TOKEN"] = SESSIONS["abc".index(bundle[-1])]
     with log.open("wb") as f:
         procs.append((name, subprocess.Popen(
             [sys.executable, str(path), *args], cwd=path.parent, env=env, stdin=subprocess.DEVNULL,
@@ -142,7 +149,7 @@ def script_errors(since: float) -> list[str]:
 
 
 def lua_dir(slot: int, runtime: str = RT) -> Path:
-    return GAME / SLOTS[slot] / runtime / "Modules" / ("LitdumSrcA", "LitdumSrcB", "LitdumSrcW")[slot] / "lua"
+    return GAME / SLOTS[slot] / runtime / "Modules" / ("LitdumSrcW" if slot == HOST else "LitdumSrcA") / "lua"
 
 
 def cmd(folder: Path, line: str) -> str:
@@ -225,9 +232,9 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
 
 def battle_helpers() -> None:
     lit = LIT + "/"
-    for slot in (0, 1):
-        spawn("stack sync %d" % slot, SLOTS[slot], lit + "start_battle_stack_sync.py", str(slot))
-        spawn("battle bridge %d" % slot, SLOTS[slot], lit + "start_battle_bridge.py", str(slot))
+    for slot in clients():
+        spawn("stack sync %d" % slot, SLOTS[slot], lit + "start_battle_stack_sync.py")
+        spawn("battle bridge %d" % slot, SLOTS[slot], lit + "start_battle_bridge.py")
 
 
 def attack_together(party: str, drop: int | None = None) -> None:
@@ -269,43 +276,62 @@ def lord_of(slot: int, lord: int) -> dict:
     return dict(re.findall(r"(\w+)=(-?\w+)", text))
 
 
+def same_lord(slot: int, lord: int) -> bool:
+    """Is his copy in the player's game at the world's place, with the same soldiers?"""
+    a, b = lord_of(slot, lord), lord_of(HOST, lord)
+    if "x" not in a or "x" not in b:
+        return False
+    men = [re.search(r"party \S+ (\S+)", cmd(lua_dir(s), "stacks|%d" % lord)).group(1) for s in (slot, HOST)]
+    gap = max(abs(int(a[k]) - int(b[k])) for k in "xy")
+    return gap < 3000 and sorted(men[0].split("/")) == sorted(men[1].split("/"))
+
+
 def capture_lord(escapes: bool, skip: set) -> None:
     """Both players beat a lord. Player A attacked, so only he may end up
     with him; a lord who escapes is nobody's prisoner. B brings more men."""
     say("--- a lord who %s" % ("escapes" if escapes else "is captured"))
-    cmd(lua_dir(2), "capt|%d" % (100 if escapes else 0))
+    cmd(lua_dir(HOST), "capt|%d" % (100 if escapes else 0))
     for slot, n in ((0, 15), (1, 30)):
         cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % (RECRUIT, n))
     for lord in LORDS:
-        here, there = lord_of(2, lord), lord_of(0, lord)
+        here, there = lord_of(HOST, lord), lord_of(0, lord)
         if lord not in skip and here["party"] != "nil" and there["party"] != "nil" and here["prisoner_of"] == "-1":
             break
     else:
         raise RuntimeError("no free lord with a party")
     skip.add(lord)
-    helper_sees = lord_of(1, lord)
     # A small army, so that the players' recruits win.
     for op in ("party_clear|%s", "party_add_leader|%s,{0}".format(lord), "party_add_members|%s,{0},6".format(RECRUIT)):
-        cmd(lua_dir(2), "op|" + op % here["party"])
+        cmd(lua_dir(HOST), "op|" + op % here["party"])
     time.sleep(15)
+    # He was without soldiers for a moment: the players' copies of him may be new.
+    wait(lambda _st: lord_of(0, lord)["party"] != "nil" and lord_of(1, lord)["party"] != "nil", 30,
+         "both players see lord %d" % lord)
+    there, helper_sees = lord_of(0, lord), lord_of(1, lord)
     say("player A attacks lord %d (party %s)" % (lord, there["party"]))
     attack_together(there["party"])
     time.sleep(12)
-    state = {NAMES[s]: (lord_of(s, lord), holds(s, lord)) for s in (0, 1, 2)}
+    state = {NAMES[s]: (lord_of(s, lord), holds(s, lord)) for s in (0, 1, HOST)}
     for name, (st, n) in state.items():
         say("      %-10s holds him %d times, prisoner_of=%s party=%s" % (name, n, st["prisoner_of"], st["party"]))
     want = [0, 0, 0] if escapes else [1, 0, 1]      # the world host keeps a captured lord for A
     if [n for _st, n in state.values()] != want:
         raise RuntimeError("lord %d is held %s times (A, B, world), expected %s" % (
             lord, [n for _st, n in state.values()], want))
-    # (a new party of his has another id: the game raises one after a while)
+    # The world gives him a new party after a while. Until it does, his copy must
+    # go from both maps; after that the same copy may stand for the new one, but
+    # then it must be where the world has it, with the world's soldiers.
+    world = state[NAMES[HOST]][0]
     for s, old in ((0, there["party"]), (1, helper_sees["party"])):
-        if state[NAMES[s]][0]["party"] == old:
+        if state[NAMES[s]][0]["party"] != old:
+            continue
+        if world["party"] == "nil":
             raise RuntimeError("%s still has the beaten party %s on the map" % (NAMES[s], old))
-    say("ok    lord %d is where he belongs, his party is gone from both maps" % lord)
+        wait(lambda _st, s=s: same_lord(s, lord), 30, "%s shows his new party, as the world has it" % NAMES[s])
+    say("ok    lord %d is where he belongs, his beaten party is gone from both maps" % lord)
     if not escapes:
         cmd(lua_dir(0), "op|party_remove_prisoners|0,%d,1" % lord)
-        wait(lambda _st: lord_of(2, lord)["prisoner_of"] == "-1" and holds(2, lord) == 0, 25,
+        wait(lambda _st: lord_of(HOST, lord)["prisoner_of"] == "-1" and holds(HOST, lord) == 0, 25,
              "player A lets him go and the world frees him")
 
 
@@ -358,13 +384,13 @@ def cheat() -> None:
 def town() -> None:
     """Player A walks into a keep: its server lets him in with the password
     he got over the link, and not with another one."""
-    towns = {s: GAME / SLOTS[s] / "CampaignMP_Phase10/runtime/Modules/LocationMP/lua" for s in (0, 2)}
-    spawn("location bridge", SLOTS[0], LIT + "/start_location_bridge.py", "0")
+    towns = {s: GAME / SLOTS[s] / "CampaignMP_Phase10/runtime/Modules/LocationMP/lua" for s in (0, HOST)}
+    spawn("location bridge", SLOTS[0], LIT + "/start_location_bridge.py")
     ask = lua_dir(0) / "location_request.txt"
     began = time.time()
 
     def inside() -> bool:
-        log = towns[2] / "poc_status.txt"
+        log = towns[HOST] / "poc_status.txt"
         return log.is_file() and log.stat().st_mtime > began and any(
             "ded tick" in ln and " p" in ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines()[-3:])
 
@@ -408,20 +434,128 @@ def town() -> None:
          60, "player A left the town")
 
 
-def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool) -> None:
+def others(slot: int) -> dict:
+    """{player: {shown, x, y, gap, name}} as this player's game draws them."""
+    rows = [ln.split("|") for ln in cmd(lua_dir(slot), "others").splitlines() if ln.startswith("O|")]
+    return {int(f[1]): {"shown": f[3] == "1", "x": int(f[4]), "y": int(f[5]), "gap": int(f[6]), "name": f[7]}
+            for f in rows}
+
+
+def everyone_sees_everyone() -> None:
+    names = {s: "Smoke" + "ABC"[s] for s in clients()}
+    for me in clients():
+        seen = others(me)
+        want = {s: n for s, n in names.items() if s != me}
+        if {s: o["name"] for s, o in seen.items() if o["shown"]} != want:
+            raise RuntimeError("%s shows %s, expected %s" % (NAMES[me], seen, want))
+    say("ok    every game shows the other %d by name" % (len(names) - 1))
+
+
+def walk_apart(seconds: float = 40.0) -> None:
+    """Everyone walks his own way; how far behind are the copies elsewhere?"""
+    spots = {s: tuple(int(v) for v in (o["x"], o["y"]))
+             for me in clients() for s, o in others(me).items() if s != me}
+    for s, (x, y) in spots.items():
+        dx, dy = ((15000, 0), (-9000, 12000), (-9000, -12000))[s]
+        cmd(lua_dir(s), "walk|%d|%d" % (x + dx, y + dy))
+    gaps: list = []
+    end = time.time() + seconds
+    while time.time() < end:
+        for me in clients():
+            gaps += [o["gap"] for o in others(me).values() if o["shown"]]
+        time.sleep(1)
+    now = {s: (o["x"], o["y"]) for me in clients() for s, o in others(me).items()}
+    moved = {s: round(((now[s][0] - x) ** 2 + (now[s][1] - y) ** 2) ** 0.5 / 1000, 1) for s, (x, y) in spots.items()}
+    gaps.sort()
+    say("      walked %s map units; copies are off by %.2f on average, %.2f at most (%d looks)" % (
+        moved, sum(gaps) / len(gaps) / 1000, gaps[-1] / 1000, len(gaps)))
+    if min(moved.values()) < 1 or gaps[len(gaps) * 9 // 10] > 3000:
+        raise RuntimeError("the players' copies do not follow")
+    say("ok    the copies follow the walking players")
+    for s, (x, y) in spots.items():             # back: only a player close by is asked to help
+        cmd(lua_dir(s), "walk|%d|%d" % (x, y))
+    time.sleep(28)
+
+
+def two_battles() -> None:
+    """B and C fight a duel while A fights bandits, each on its own server."""
+    for slot in clients():
+        cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % (RECRUIT, 20 if slot == 0 else 6))
+    say("armies given, waiting for the server to store them")
+    time.sleep(14)
+    before = {s: army(s) for s in clients()}
+    battles = lambda: battle_status()["battles"]            # noqa: E731
+    cache = GAME / "server" / LIT / "runtime" / "battle_cache"
+
+    def duel_step(slot: int, action: int, target: int) -> None:
+        cmd(lua_dir(slot), "gv|g_rp_duel_target|%d" % target)
+        cmd(lua_dir(slot), "gv|g_rp_duel_action|%d" % action)
+        cmd(lua_dir(slot), "gv|g_rp_need_duel_upload|1")
+        cmd(lua_dir(slot), "script|remote_player_poll_duel|")
+
+    duel_step(1, 1, 3)
+    wait(lambda _st: [b["sides"] for b in battles()] == [[[1], [2]]], 15, "B challenges C, not the nearer A")
+    time.sleep(4)
+    duel_step(2, 2, 0)
+    wait(lambda _st: battles()[0]["state"] == "accepted", 15, "C accepts")
+    parties = [ln.split() for ln in cmd(lua_dir(0), "near").splitlines() if ln.startswith("Q")]
+    target = next((p for p in parties if 5 <= int(p[6]) <= 30), None)
+    if not target:
+        raise RuntimeError("no small party near player A: %s" % parties)
+    cmd(lua_dir(0), "pve|%s|1" % target[2])
+    st = wait(lambda _st: len(battles()) == 2 and all(b["state"] == "accepted" for b in battles()), 25,
+              "player A attacks party %s: a second battle" % target[2])
+    del st
+    running_now = battles()
+    if len({b["server"] for b in running_now}) != 2:
+        raise RuntimeError("both battles are on one server: %s" % running_now)
+    folder = {b["battle_id"]: cache / ("server%d" % b["server"]) if b["server"] else cache for b in running_now}
+    logs = {b["battle_id"]: GAME / "server" / (BATTLE_RT + str(b["server"] or "")) / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
+            for b in running_now}
+
+    def on_field(bid: int) -> bool:
+        return logs[bid].is_file() and "army spawn finished" in logs[bid].read_text(encoding="utf-8", errors="replace")
+
+    wait(lambda _st: all(on_field(b) for b in logs), 200, "soldiers are on both battlefields")
+    if len(battles()) != 2:
+        raise RuntimeError("one battle was over before the other began")
+    say("ok    two battles at the same time")
+    time.sleep(60)
+    going = {s for b in battles() for side in b["sides"] for s in side}
+    for slot in sorted(going & {0, 1}):
+        flag = GAME / SLOTS[slot] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "native_cmd.txt"
+        flag.write_text("%d|retreat|\n" % time.time_ns(), encoding="ascii")
+        say(NAMES[slot] + " retreats")
+    wait(lambda _st: not battles(), 600, "both battles are over")
+    want = {s: dict(a) for s, a in before.items()}
+    for bid, path in folder.items():
+        for ln in (path / "battle_result.txt").read_text(encoding="utf-8", errors="replace").splitlines():
+            say("      battle %d  %s" % (bid, ln))
+            if ln.startswith("army="):
+                owner, _team, troop, _n, _alive, dead, _wounded = map(int, ln[5:].split(","))
+                if owner in want and troop in want[owner]:
+                    want[owner][troop] -= dead
+    want = {s: {t: n for t, n in a.items() if n} for s, a in want.items()}
+    try:
+        wait(lambda _st: all(army(s) == want[s] for s in want), 40, "all three armies match the results: %s" % want)
+    except RuntimeError:
+        raise RuntimeError("armies %s, expected %s" % ({s: army(s) for s in want}, want)) from None
+
+
+def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool) -> None:
     say("starting the server")
     spawn("controller", "server", LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
     spawn("location manager", "server", "CampaignMP_Phase11/start_location_manager.py")
     spawn("battle daemon", "server", LIT + "/start_battle_daemon.py")
     spawn("world host", "server", LIT + "/start_world_host.py")
-    wait(lambda st: live(st, 2), 180, "world host is on the map")
-    for slot in (0, 1):
-        spawn("client %d" % slot, SLOTS[slot], LIT + "/start_litdum_client.py", "--no-sidecars", str(slot))
+    wait(lambda st: live(st, HOST), 180, "world host is on the map")
+    for slot in clients():
+        spawn("client %d" % slot, SLOTS[slot], LIT + "/start_litdum_client.py", "--no-sidecars")
         time.sleep(5)
-        spawn("net link %d" % slot, SLOTS[slot], LIT + "/start_net_link.py", str(slot))
+        spawn("net link %d" % slot, SLOTS[slot], LIT + "/start_net_link.py")
         wait(lambda st: live(st, slot), 180, NAMES[slot] + " is on the map")
-    first = wait(lambda st: st["npc"]["owner"] == 2 and st["npc"]["lords"]["parties"] > 50
+    first = wait(lambda st: st["npc"]["owner"] == HOST and st["npc"]["lords"]["parties"] > 50
                  and st["npc"]["centers"]["parties"] > 100, 60, "world host simulates the lords and centers")
     say("watching for %d s" % watch)
     time.sleep(watch)
@@ -431,10 +565,12 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool) -> No
             raise RuntimeError(NAMES[slot] + " stopped reporting")
     if last["npc"]["lords"]["rx"] <= first["npc"]["lords"]["rx"]:
         raise RuntimeError("the lord table stopped changing")
+    everyone_sees_everyone()
+    walk_apart()
     cheat()
     if visit:
         town()
-    if battle or lord or fight:
+    if battle or lord or fight or two:
         battle_helpers()
     if lord:
         used: set = set()
@@ -444,24 +580,26 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool) -> No
         fight_together()
     if battle or fight:
         duel()
-    say("ok    all three keep reporting (world hour %s -> %s)" % (first["world_hours"], last["world_hours"]))
+    if two:
+        two_battles()
+    say("ok    all keep reporting (world hour %s -> %s)" % (first["world_hours"], last["world_hours"]))
 
 
 def stop() -> None:
     # Let the client launchers close their game themselves: they also put the loading screens back.
-    clients = [(n, p) for n, p in procs if n.startswith("client") and p.poll() is None]
-    for name, _p in clients:
+    games = [(n, p) for n, p in procs if n.startswith("client") and p.poll() is None]
+    for name, _p in games:
         slot = int(name[-1])
-        flag = GAME / SLOTS[slot] / RT / "Modules" / ("LitdumSrcA", "LitdumSrcB")[slot] / "lua" / "quit_to_launcher.txt"
+        flag = GAME / SLOTS[slot] / RT / "Modules" / "LitdumSrcA" / "lua" / "quit_to_launcher.txt"
         if flag.parent.is_dir():
             flag.write_text("1\n", encoding="ascii")
     end = time.time() + 15
-    while time.time() < end and any(p.poll() is None for _n, p in clients):
+    while time.time() < end and any(p.poll() is None for _n, p in games):
         time.sleep(0.5)
     for _name, p in reversed(procs):
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, creationflags=NO_WINDOW)
     time.sleep(2)
-    for name, _p in clients:     # losses not taken off yet would hit the restored army
+    for name, _p in games:     # losses not taken off yet would hit the restored army
         (lua_dir(int(name[-1])) / "apply_casualties.txt").unlink(missing_ok=True)
 
 
@@ -473,9 +611,15 @@ def main() -> int:
     ap.add_argument("--duel", action="store_true")
     ap.add_argument("--lord", action="store_true")
     ap.add_argument("--town", action="store_true")
+    ap.add_argument("--players", type=int, choices=(2, 3), default=2)
+    ap.add_argument("--two", action="store_true")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
-    missing = [b for b in ("server", "client_a", "client_b") if not (GAME / b).is_dir()]
+    if args.players == 3:
+        SLOTS[2] = "client_c"
+    elif args.two:
+        sys.exit("--two needs --players 3")
+    missing = [b for b in SLOTS.values() if not (GAME / b).is_dir()]
     if missing:
         sys.exit("Missing: %s - run tools/setup_dev.py first" % ", ".join(missing))
     if server_runs() or running("mb_warband"):
@@ -494,7 +638,7 @@ def main() -> int:
     began = time.time()
     error = ""
     try:
-        play(args.watch, args.battle, args.lord, args.town, args.duel)
+        play(args.watch, args.battle, args.lord, args.town, args.duel, args.two)
     except (RuntimeError, KeyError) as exc:
         error = str(exc) or "failed"
     except KeyboardInterrupt:

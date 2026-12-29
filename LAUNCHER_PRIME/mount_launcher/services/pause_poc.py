@@ -20,19 +20,14 @@ def _ensure_path(folder: Path) -> None:
         sys.path.insert(0, root)
 
 
-def _launch_prefs() -> tuple[bool, int]:
-    """(client_mode, player_slot).
+def _client_mode() -> bool:
+    """client_mode of the launcher config.
 
     A packaged client bundle must join the dedicated server instead of standing
     up its own HTTP controller and Location Manager, which would fight the real
     server over the IPC port.
     """
-    cfg = load_config()
-    try:
-        slot = 1 if int(cfg.get("player_slot", 0)) == 1 else 0
-    except (TypeError, ValueError):
-        slot = 0
-    return bool(cfg.get("client_mode", False)), slot
+    return bool(load_config().get("client_mode", False))
 
 
 def sync_character_name(name: str) -> None:
@@ -55,11 +50,10 @@ def start_pause_poc_process(name: str = ""):
         raise WarbandLaunchError("Karakter yazilamadi:\n%s" % exc) from exc
 
     _ensure_path(LIT_DIR)
-    client_mode, slot = _launch_prefs()
-    if client_mode:
+    if _client_mode():
         from start_litdum_client import launch_litdum_client
 
-        proc = launch_litdum_client(slot)
+        proc = launch_litdum_client()
     else:
         from start_litdum_campaign import launch_litdum_campaign
 
@@ -73,15 +67,12 @@ def start_pause_poc_process(name: str = ""):
 
 def wait_pause_poc(proc) -> str:
     _ensure_path(LIT_DIR)
-    client_mode, slot = _launch_prefs()
+    client_mode = _client_mode()
     if client_mode:
-        from start_litdum_client import (
-            _resolve_slot,
-            quit_flag_path,
-            restore_shared_boot_art,
-        )
+        from server_access import MODULE
+        from start_litdum_client import quit_flag_path, restore_shared_boot_art
 
-        flag = quit_flag_path(_resolve_slot(slot)[0])
+        flag = quit_flag_path(MODULE)
     else:
         from start_litdum_campaign import quit_flag_path, restore_shared_boot_art
 

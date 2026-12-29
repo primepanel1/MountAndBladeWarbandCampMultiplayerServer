@@ -307,7 +307,6 @@ def install_all() -> None:
     mods = [
         LIT / "runtime" / "Modules" / "LitdumSrc",
         LIT / "runtime" / "Modules" / "LitdumSrcA",
-        LIT / "runtime" / "Modules" / "LitdumSrcB",
         # Battle client module: its Textures junction pointed at the Workshop
         # Litdum art (foggy "DIPLOMACY & LITDUM" load screen in battles).
         LIT / "runtime" / "Modules" / "LitdumBattle",

@@ -76,7 +76,7 @@ def problem(text: str) -> str:
         return "%d fields" % len(parts)
     for i, (part, rule) in enumerate(zip(parts, FIELDS)):
         if not rule.fullmatch(part):
-            return "field %d is not valid" % (i + 1)
+            return "field %d is not valid: %s" % (i + 1, ascii(part[:300]))
     if int(parts[2]) > MAX_INT:
         return "field 3 is not valid"
     return ""

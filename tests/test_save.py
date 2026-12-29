@@ -64,6 +64,15 @@ def test_the_old_save_file_is_taken_over_once(start_server):
     assert start_server().hub.world_hours == 5
 
 
+def test_an_old_save_has_nothing_for_the_third_player(start_server):
+    """Player number 2 used to be the world host; it never saved a character."""
+    link_server.STATE_FILE.write_text(json.dumps({"world_hours": 5, "npc_epoch": 3, "tables": {},
+                                                  "players": {"0": STATE, "1": STATE}}), encoding="utf-8")
+    c = start_server().join(2, hours=5)
+    c.event("HELLO", "lua")
+    assert c.wait_event("PRESTORE") == "none"
+
+
 def test_broken_old_save_starts_a_new_world(start_server):
     link_server.STATE_FILE.write_text("{ not json", encoding="utf-8")
     s = start_server()

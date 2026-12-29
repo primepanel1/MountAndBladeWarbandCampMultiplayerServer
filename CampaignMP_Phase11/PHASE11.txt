@@ -8,12 +8,12 @@ Components
 - location_manager/     dedicated lifecycle + crash recovery
 - start_location_manager.py   IPC 127.0.0.1:8765 + hybrid prewarm
 - start_server_manager_gui.py PySide6 Start/Stop/Restart/Category/All
-- patch_seamless_menus.py     LitdumSrcA/B enter_court + door missions
+- patch_seamless_menus.py     LitdumSrcA enter_court + door missions
 - lua/lua_request_location.lua  request_location_scene_* writers
 
 Wiring
 ------
-- start_litdum_dual.py starts Location Manager, then location bridge
+- wor_console_hub.py starts the Location Manager (server) and the location bridge (client)
 - start_location_bridge.py calls Manager IPC ensure (no local dedicated)
 - lua_dual.lua dofiles location_request.lua
 - install_location_presence.py copies location_request.lua

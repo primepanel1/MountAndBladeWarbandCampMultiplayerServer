@@ -10,8 +10,8 @@ import link_server
 def test_players_see_each_other(server):
     a = server.join(0, x=1500, y=-2500, n=42)
     b = server.join(1, x=-7000, y=8000, n=7)
-    assert b.wait_line("O", lambda s: s.startswith("O|1500|-2500|42|"))
-    assert a.wait_line("O", lambda s: s.startswith("O|-7000|8000|7|"))
+    assert b.wait_line("O", lambda s: s.startswith("O|0|Anna|1500|-2500|42|"))
+    assert a.wait_line("O", lambda s: s.startswith("O|1|Boris|-7000|8000|7|"))
 
 
 def test_bad_lines_do_not_drop_the_connection(server):

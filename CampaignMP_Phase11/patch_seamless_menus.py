@@ -288,7 +288,6 @@ def main() -> int:
     restore = "--restore" in sys.argv
     mods = [
         LIT / "runtime" / "Modules" / "LitdumSrcA",
-        LIT / "runtime" / "Modules" / "LitdumSrcB",
         LIT / "runtime" / "Modules" / "LitdumSrc",
     ]
     for mod in mods:

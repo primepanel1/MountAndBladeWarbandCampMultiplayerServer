@@ -84,7 +84,7 @@ def sync_bundle_config(cfg: dict) -> None:
     for key in SERVER_DEFAULTS:
         raw[key] = s[key]
     try:
-        raw["player_slot"] = 1 if int(cfg.get("player_slot", 0)) == 1 else 0
+        raw["player_slot"] = int(cfg.get("player_slot") or 0)
     except (TypeError, ValueError):
         raw["player_slot"] = 0
     name = str(cfg.get("player_name") or "").strip()

@@ -15,12 +15,13 @@ import time
 import threading
 from pathlib import Path
 
+import battle_server
+from battle_server import MODULE_NAME, RT, own_file
+
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P8 = WARBAND / "CampaignMP_Phase8"
-RT = P8 / "runtime"
-MOD = RT / "Modules" / "LitdumBattle"
-BLOG = LIT / "litdum_battle.log"
+MOD = RT / "Modules" / MODULE_NAME
+BLOG = own_file("litdum_battle.log")
 STOP = LIT / "battle_daemon_stop.txt"
 
 if str(LIT) not in sys.path:
@@ -35,7 +36,6 @@ from join_battle import (  # noqa: E402
     write_campaign_state,
 )
 from start_litdum_battle import (  # noqa: E402
-    BLOG as _,
     blog,
     battle_password,
     kill_dedicated,
@@ -45,15 +45,12 @@ from start_litdum_battle import (  # noqa: E402
     wait_battle_result,
     write_team,
     PORT,
-    MODULE_NAME,
-    CONFIG_NAME,
-    RT as RT2,
     PIDS,
 )
 
 POC = MOD / "lua" / "poc_status.txt"
 RESULT_MOD = MOD / "lua" / "battle_result.txt"
-CONSOLE_PID = LIT / "battle_console.pid"
+CONSOLE_PID = own_file("battle_console.pid")
 CONSOLE_SCRIPT = LIT / "run_battle_dedicated_console.py"
 
 
@@ -95,7 +92,7 @@ def reset_round_lua() -> None:
 
 
 def prepare_default_state(join: str = "") -> None:
-    if not (LIT / "campaign_state.txt").is_file():
+    if not battle_server.CAMPAIGN_STATE.is_file():
         write_campaign_state(DEFAULT_A, DEFAULT_B, 3, DEFAULT_MAP)
     refresh_module(join)
     reset_round_lua()
@@ -188,7 +185,7 @@ def run_round() -> bool:
     text = found.read_text(encoding="utf-8", errors="replace")
     cache = battle_cache_dir()
     (cache / "battle_result.txt").write_text(text, encoding="utf-8")
-    (LIT / "battle_result.txt").write_text(text, encoding="utf-8")
+    own_file("battle_result.txt").write_text(text, encoding="utf-8")
     blog("Round done — full result in Battle Server console")
     write_battle_state("done")
     time.sleep(2.0)
@@ -197,7 +194,17 @@ def run_round() -> bool:
     return True
 
 
+def run_once() -> int:
+    """A battle on a server that is only up for it (join_battle.py)."""
+    try:
+        return 0 if run_round() else 2
+    finally:
+        stop_dedicated()
+
+
 def main() -> int:
+    if "--once" in sys.argv[1:]:
+        return run_once()
     from wor_embed import embedded
 
     _launcher = WARBAND / "LAUNCHER_PRIME"

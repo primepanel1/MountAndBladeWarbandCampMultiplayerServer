@@ -19,8 +19,9 @@ import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from protocol import PLAYER_SLOTS
+
 PHASE7_ROOT = Path(__file__).resolve().parent.parent
-PLAYER_SLOTS = (0, 1)
 SESSION_SEC = 30 * 86400.0
 INVITE_SEC = 30 * 86400.0
 INVITE_CHARS = 16             # 80 random bits, then the server's fingerprint

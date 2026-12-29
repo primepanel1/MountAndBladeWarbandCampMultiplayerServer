@@ -2,7 +2,9 @@
 
 NOT Module System source.
 
-Vanilla Warband can only HTTP GET via send_message_to_url.
+Vanilla Warband can only HTTP GET via send_message_to_url. The poll only
+tells a player about invites and battles now; where the others are comes over
+the link (link_server.py), one line per player.
 Each instance reports its local player in the path:
 
   /warband/poll/{slot}/{x+bias}/{y+bias}/{n}
@@ -45,12 +47,19 @@ CMD_NAMES = {
 POSITION_SCALE = 1000
 COORD_BIAS = 1000000
 POLL_PATH_SUFFIX = "/{reg1}/{reg2}/{reg3}/{reg4}/{reg5}/{reg6}/{reg7}"
-SLOT_A = 0
-SLOT_B = 1
+# Player numbers. The world host is no player and stays clear of them.
+MAX_PLAYERS = 8
+PLAYER_SLOTS = tuple(range(MAX_PLAYERS))
+HOST_SLOT = 100
+
+
+def letter(slot):
+    """a..h, for file and profile names."""
+    return "abcdefgh"[int(slot)]
 
 
 def slot_name(slot):
-    return "player_a" if int(slot) == 0 else "player_b"
+    return "player_" + letter(slot)
 
 
 def encode_warband_body(integers, strings=None):

@@ -125,27 +125,32 @@ def test_pve_needs_troops_and_a_world_host(server):
     assert b.wait_event("PVR").endswith("no world server")
 
 
-def test_attack_starts_one_battle_at_a_time(server):
+def test_a_player_fights_one_battle_at_a_time(server):
     host, a = ready_for_pve(server)
     a.event("PVE", "1|L|300")
     req = host.wait_event("PVQ").split("|")[0]
     host.event("PVS", "%s|0|L|300|21:9/22:3" % req)
     wait_for(lambda: server.relaunches == 1, what="the battle")
     assert status(server)["participants"] == [0]
+    assert controller.start_pve_battle(0, "Q", "5", "21:4") == "you are already in a battle"
     b = server.join(1)
     b.event("PSAVE", "0|0|0|" + STACKS)
     wait_for(lambda: server.hub.player_state.get(1), what="the second player's state")
-    assert controller.start_pve_battle(1, "Q", "5", "21:4") == "another battle is running"
+    assert controller.start_pve_battle(1, "L", "300", "21:4") == "another player is fighting them"
 
 
-def finish(monkeypatch, tmp_path, text):
+def finish(monkeypatch, tmp_path, text, slot=0):
     """The battle server's result is in: hand out what it means."""
+    fight = controller.WORLD.fight_of(slot)
     cache = tmp_path / "battle_cache"
+    if fight["server"]:
+        cache = cache / ("server%d" % fight["server"])
     (cache / "battle_result.txt").write_text(text)
     lit = load_module("litdum_controller", LIT / "external_controller" / "controller.py")
     # importing it points the shared module at the real folders: undo
-    monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", cache)
-    lit.pve_done()
+    monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", tmp_path / "battle_cache")
+    lit.pve_done(fight)
+    controller.end_battle(fight)
 
 
 @pytest.mark.parametrize("winner,won", [("A", "1"), ("B", "0"), ("draw", "2")])
@@ -173,8 +178,8 @@ def joint(server, near=True):
 def test_a_player_close_by_joins_the_battle(server, monkeypatch, tmp_path):
     host, a, b = joint(server)
     bid = status(server)["battle_id"]
-    assert b.wait_event("HELP") == "ask|%d|0|12|20" % bid
-    assert a.wait_event("HELP") == "wait|%d|1|20" % bid
+    assert b.wait_event("HELP") == "ask|%d|0|12|20|Anna" % bid
+    assert a.wait_event("HELP") == "wait|%d|1|20|Boris" % bid
     assert server.relaunches == 0 and status(server)["fight_state"] == "gathering"
     a.event("HLPA", "%d|1" % bid)                     # only the invited one can answer
     b.event("HLPA", "%d|1" % bid)

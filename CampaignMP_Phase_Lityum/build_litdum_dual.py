@@ -1,4 +1,4 @@
-"""Compile LitdumSrcA and LitdumSrcB (HTTP remote party). LitdumSrc single stays.
+"""Compile LitdumSrcA, the campaign every player runs. LitdumSrc single stays.
 
 Usage: py -3 build_litdum_dual.py
 Does not write Phase 4/5/6/7, PausePoC, Workshop, or backups.
@@ -78,7 +78,7 @@ def _junction(src, dst):
         sys.stderr.write("junction failed %s -> %s (rc %s)\n" % (src, dst, rc))
 
 
-def prepare_slot(folder, title):
+def prepare_module(folder, title):
     out = ROOT / "runtime" / "Modules" / folder
     if not WORKSHOP.is_dir():
         sys.stderr.write("Missing Workshop Litdum: %s\n" % WORKSHOP)
@@ -107,17 +107,16 @@ def prepare_slot(folder, title):
     return out
 
 
-def compile_slot(slot):
-    folder = "LitdumSrcA" if slot == 0 else "LitdumSrcB"
-    title = "Diplomacy_4.litdum A" if slot == 0 else "Diplomacy_4.litdum B"
-    out = prepare_slot(folder, title)
+def compile_campaign():
+    folder = "LitdumSrcA"
+    out = prepare_module(folder, "Diplomacy_4.litdum A")
     if out is None:
         return 1
     export = str(out).replace("\\", "/")
     if not export.endswith("/"):
         export += "/"
     MS.joinpath("module_rp_slot.py").write_text(
-        "rp_local_slot = %d\nrp_enabled = 1\n" % slot, encoding="ascii"
+        "rp_local_slot = 0\nrp_enabled = 1\n", encoding="ascii"
     )
     MS.joinpath("module_info.py").write_text(
         "\nexport_dir = %r\n" % export, encoding="ascii"
@@ -127,7 +126,7 @@ def compile_slot(slot):
         print("==== %s ====" % step)
         rc = subprocess.call(["py", "-2", step], cwd=str(MS))
         if rc != 0:
-            sys.stderr.write("FAILED %s rc=%s slot=%s\n" % (step, rc, folder))
+            sys.stderr.write("FAILED %s rc=%s\n" % (step, rc))
             return rc
     for pyc in MS.glob("*.pyc"):
         try:
@@ -154,12 +153,9 @@ def compile_slot(slot):
 
 
 def main():
-    arg = sys.argv[1].lower() if len(sys.argv) > 1 else "both"
-    slots = [0, 1] if arg in ("both", "ab") else ([0] if arg == "a" else [1])
-    for slot in slots:
-        rc = compile_slot(slot)
-        if rc:
-            return rc
+    rc = compile_campaign()
+    if rc:
+        return rc
     MS.joinpath("module_rp_slot.py").write_text(
         "rp_local_slot = 0\nrp_enabled = 0\n", encoding="ascii"
     )
@@ -170,8 +166,7 @@ def main():
         rc = subprocess.call([sys.executable, str(patch)], cwd=str(patch.parent))
         if rc != 0:
             sys.stderr.write("WARN: seamless patch rc=%s\n" % rc)
-    print("Dual compile finished: LitdumSrcA + LitdumSrcB")
-    print("Launch: py -3 start_litdum_dual.py")
+    print("Next: py -3 deploy_dual_to_bundles.py")
     print("HARITAYA CIK still uses LitdumSrc (build_litdum_src.py)")
     return 0
 

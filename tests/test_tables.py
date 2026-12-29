@@ -29,7 +29,8 @@ def sidecar(server, tmp_path, monkeypatch):
     door = ("127.0.0.1", free_port())
     monkeypatch.setattr(sa, "local_address", lambda slot: door)
     monkeypatch.setenv(sa.ENV_TOKEN, server.tokens[1])
-    monkeypatch.setattr(sys, "argv", ["start_net_link.py", "1"])
+    monkeypatch.setattr(sa, "player_number", lambda: 1)
+    monkeypatch.setattr(sys, "argv", ["start_net_link.py"])
     t = threading.Thread(target=nl.main, daemon=True)
     t.start()
 
@@ -104,17 +105,17 @@ def test_sidecar_ignores_a_half_written_file(server, sidecar):
     out.write_text("1\nST|111|222|5|9|0|0\n")          # no END
     wait_for(lambda: 1 in server.hub._conns, what="the sidecar")
     b = server.join(0)
-    b.wait_line("O")
-    assert not [s for s in b.got("O") if s.startswith("O|111|")]
+    b.wait_line("ME")
+    assert not [s for s in b.got("O") if "|111|" in s]
     out.write_text("2\nST|111|222|5|9|0|0\nEND\n")
-    b.wait_line("O", lambda s: s.startswith("O|111|222|5|"))
+    b.wait_line("O", lambda s: s.startswith("O|1|Boris|111|222|5|"))
 
 
 def test_the_local_door_passes_the_games_requests_on(server, sidecar):
     sa = sidecar.access
     assert wait_for(lambda: sa.ask(1, "/warband/battle/status"), what="the net link's local door")
     a = server.join(0, x=700, y=800, n=9)
-    a.wait_line("O")
+    a.wait_line("ME")
     # The number in the path does not matter: the login decided who this is.
     got = wait_for(lambda: (t := sa.ask(1, "/warband/poll/0/1000001/1000001/5")) != "0" and t, what="player A's place")
     assert got.split("|")[1:4] == ["700", "800", "9"]

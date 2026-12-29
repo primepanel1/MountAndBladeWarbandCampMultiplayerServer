@@ -43,6 +43,9 @@ in both games must match the server's result.
 `--lord` (about 5 minutes) lets both players beat two lords: one is captured, one escapes. Only the player who attacked
 may hold the captured one, and the beaten party must disappear from both maps.
 
+`--players 3 --two` (about 8 minutes) needs a third client folder (`py -3 tools/setup_dev.py --clients 3`). All three
+players must see each other on the map; then two of them duel while the third fights bandits on another battle server.
+
 If you fix a bug in the server, add a test that fails without the fix.
 
 ## Rules

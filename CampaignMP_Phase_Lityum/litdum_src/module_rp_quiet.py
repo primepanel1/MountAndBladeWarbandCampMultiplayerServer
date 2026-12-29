@@ -225,10 +225,11 @@ def apply_scripts(scripts):
             block = list(scripts[i][-1])
             head, rest = block[:2], block[2:]
             block = head + [
+                (party_get_template_id, ":rp_t0", ":var0"),
+                (party_get_template_id, ":rp_t1", ":var1"),
                 (try_begin),
-                (gt, "$g_rp_battle_marker", 0),
-                (this_or_next | eq, ":var0", "$g_rp_battle_marker"),
-                (eq, ":var1", "$g_rp_battle_marker"),
+                (this_or_next | eq, ":rp_t0", "pt_rp_battle_marker"),
+                (eq, ":rp_t1", "pt_rp_battle_marker"),
                 (set_trigger_result, 0),
                 (else_try),
             ] + rest + [(try_end)]

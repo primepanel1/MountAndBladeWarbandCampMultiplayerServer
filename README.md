@@ -1,6 +1,6 @@
 # War of Realms: a multiplayer campaign for Warband
 
-A mod project that makes the campaign map of Mount & Blade: Warband playable together. Two players travel in
+A mod project that makes the campaign map of Mount & Blade: Warband playable together. Up to eight players travel in
 the same world, lords and caravans are synchronised from the server, and battles are fought on a separate
 battle server. Work in progress.
 
@@ -36,19 +36,20 @@ py -3 tools/setup_dev.py --wse2-zip "C:\path\to\WSE2.zip"
 ```
 
 `--check` changes nothing, it only lists what is missing. Setup compiles the modules in a few minutes and then
-creates the `server\`, `client_a\` and `client_b\` bundles in the game folder (about 31 GB of copies).
+creates the `server\`, `client_a\` and `client_b\` bundles in the game folder (about 30 GB of copies). Both client folders
+hold the same files; `--clients 3` makes another one.
 To only compile the code, add `--no-bundles`.
 
 ## Running (two players on one PC)
 
-1. `server\start_server.bat`. The first start writes two invite codes to
+1. `server\start_server.bat`. The first start writes eight invite codes to
    `server\CampaignMP_Phase7\secrets\INVITE_CODES.txt`.
 2. `client_a\start_client.bat`. In the login window tick "İlk kez giriyorum" (first time here), choose a name and a
    password and enter the first code. Wait until the game reaches the menu.
 3. `client_b\start_client.bat`, the same with the second code.
 
-The first account gets character A, the second character B. From another PC, enter the server's address in the login
-window.
+Every account gets a player number from 0 to 7; the server has room for eight. From another PC, enter the server's
+address in the login window. `py -3 build_wor_bundles.py --target client` makes the one `client\` folder to give to players.
 
 ## Accounts and security
 
@@ -63,9 +64,11 @@ window.
   not ruled out yet. `"cheat_check": "log"` in `server\config.json` only writes down and refuses nothing.
 - **Battle and town servers** get a new admin password at every start and a join password that only their players are
   told. Their game traffic (UDP) is the engine's own and is not encrypted.
-- **Ports to open** for players on other PCs: TCP 27101 and UDP 7248, 7250-7749. Everything else listens on
+- **Ports to open** for players on other PCs: TCP 27101 and UDP 7241-7248, 7250-7749. Everything else listens on
   127.0.0.x. The game itself can only talk to port 80, so each client's net link answers it there on a loopback
   address; if another program (IIS, for example) holds port 80 for the whole PC, duels will not work.
+- **Several battles** can run at the same time, each on its own server process and port (7248, 7247, ...). `"battle_servers"`
+  in `server\config.json` sets how many (4 by default, 8 at most).
 - **Back up** `server\CampaignMP_Phase7\wor.db` (SQLite: accounts and world). Never share the `secrets` folder.
 
 This is young code that nobody outside the project has reviewed. For a server on the internet, invite only people you

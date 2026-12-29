@@ -1,4 +1,4 @@
-"""Copy the dual-client (LitdumSrcA/B) build and its sidecars into the live bundles.
+"""Copy the LitdumSrcA build and its sidecars into the live bundles.
 
 Faster than build_wor_bundles.py (which rebuilds whole bundles and rewrites
 their config.json). Only the files below are copied; bundle configs, saves and
@@ -15,7 +15,8 @@ from pathlib import Path
 
 DEV = Path(__file__).resolve().parent
 ROOT = DEV.parent
-BUNDLES = ("server", "client_a", "client_b")
+CLIENTS = tuple(n for n in ("client", *("client_" + c for c in "abcdefgh")) if (ROOT / n).is_dir())
+BUNDLES = ("server", *CLIENTS)
 LIT = "CampaignMP_Phase_Lityum"
 
 # (source relative to dev, destination relative to bundle)
@@ -32,9 +33,13 @@ FILES = (
     (LIT + "/start_location_bridge.py", LIT + "/start_location_bridge.py"),
     (LIT + "/start_battle_daemon.py", LIT + "/start_battle_daemon.py"),
     (LIT + "/start_litdum_battle.py", LIT + "/start_litdum_battle.py"),
+    (LIT + "/battle_server.py", LIT + "/battle_server.py"),
+    (LIT + "/patch_litdum_battle.py", LIT + "/patch_litdum_battle.py"),
+    (LIT + "/run_battle_dedicated_console.py", LIT + "/run_battle_dedicated_console.py"),
     (LIT + "/LitdumBattle.txt", LIT + "/LitdumBattle.txt"),
     ("CampaignMP_Phase10/LocationMP.txt", "CampaignMP_Phase10/LocationMP.txt"),
     ("CampaignMP_Phase10/lua_location.lua", "CampaignMP_Phase10/lua_location.lua"),
+    ("CampaignMP_Phase10/start_location_test.py", "CampaignMP_Phase10/start_location_test.py"),
     ("CampaignMP_Phase10/lua_location.lua", "CampaignMP_Phase10/runtime/Modules/LocationMP/lua/main.lua"),
     ("CampaignMP_Phase11/start_location_manager.py", "CampaignMP_Phase11/start_location_manager.py"),
     ("CampaignMP_Phase11/start_server_manager_gui.py", "CampaignMP_Phase11/start_server_manager_gui.py"),
@@ -49,7 +54,7 @@ FILES = (
     (LIT + "/start_battle_stack_sync.py", LIT + "/start_battle_stack_sync.py"),
     (LIT + "/join_battle.py", LIT + "/join_battle.py"),
     (LIT + "/wor_console_hub.py", LIT + "/wor_console_hub.py"),
-    # World host (slot 2): installed into the server bundle by setup_world_host.py
+    # World host (number 100): installed into the server bundle by setup_world_host.py
     (LIT + "/start_world_host.py", LIT + "/start_world_host.py"),
     (LIT + "/setup_world_host.py", LIT + "/setup_world_host.py"),
     (LIT + "/start_litdum_client.py", LIT + "/start_litdum_client.py"),
@@ -65,29 +70,27 @@ FILES = (
      "CampaignMP_Phase7/external_controller/protocol.py"),
     # Engine-menu clicker (waits for menu_ready.txt, 60 s since 12.12.2026)
     ("CampaignMP_PausePoC/start_pause_poc.py", "CampaignMP_PausePoC/start_pause_poc.py"),
-    ("LAUNCHER_PRIME/mount_launcher/services/server_sync.py",
-     "LAUNCHER_PRIME/mount_launcher/services/server_sync.py"),
-    ("LAUNCHER_PRIME/mount_launcher/app.py", "LAUNCHER_PRIME/mount_launcher/app.py"),
-    ("LAUNCHER_PRIME/mount_launcher/views/settings_page.py",
-     "LAUNCHER_PRIME/mount_launcher/views/settings_page.py"),
+    *((p, p) for p in ("LAUNCHER_PRIME/mount_launcher/" + f for f in (
+        "app.py", "services/__init__.py", "services/language.py", "services/pause_poc.py",
+        "services/server_sync.py", "services/warband_worker.py",
+        "views/main_menu.py", "views/profile_hub.py", "views/settings_page.py"))),
 )
 
-MODULES = ("LitdumSrcA", "LitdumSrcB")
+MODULES = ("LitdumSrcA",)
 # Text of the engine's own screens (network error boxes, server list ...),
 # read by Warband from Modules/<mod>/languages/<lang>/ui.csv over the game's
 # languages folder. Checked live 12.12.2026 (ui_camp on the map bar).
 UI_TEXT = LIT + "/ui_text"
-UI_MODULES = ("LitdumSrcA", "LitdumSrcB", "LitdumBattle")
+UI_MODULES = ("LitdumSrcA", "LitdumBattle")
 UI_MODULE_HOMES = (LIT + "/runtime/Modules", "CampaignMP_Phase7/runtime/Modules", "CampaignMP_Phase8/runtime/Modules")
 MODULE_HOMES = (LIT + "/runtime/Modules", "CampaignMP_Phase7/runtime/Modules")
 # WSE2 native layer (12.12.2026): FFI-enabled LuaJIT built by
 # wse2_native/build_luajit_ffi.py (same commit + WSE2 sandbox as the stock
 # DLL) and wor_native.lua (hooks). Clients only; the dedicated server keeps
 # the stock DLL. The stock DLL is kept once as lua51.dll.wse2_orig.
-NATIVE_BUNDLES = ("client_a", "client_b")
 NATIVE_DLL = "wse2_native/out/lua51.dll"
-NATIVE_RUNTIMES = ("CampaignMP_Phase7/runtime",  # campaign (LitdumSrcA/B)
-                   "CampaignMP_Phase8/runtime")  # battle client (p8a/p8b exes)
+NATIVE_RUNTIMES = ("CampaignMP_Phase7/runtime",  # campaign
+                   "CampaignMP_Phase8/runtime")  # battle client
 NATIVE_LUA = "wse2_native/wor_native.lua"
 
 
@@ -142,7 +145,12 @@ def main() -> int:
                         continue
                     (dst_mod / "languages" / lang_dir.name).mkdir(parents=True, exist_ok=True)
                     total += copy(lang_dir / "ui.csv", dst_mod / "languages" / lang_dir.name / "ui.csv", dry)
-        if bundle in NATIVE_BUNDLES:
+        copy_file = broot / LIT / "client_copy.txt"
+        if bundle in CLIENTS and not copy_file.is_file():     # its number among the clients on this PC
+            total += 1
+            if not dry:
+                copy_file.write_text("%d\n" % max(0, "abcdefgh".find(bundle[7:8] or "a")), encoding="ascii")
+        if bundle in CLIENTS:
             for rt in NATIVE_RUNTIMES:
                 dll = broot / rt / "lua51.dll"
                 if not dll.is_file():

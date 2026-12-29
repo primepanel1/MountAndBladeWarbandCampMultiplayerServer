@@ -41,11 +41,10 @@ def _print(msg: str) -> None:
         except Exception:
             pass
 
-# player_slot 0 -> LitdumSrcA, 1 -> LitdumSrcB (dual build)
-SLOT_MODULES = {
-    0: ("LitdumSrcA", "mb_warband_wse2_a.exe", "mb_warband_wse2.exe", "PlayerA"),
-    1: ("LitdumSrcB", "mb_warband_wse2_b.exe", None, "PlayerB"),
-}
+EXE_NAME = "mb_warband_wse2_a.exe"
+# This folder's player in its own files (location_request.txt ...). Who he is
+# on the server comes with the login.
+LABEL = "PlayerA"
 
 
 def _ensure_poc_path() -> None:
@@ -130,7 +129,7 @@ def _ensure_seamless(mod: Path) -> None:
         print("WARN seamless patch:", exc)
 
 
-def _check_login(slot: int) -> None:
+def _check_login() -> None:
     """The server decides who we are. Without a login the game would only
     show an empty world, so it does not start."""
     import server_access
@@ -141,33 +140,33 @@ def _check_login(slot: int) -> None:
         raise RuntimeError("Sunucu girişi kabul etmedi: %s\nstart_client.bat ile yeniden giriş yap." % exc) from None
     except OSError as exc:
         raise RuntimeError("Sunucuya ulaşılamadı: %s" % exc) from None
-    if int(who["slot"]) != int(slot):
-        raise RuntimeError("Bu hesap %s karakterini oynuyor. Oyunu yeniden başlat." % "AB"[int(who["slot"])])
     _print("Logged in as %s." % who["name"])
 
 
-def _slot_tag(slot: int) -> str:
-    return "[A]" if int(slot) == 0 else "[B]"
+def _group() -> str:
+    """The window group of this copy (console_tile.py)."""
+    from server_access import client_copy
+
+    return "client_b" if client_copy() % 2 else "client_a"
 
 
-def _start_sidecar(title: str, script: Path, slot: int) -> None:
+def _start_sidecar(title: str, script: Path) -> None:
     stop_name = script.stem.replace("start_", "") + "_stop.txt"
     stop = HERE / stop_name
     if stop.is_file():
         stop.unlink()
-    tagged = "%s %s" % (_slot_tag(slot), title)
-    group = "client_a" if int(slot) == 0 else "client_b"
+    group = _group()
+    tagged = "[%s] %s" % (group[-1].upper(), title)
     if sys.platform == "win32":
-        line = 'cmd /c title %s & "%s" "%s" %d & echo. & echo [%s] exited & pause' % (
+        line = 'cmd /c title %s & "%s" "%s" & echo. & echo [%s] exited & pause' % (
             tagged,
             sys.executable,
             script,
-            slot,
             tagged,
         )
         proc = subprocess.Popen(line, cwd=str(HERE), creationflags=subprocess.CREATE_NEW_CONSOLE)
     else:
-        proc = subprocess.Popen([sys.executable, str(script), str(slot)], cwd=str(HERE))
+        proc = subprocess.Popen([sys.executable, str(script)], cwd=str(HERE))
     try:
         from console_tile import register
 
@@ -186,24 +185,24 @@ def _hub_owns_sidecars() -> bool:
     ).strip() in ("1", "true", "yes", "on")
 
 
-def _start_client_bridge(player_slot: int = 0) -> None:
-    _start_sidecar("Location bridge", HERE / "start_location_bridge.py", player_slot)
+def _start_client_bridge() -> None:
+    _start_sidecar("Location bridge", HERE / "start_location_bridge.py")
 
 
-def _start_battle_sidecars(player_slot: int) -> None:
-    _start_sidecar("Battle stack sync", HERE / "start_battle_stack_sync.py", player_slot)
-    _start_sidecar("Battle bridge", HERE / "start_battle_bridge.py", player_slot)
+def _start_battle_sidecars() -> None:
+    _start_sidecar("Battle stack sync", HERE / "start_battle_stack_sync.py")
+    _start_sidecar("Battle bridge", HERE / "start_battle_bridge.py")
     if (HERE / "start_net_link.py").is_file():
-        _start_sidecar("Net link", HERE / "start_net_link.py", player_slot)
+        _start_sidecar("Net link", HERE / "start_net_link.py")
     if (HERE / "start_nopause_watchdog.py").is_file():
-        _start_sidecar("Nopause", HERE / "start_nopause_watchdog.py", player_slot)
+        _start_sidecar("Nopause", HERE / "start_nopause_watchdog.py")
 
 
-def _org_clear(player_slot: int) -> None:
+def _org_clear() -> None:
     tile = HERE / "console_tile.py"
     if not tile.is_file():
         return
-    group = "client_a" if int(player_slot) == 0 else "client_b"
+    group = _group()
     try:
         subprocess.call(
             [sys.executable, str(tile), "clear", group],
@@ -215,11 +214,11 @@ def _org_clear(player_slot: int) -> None:
         pass
 
 
-def _tile_client_consoles(player_slot: int) -> None:
+def _tile_client_consoles() -> None:
     tile = HERE / "console_tile.py"
     if not tile.is_file():
         return
-    group = "client_a" if int(player_slot) == 0 else "client_b"
+    group = _group()
     try:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
         subprocess.Popen(
@@ -232,11 +231,11 @@ def _tile_client_consoles(player_slot: int) -> None:
         print("WARN tile:", exc)
 
 
-def _install_live_profile(player_label: str) -> None:
+def _install_live_profile() -> None:
     """Point the real Roaming profiles.dat at this client's slot.
 
-    WSE2 ignores per-process APPDATA, so both names must stay in the one live
-    file with `selected` on our slot — otherwise a second local client finds its
+    WSE2 ignores per-process APPDATA, so all names must stay in the one live
+    file with `selected` on our own — otherwise a second local client finds its
     profile already in use and never reaches the menu.
     """
     try:
@@ -245,8 +244,9 @@ def _install_live_profile(player_label: str) -> None:
         from profiles_util import backup_live_profiles, install_live_profiles
 
         backup_live_profiles(P7 / "live_profiles.dat.bak")
-        install_live_profiles(("PlayerA", "PlayerB"), 1 if player_label == "PlayerB" else 0)
-        _print("Profile set: %s" % player_label)
+        from server_access import player_number, profile_names
+
+        install_live_profiles(profile_names("Player"), player_number())
     except Exception as exc:
         print("WARN profiles:", exc)
 
@@ -325,31 +325,20 @@ def _kill_stale_client(exe_path: Path) -> None:
         time.sleep(1.5)
 
 
-def _resolve_slot(player_slot: int) -> tuple[str, str, str]:
-    slot = 0 if int(player_slot) != 1 else 1
-    mod_name, exe_a, exe_fallback, label = SLOT_MODULES[slot]
-    src = RT / "Modules" / mod_name
-    if not (src / "simple_triggers.txt").is_file():
-        if slot == 1:
-            raise RuntimeError(
-                "LitdumSrcB modülü yok.\n"
-                "Geliştirici PC'de: py -3 build_litdum_dual.py\n"
-                "Sonra güncel klasörü bu PC'ye kopyala."
-            )
+def _game_exe(module: str) -> str:
+    if not (RT / "Modules" / module / "simple_triggers.txt").is_file():
         raise RuntimeError(
-            "LitdumSrc modülü yok.\n"
-            "Geliştirici PC'de: py -3 build_litdum_src.py\n"
-            "Sonra güncel MountBlade Warband klasörünü bu PC'ye kopyala."
+            "%s modülü yok.\n"
+            "Geliştirici PC'de: py -3 build_litdum_dual.py\n"
+            "Sonra güncel klasörü bu PC'ye kopyala." % module
         )
-    exe = P7_RT / exe_a
-    if not exe.is_file() and exe_fallback:
-        exe = P7_RT / exe_fallback
+    exe = P7_RT / EXE_NAME
     if not exe.is_file():
         raise RuntimeError("WSE2 exe bulunamadı: %s" % exe)
-    return mod_name, str(exe.name), label
+    return exe.name
 
 
-def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
+def launch_litdum_client() -> subprocess.Popen | None:
     _ensure_poc_path()
     from start_pause_poc import (
         apply_shared_boot_art,
@@ -358,9 +347,10 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
         _spawn_menu_clicker,
     )
 
-    mod_name, exe_name, player_label = _resolve_slot(player_slot)
-    _check_login(player_slot)
-    seed = "b" if player_label == "PlayerB" else "a"
+    from server_access import MODULE as mod_name
+
+    exe_name, player_label, seed = _game_exe(mod_name), LABEL, "a"
+    _check_login()
     mod_src = RT / "Modules" / mod_name
 
     try:
@@ -371,10 +361,10 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
         restore_escape_buttons = None  # type: ignore
 
     # The game asks our own net link, which passes it on over the encrypted link.
-    from server_access import local_url, patch_game_urls
+    from server_access import client_copy, local_url, own_mutex, patch_game_urls
 
     for mod in (mod_src, P7_RT / "Modules" / mod_name):
-        patch_game_urls(mod, local_url(player_slot))
+        patch_game_urls(mod, local_url(client_copy()))
 
     _ensure_seamless(mod_src)
     _install_lua(mod_src, player_label, seed)
@@ -415,9 +405,10 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
     apply_shared_boot_art(load_art)
 
     _kill_stale_client(P7_RT / exe_name)
-    _install_live_profile(player_label)
+    _install_live_profile()
+    own_mutex(P7_RT / exe_name)
 
-    _print("Starting client: %s (%s)" % (mod_name, player_label))
+    _print("Starting client: %s" % mod_name)
     try:
         proc = subprocess.Popen(
             [str(P7_RT / exe_name), "--module", mod_name, "--no-intro"],
@@ -433,8 +424,7 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
         from phase7_clients import read_pids, write_pids
 
         pids = read_pids()
-        key = "campaign_b" if player_label == "PlayerB" else "campaign_a"
-        pids[key] = proc.pid
+        pids["campaign_a"] = proc.pid
         write_pids(pids)
     except Exception as exc:
         _print("WARN pids: %s" % exc)
@@ -452,37 +442,32 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
     if _hub_owns_sidecars():
         _print("sidecars owned by Console Hub — skipping CMD windows")
     else:
-        _org_clear(player_slot)
-        _start_client_bridge(player_slot)
-        _start_battle_sidecars(player_slot)
+        _org_clear()
+        _start_client_bridge()
+        _start_battle_sidecars()
         try:
             from console_tile import register
 
-            group = "client_a" if int(player_slot) == 0 else "client_b"
-            register(group, int(proc.pid), "campaign-game")
+            register(_group(), int(proc.pid), "campaign-game")
         except Exception:
             pass
-        _tile_client_consoles(player_slot)
+        _tile_client_consoles()
 
     _spawn_menu_clicker(proc.pid, dest / "lua" / READY_NAME)
     return proc
 
 
 def main() -> int:
-    slot = 0
-    args = [a for a in sys.argv[1:] if a]
-    if "--no-sidecars" in args:
+    if "--no-sidecars" in sys.argv[1:]:
         import os
 
         os.environ["WOR_NO_SIDECARS"] = "1"
-        args = [a for a in args if a != "--no-sidecars"]
-    if args and args[0].isdigit():
-        slot = int(args[0])
-    proc = launch_litdum_client(slot)
+    proc = launch_litdum_client()
     if proc is None:
         return 1
-    mod_name = _resolve_slot(slot)[0]
-    flag = quit_flag_path(mod_name)
+    from server_access import MODULE
+
+    flag = quit_flag_path(MODULE)
     try:
         while proc.poll() is None:
             if flag.is_file():

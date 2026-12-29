@@ -74,7 +74,6 @@ def available_languages() -> list[tuple[str, str]]:
     codes.update(_scan_codes(POC_LANG))
     codes.update(_scan_codes(LIT_LANG))
     codes.update(_scan_codes(LIT_LANG.parent / "LitdumSrcA" / "languages"))
-    codes.update(_scan_codes(LIT_LANG.parent / "LitdumSrcB" / "languages"))
     codes.update(_scan_codes(P7_RUNTIME / "languages"))
     ordered: list[str] = []
     for code in PREFERRED_ORDER:

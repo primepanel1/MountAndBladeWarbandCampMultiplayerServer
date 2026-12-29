@@ -2,7 +2,7 @@ set_pass_admin __ADMIN_PASS__
 set_server_name Litdum_Battle
 set_welcome_message Litdum Battle army prototype
 set_mission multiplayer_bt
-set_max_players 8 8
+set_max_players 16 16
 set_num_bots_voteable 0
 set_num_bots_team_1 0
 set_num_bots_team_2 0

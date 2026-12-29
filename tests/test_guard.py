@@ -67,7 +67,7 @@ def test_only_who_fights_gets_the_battles_password(server):
         assert "password" not in other and mine["password"] not in json.dumps(other)
         seen.add(mine["password"])
         with server.world._lock:
-            server.world.fight["state"] = "idle"
+            server.world.fights.clear()
     assert len(seen) == 2                              # a new one for every battle
 
 
@@ -161,5 +161,5 @@ def test_the_games_address_has_no_port():
     """Warband ignores every address with a port in it."""
     import server_access as sa
 
-    urls = [sa.local_url(slot) for slot in (0, 1, 2)]
+    urls = [sa.local_url(slot) for slot in (0, 1, HOST)]
     assert len(set(urls)) == 3 and all(u.startswith("http://127.0.0.") and u.count(":") == 1 for u in urls)

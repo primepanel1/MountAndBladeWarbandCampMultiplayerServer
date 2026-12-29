@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run and supervise the WoR world host (slot 2) on the server machine.
+"""Run and supervise the WoR world host (number 100) on the server machine.
 
 Starts mb_warband_wse2_w.exe --module LitdumSrcW (built by setup_world_host.py),
-clicks it into a new game, runs the link sidecar as slot 2 and restarts
+clicks it into a new game, runs the link sidecar as number 100 and restarts
 either one if it dies. The server hub starts this as a tab ("World host").
 
     py -3 start_world_host.py          (stop: create world_host_stop.txt)
@@ -27,7 +27,7 @@ NET_LINK = HERE / "start_net_link.py"
 STOP = HERE / "world_host_stop.txt"
 LOG = HERE / "world_host.log"
 PID_KEY = "world_host"
-HOST_SLOT = "2"
+HOST_SLOT = "100"      # protocol.HOST_SLOT
 RESTART_DELAY = 5.0
 STATE_FILES = ("menu_ready.txt", "link_in.txt", "link_out.txt", "native_cmd.txt",
                "native_out.txt", "quit_to_launcher.txt")
@@ -61,8 +61,8 @@ def write_pid(pid: int) -> None:
 
 
 def kill_stale() -> None:
-    """A host game or slot-2 link left over from an earlier run of this bundle
-    (its supervisor was killed) would fight the new one for slot 2."""
+    """A host game or its link left over from an earlier run of this bundle
+    (its supervisor was killed) would fight the new one for its place."""
     import json
 
     exe = str(EXE).lower()

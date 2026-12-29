@@ -26,6 +26,7 @@ Usage
     py -3 build_wor_bundles.py --target server
     py -3 build_wor_bundles.py --target client
     py -3 build_wor_bundles.py --target both --out D:\\WoR
+    py -3 build_wor_bundles.py --target client --clients 3    # client_a, _b, _c for tests on one PC
 
 Notes
 -----
@@ -365,6 +366,7 @@ def build_server(out: Path, cp: Copier) -> None:
             "start_litdum_battle.py",
             "start_battle_daemon.py",
             "run_battle_dedicated_console.py",
+            "battle_server.py",
             "start_battle_bridge.py",
             "start_battle_stack_sync.py",
             "start_net_link.py",
@@ -416,8 +418,8 @@ def build_server(out: Path, cp: Copier) -> None:
 # client bundle
 # --------------------------------------------------------------------------- #
 
-def build_client(out: Path, cp: Copier, slot: int = 0) -> None:
-    print("\n=== CLIENT bundle -> %s (slot %s) ===" % (out, "B" if slot == 1 else "A"))
+def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
+    print("\n=== CLIENT bundle -> %s ===" % out)
 
     # --- launcher ----------------------------------------------------------- #
     cp.tree(WARBAND / "LAUNCHER_PRIME", out / "LAUNCHER_PRIME")
@@ -436,7 +438,7 @@ def build_client(out: Path, cp: Copier, slot: int = 0) -> None:
     cp.tree(lit / "litdum_src", dlit / "litdum_src")
     cp.tree(lit / "external_controller", dlit / "external_controller")
     cp.tree(lit / "runtime" / "boot_art", dlit / "runtime" / "boot_art")
-    for mod in ("LitdumSrc", "LitdumSrcA", "LitdumSrcB", "LitdumBattle"):
+    for mod in ("LitdumSrc", "LitdumSrcA", "LitdumBattle"):
         cp.tree(lit / "runtime" / "Modules" / mod,
                 dlit / "runtime" / "Modules" / mod,
                 label="Litdum/Modules/%s" % mod)
@@ -457,7 +459,6 @@ def build_client(out: Path, cp: Copier, slot: int = 0) -> None:
         "WSE2PoCConnect",
         "LitdumSrc",
         "LitdumSrcA",
-        "LitdumSrcB",
     ):
         cp.tree(r7 / "Modules" / mod, dr7 / "Modules" / mod,
                 label="Phase7/Modules/%s" % mod)
@@ -508,7 +509,7 @@ def build_client(out: Path, cp: Copier, slot: int = 0) -> None:
             label="WSE2_PoC/wse2_dist")
 
     if not cp.dry_run:
-        write_client_entry(out, slot)
+        write_client_entry(out, copy)
         copy_entry_overlay(out, "client")
 
 
@@ -591,11 +592,6 @@ def main() -> int:
         wanted["game_executable"] = str(exe)
     # Editing config.json at the bundle root has to be enough, so mirror the
     # identity keys into the launcher config that _launch_prefs() reads.
-    if "player_slot" in bundle_cfg:
-        try:
-            wanted["player_slot"] = 1 if int(bundle_cfg["player_slot"]) == 1 else 0
-        except (TypeError, ValueError):
-            pass
     if str(bundle_cfg.get("player_name") or "").strip():
         wanted["player_name"] = str(bundle_cfg["player_name"]).strip()
     if any(lp_cfg.get(k) != v for k, v in wanted.items()):
@@ -613,6 +609,7 @@ def main() -> int:
     seeded = {k: bundle_cfg[k] for k in SERVER_KEYS if k in bundle_cfg}
     if seeded:
         target = LIT / "launcher_server.json"
+        seeded = {**read_json(target), **seeded}      # keeps the player number of the last login
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(seeded, indent=2), encoding="utf-8")
@@ -781,7 +778,7 @@ def main() -> int:
     print("=" * 58)
     print("HTTP controller   %s:%s (alt %s)"
           % (ip, cfg["controller_port"], cfg["controller_alt_ports"]))
-    print("Battle dedicated  UDP %s" % cfg["battle_port"])
+    print("Battle servers    UDP %s, then counting down (one per battle)" % cfg["battle_port"])
     print("Location servers  UDP %s+" % cfg["location_base_port"])
     print("Manager IPC       TCP %s" % cfg["ipc_port"])
     print()
@@ -860,7 +857,7 @@ What comes up
   Owner's tools              TCP 27100, this PC only
   Location manager           TCP 8765, this PC only   console 2
   Location dedicated servers UDP 7250+                spawned by the manager
-  Battle dedicated           UDP 7248                 spawned on challenge accept
+  Battle servers             UDP 7248, 7247 ...       one per battle, the first always on
 
 config.json
 -----------
@@ -869,16 +866,19 @@ config.json
   cheat_check           "block" (default) refuses impossible gains and puts the
                         player back; "log" only writes them down
   battle_port           UDP battle dedicated
+  battle_servers        how many battles may run at the same time (4; at most 8).
+                        Each needs its own port, counted down from 7248, and
+                        roughly one processor core while it runs
   location_base_port    first UDP port for location dedications
   ipc_port              manager IPC
 
 Firewall
 --------
-Allow inbound TCP 27101 and UDP 7248, 7250-7749. Nothing else.
+Allow inbound TCP 27101 and UDP 7241-7248, 7250-7749. Nothing else.
 
 Players and accounts
 --------------------
-On its first start the server writes one invite code per player to
+On its first start the server writes eight invite codes, one per player, to
 CampaignMP_Phase7\\secrets\\INVITE_CODES.txt. Give each player one, with this
 machine's address; he registers in the login window. More codes, kick, ban, a
 new password, and what the cheat check found: accounts.bat
@@ -926,32 +926,20 @@ Everything here is also editable in the launcher: FERMANLAR (settings) is a
 full page with player identity and every server address. Saving there writes
 both this config.json and the runtime files the phase scripts read.
 
-config.json (player identity)
------------------------------
-  player_slot   0 = PlayerA, 1 = PlayerB (the server sets it at login)
-  player_name   character name (blank = whatever the profile already has)
-
-player_slot picks the module, the WSE2 exe and the profile this client uses:
-
-  slot 0 -> LitdumSrc  + mb_warband_wse2_a.exe + PlayerA
-  slot 1 -> LitdumSrcB + mb_warband_wse2_b.exe + PlayerB
-
 Two clients on one PC
 ---------------------
-WSE2 always reads profiles.dat from the real Roaming folder, so two clients
-must not share a slot. Build one folder per slot:
+For tests only: every copy needs its own folder and its own account.
 
-    py -3 build_wor_bundles.py --target client --client-slots A,B
+    py -3 build_wor_bundles.py --target client --clients 2
 
-That writes client_a\\ (slot 0) and client_b\\ (slot 1). Start them one at a
-time and let the first reach the menu before starting the second - each launch
-rewrites the shared profiles.dat selection.
+That writes client_a\\ and client_b\\. Start them one at a time and let the first
+reach the menu before starting the second.
 """
 
 
 def copy_entry_overlay(out: Path, kind: str) -> None:
     """Console Hub start scripts (bundle_entry/<kind>) over the classic ones."""
-    for src in sorted((DEV / "bundle_entry" / kind).glob("*")):
+    for src in sorted((DEV / "bundle_entry" / kind).glob("*.*")):
         shutil.copy2(src, out / src.name)
 
 
@@ -971,12 +959,10 @@ def write_server_entry(out: Path) -> None:
     print("  wrote start_server.bat / start_server.py / config.json / README.txt")
 
 
-def write_client_entry(out: Path, slot: int = 0) -> None:
+def write_client_entry(out: Path, copy: int = 0) -> None:
     (out / "start_client.bat").write_text(CLIENT_BAT, encoding="ascii")
     (out / "start_client.py").write_text(CLIENT_PY, encoding="utf-8")
     (out / "README.txt").write_text(CLIENT_README, encoding="utf-8")
-    slot = 1 if int(slot) == 1 else 0
-    label = "PlayerB" if slot else "PlayerA"
     cfg_path = out / "config.json"
     cfg: dict = {}
     launcher_cfg = out / "LAUNCHER_PRIME" / "config.json"
@@ -987,8 +973,8 @@ def write_client_entry(out: Path, slot: int = 0) -> None:
             cfg = {}
     cfg.update(
         {
-            "player_slot": slot,
-            "player_name": label,
+            "player_name": "Player",       # both come from the login
+            "player_slot": 0,
             "controller_host": "127.0.0.1",
             "controller_port": 27100,
             "controller_alt_ports": "8080,80",
@@ -1002,15 +988,13 @@ def write_client_entry(out: Path, slot: int = 0) -> None:
     )
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
-    # _launch_prefs() reads the launcher's own config, not the bundle root, so
-    # the slot has to land there too or both folders would launch as PlayerA.
     try:
         lp = json.loads(launcher_cfg.read_text(encoding="utf-8")) if launcher_cfg.is_file() else {}
         if not isinstance(lp, dict):
             lp = {}
     except (OSError, json.JSONDecodeError):
         lp = {}
-    lp.update({"client_mode": True, "player_slot": slot})
+    lp.update({"client_mode": True})
     launcher_cfg.parent.mkdir(parents=True, exist_ok=True)
     launcher_cfg.write_text(json.dumps(lp, indent=2), encoding="utf-8")
 
@@ -1031,8 +1015,8 @@ def write_client_entry(out: Path, slot: int = 0) -> None:
     lit_cfg = out / "CampaignMP_Phase_Lityum" / "launcher_server.json"
     lit_cfg.parent.mkdir(parents=True, exist_ok=True)
     lit_cfg.write_text(json.dumps(seeded, indent=2), encoding="utf-8")
+    (lit_cfg.parent / "client_copy.txt").write_text("%d\n" % copy, encoding="ascii")
     print("  wrote start_client.bat / config.json / launcher_server.json / README.txt")
-    print("  player_slot=%d (%s)" % (slot, label))
 
 
 # --------------------------------------------------------------------------- #
@@ -1046,32 +1030,30 @@ def main() -> int:
                     help="report sizes, copy nothing")
     ap.add_argument("--clean", action="store_true",
                     help="delete an existing bundle folder first")
-    ap.add_argument("--client-slots", default="",
-                    help="one client folder per slot, e.g. A,B -> client_a\\ client_b\\ "
-                         "(each pinned to its own player_slot)")
+    ap.add_argument("--clients", type=int, choices=range(1, 9), metavar="N",
+                    help="for tests on one PC: this many client folders, client_a\\ client_b\\ ... "
+                         "(folders already there are left alone)")
     args = ap.parse_args()
 
     out_parent = Path(args.out).resolve()
     started = time.time()
     cp = Copier(args.dry_run)
 
-    slot_ids = {"A": 0, "B": 1}
     jobs: list[tuple[str, Path, int]] = []
     if args.target in ("server", "both"):
         jobs.append(("server", out_parent / "server", 0))
     if args.target in ("client", "both"):
-        wanted = [s.strip().upper() for s in args.client_slots.split(",") if s.strip()]
-        for s in wanted:
-            if s not in slot_ids:
-                print("unknown client slot %r — use A and/or B" % s)
-                return 2
-        if wanted:
-            for s in wanted:
-                jobs.append(("client", out_parent / ("client_%s" % s.lower()), slot_ids[s]))
+        if args.clients:
+            for n in range(args.clients):
+                folder = out_parent / ("client_" + "abcdefgh"[n])
+                if folder.exists() and not args.clean:
+                    print("%s is already there, left alone" % folder)
+                else:
+                    jobs.append(("client", folder, n))
         else:
             jobs.append(("client", out_parent / "client", 0))
 
-    for kind, dest, slot in jobs:
+    for kind, dest, copy in jobs:
         if args.clean and dest.exists() and not args.dry_run:
             print("removing existing %s" % dest)
             shutil.rmtree(dest, ignore_errors=True)
@@ -1079,7 +1061,7 @@ def main() -> int:
         if kind == "server":
             build_server(dest, cp)
         else:
-            build_client(dest, cp, slot)
+            build_client(dest, cp, copy)
         print("--- %s subtotal %s ---" % (dest.name, human(cp.planned - before)))
 
     print()

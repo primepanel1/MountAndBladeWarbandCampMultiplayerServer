@@ -5,7 +5,6 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from mount_launcher.services.warband import WarbandLaunchError, launch_warband
 from mount_launcher.services.phase5_dual import launch_phase5_dual
 from mount_launcher.services.phase7_dual import launch_phase7_dual
-from mount_launcher.services.litdum_dual import launch_litdum_dual
 from mount_launcher.services.pause_poc import start_pause_poc_process, wait_pause_poc
 from mount_launcher.services.language import apply_language
 
@@ -93,27 +92,6 @@ class Phase7DualWorker(QThread):
         try:
             apply_language(str(self.cfg.get("game_language") or "en"))
             message = launch_phase7_dual(self.cfg, progress=self.progress.emit)
-        except WarbandLaunchError as exc:
-            self.failed.emit(str(exc))
-        except Exception as exc:
-            self.failed.emit(f"Beklenmeyen hata: {exc}")
-        else:
-            self.succeeded.emit(message)
-
-
-class LitdumDualWorker(QThread):
-    succeeded = pyqtSignal(str)
-    failed = pyqtSignal(str)
-    progress = pyqtSignal(str)
-
-    def __init__(self, cfg: dict, parent=None):
-        super().__init__(parent)
-        self.cfg = dict(cfg)
-
-    def run(self) -> None:
-        try:
-            apply_language(str(self.cfg.get("game_language") or "en"))
-            message = launch_litdum_dual(self.cfg, progress=self.progress.emit)
         except WarbandLaunchError as exc:
             self.failed.emit(str(exc))
         except Exception as exc:

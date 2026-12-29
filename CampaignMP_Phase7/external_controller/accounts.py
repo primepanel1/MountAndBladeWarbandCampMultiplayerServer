@@ -24,6 +24,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import wor_tls  # noqa: E402
+from protocol import PLAYER_SLOTS, letter  # noqa: E402
 from store import Store  # noqa: E402
 
 SECRETS_DIR = HERE.parent / "secrets"
@@ -36,14 +37,14 @@ def when(t) -> str:
 def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
     if command == "list":
         rows = ["character %s  %-24s last login %s%s" % (
-            "AB"[a["slot"]], a["name"], when(a["last_login"]),
+            letter(a["slot"]).upper(), a["name"], when(a["last_login"]),
             "  BANNED: %s" % (a["banned"] or "-") if a["banned"] is not None else "") for a in db.accounts()]
         return "\n".join(rows + ["%d unused invite code(s)" % db.open_invites()])
     if command == "invite":
         wor_tls.ensure_certificate(SECRETS_DIR)
         return db.new_invite(wor_tls.short_fingerprint(wor_tls.certificate_fingerprint(SECRETS_DIR)))
     if command == "audit":
-        return "\n".join("%s  %s  %-7s %s" % (when(r["at"]), "AB"[r["slot"]] if r["slot"] in (0, 1) else "-",
+        return "\n".join("%s  %s  %-7s %s" % (when(r["at"]), letter(r["slot"]).upper() if r["slot"] in PLAYER_SLOTS else "-",
                                               r["kind"], r["detail"]) for r in reversed(db.notes())) or "nothing"
     if not db.account(name):
         raise SystemExit("no account %r" % name)

@@ -11,7 +11,6 @@ from mount_launcher.services.warband_worker import (
     PausePoCLaunchWorker,
     Phase5DualWorker,
     Phase7DualWorker,
-    LitdumDualWorker,
     WarbandLaunchWorker,
 )
 
@@ -21,7 +20,6 @@ __all__ = [
     "PausePoCLaunchWorker",
     "Phase5DualWorker",
     "Phase7DualWorker",
-    "LitdumDualWorker",
     "WarbandLaunchWorker",
     "find_warband_exe",
     "launch_warband",

@@ -137,7 +137,7 @@ def test_only_the_world_host_gets_the_host_slot(server):
     server.join(HOST)
     wait_for(lambda: HOST in server.hub._conns, what="the host")
     with pytest.raises(store.Denied):
-        server.gate.enter('AUTH|{"proto":2,"mode":"host","key":"host-key"}', "203.0.113.5")
+        server.gate.enter('AUTH|{"proto":3,"mode":"host","key":"host-key"}', "203.0.113.5")
 
 
 def test_invites(db):
@@ -149,14 +149,16 @@ def test_invites(db):
             db.register(bad, PASSWORD, code)
         assert err.value.code == "bad_name"
     assert db.register("Anna", PASSWORD, code.lower())["slot"] == 0
-    codes = [db.new_invite() for _ in range(3)]
+    codes = [db.new_invite() for _ in range(8)]
     for name, invite, why in (("Boris", code, "bad_invite"), ("ANNA", codes[0], "name_taken")):
         with pytest.raises(store.Denied) as err:
             db.register(name, PASSWORD, invite)
         assert err.value.code == why
     assert db.register("Boris", PASSWORD, codes[0])["slot"] == 1     # a failed try does not use it up
+    for i in range(1, 7):
+        db.register("Player %d" % i, PASSWORD, codes[i])
     with pytest.raises(store.Denied) as err:
-        db.register("Clara", PASSWORD, codes[1])
+        db.register("Clara", PASSWORD, codes[7])
     assert err.value.code == "full"
 
 
@@ -292,7 +294,7 @@ def test_a_new_server_writes_invite_codes_once(db, tmp_path, monkeypatch):
     text = (tmp_path / "INVITE_CODES.txt").read_text()
     codes = [ln for ln in text.splitlines() if ln.count("-") == 6]
     controller.offer_invites(db, "ABCDEFGH2345")                      # the next start
-    assert (tmp_path / "INVITE_CODES.txt").read_text() == text and db.open_invites() == 2
+    assert (tmp_path / "INVITE_CODES.txt").read_text() == text and db.open_invites() == 8
     assert [db.register(n, PASSWORD, c)["slot"] for n, c in zip(NAMES, codes)] == [0, 1]
     (tmp_path / "INVITE_CODES.txt").unlink()
     controller.offer_invites(db, "ABCDEFGH2345")

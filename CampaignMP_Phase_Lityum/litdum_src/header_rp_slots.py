@@ -11,6 +11,9 @@ slot_party_name_tagged = 400
 # 0 not looked at, 1 part of the shared world (owner's party or its stand-in here),
 # 3 private to this client (made in a dialog or menu: quest parties)
 slot_party_rp_rep = 401
+# A player's party: player number + 1, and 1 while its map battle symbol is up.
+slot_party_rp_player = 1010
+slot_party_rp_fighting = 1011
 slot_troop_occupation = 2
 slot_troop_renown = 7
 slot_troop_leaded_party = 10

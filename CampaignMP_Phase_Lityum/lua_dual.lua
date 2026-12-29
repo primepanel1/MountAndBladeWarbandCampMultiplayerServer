@@ -362,7 +362,8 @@ local link = {
   out_seq = 0, in_seq = "", last_out = -1000, last_in = -1000, up = false,
   pending = {}, pending_order = {}, next_id = 1, epoch = os.time(),
   applied = {}, applied_order = {}, ea = {}, handlers = {},
-  other = "", last_clock = -100000, hello = false,
+  last_clock = -100000, hello = false,
+  me = nil,              -- this client's player number, from the server (ME line)
 }
 
 local function now_ms()
@@ -405,7 +406,7 @@ end
 -- Queue an event for the server. It is rewritten into link_out.txt until the
 -- server's ACK for its id comes back, so a dropped connection does not lose it.
 function link_send_event(kind, data)
-  local id = "c" .. tostring(gv("g_rp_local_slot", 0)) .. "-" .. tostring(link.epoch) .. "-" .. tostring(link.next_id)
+  local id = "c" .. tostring(link.me or gv("g_rp_local_slot", 0)) .. "-" .. tostring(link.epoch) .. "-" .. tostring(link.next_id)
   link.next_id = link.next_id + 1
   link.pending[id] = tostring(kind) .. "|" .. tostring(data or "")
   link.pending_order[#link.pending_order + 1] = id
@@ -479,54 +480,248 @@ local function link_write(t)
   end
 end
 
-local link_freeze_test = function()
-  return false
-end
+-- ---- The other players (up to seven) ----
+-- The module's scripts for "the other player" work on the $g_rp_other_*
+-- globals. Every player has its own copy of them here; oth.use loads it before
+-- a script runs. Between frames the globals hold the nearest player, for the
+-- camp menu and the info line. His party carries his number + 1 in a slot.
+local oth = {
+  by = {},          -- player number -> state
+  cur = nil,        -- whose values are in the globals now
+  freeze = false, test_speedup = false, freeze_t = -100000, near_t = -1000,
+  SLOT_PLAYER = 1010,
+  VARS = {
+    g_rp_other_party = -1, g_rp_battle_marker = -1, g_rp_other_spawned = 0, g_rp_other_seen = 0,
+    g_rp_other_x = 0, g_rp_other_y = 0, g_rp_other_n = 0,
+    g_rp_walk_set = 0, g_rp_walk_tx = 0, g_rp_walk_ty = 0,
+    g_rp_other_state = 0, g_rp_other_state_shown = -1, g_rp_other_hidden = 0,
+  },
+}
 
-local function link_apply_other(line, t)
-  local x, y, n, hours, pres = line:match("^O|(-?%d+)|(-?%d+)|(-?%d+)|(-?%d+)|(-?%d+)")
-  if not x then
+function oth.use(o)
+  if oth.cur == o then
     return
   end
-  x, y, n, hours, pres = tonumber(x), tonumber(y), tonumber(n), tonumber(hours), tonumber(pres)
-  link.pres = pres
+  if oth.cur then
+    for k, d in pairs(oth.VARS) do
+      oth.cur.v[k] = gv(k, d)
+    end
+  end
+  oth.cur = o
+  sv("g_rp_other_no", o.slot + 1)
+  for k in pairs(oth.VARS) do
+    sv(k, o.v[k])
+  end
+end
+
+function oth.get(o, k)
+  if oth.cur == o then
+    return gv(k, oth.VARS[k])
+  end
+  return o.v[k]
+end
+
+function oth.set(o, k, value)
+  o.v[k] = value
+  if oth.cur == o then
+    sv(k, value)
+  end
+end
+
+-- A loaded or new game: its parties are looked up again by their number.
+function oth.reset()
+  oth.by, oth.cur = {}, nil
+end
+
+function oth.new_corr()
+  return {
+    last_t = nil, ex = nil, ey = nil, ai_acc = 0, win_t = 0, win_min_err = 1e9, stalled = false,
+    log_t = 0, n = 0, err_sum = 0, err_max = 0, leave = 0, soft = 0, slide = 0, tele = 0,
+    sw_d = 0, sw_o = 0, sw_t = 0, spd_n = 0, spd_sum = 0,
+  }
+end
+
+function oth.party_of(slot)
+  local o = oth.by[slot]
+  return o and oth.get(o, "g_rp_other_party") or -1
+end
+
+-- Whose party is this? nil when it is no player's.
+function oth.slot_of(party)
+  for slot, o in pairs(oth.by) do
+    if oth.get(o, "g_rp_other_party") == party then
+      return slot
+    end
+  end
+  return nil
+end
+
+function oth.name(slot)
+  local o = oth.by[slot]
+  return o and o.name or "Another player"
+end
+
+function oth.say(o, text)
+  pcall(game.display_message, "[WoR] " .. o.name .. " " .. text, 0xFF66FFCC)
+end
+
+function oth.add(slot, pres)
+  local o = { slot = slot, name = "Player " .. string.char(65 + slot), v = {}, corr = oth.new_corr(), said = pres }
+  for k, d in pairs(oth.VARS) do
+    o.v[k] = d
+  end
+  oth.by[slot] = o
+  oth.use(o)
+  run_script("remote_player_find_other") -- his party of a loaded game
+  if gv("g_rp_other_party", -1) <= 0 and pres == 2 then
+    sv("g_rp_other_hidden", 1) -- nothing on the map to hide
+  end
+  return o
+end
+
+-- What he does, once in the log (not "away": every menu would print it).
+function oth.tell(o, pres)
+  if pres == o.said or pres == 1 then
+    return
+  end
+  local was = o.said
+  o.said = pres
+  if pres == 2 then
+    oth.say(o, "is not responding; party hidden.")
+  elseif pres == 3 then
+    oth.say(o, "entered a town/castle/village.")
+  elseif pres == 4 then
+    oth.say(o, "is in a battle.")
+  elseif was == 2 then
+    oth.say(o, "is back.")
+  else
+    oth.say(o, "is back on the map.")
+  end
+end
+
+function oth.apply(line, t)
+  local slot, name, x, y, n, hours, pres = line:match("^O|(%d+)|([^|]*)|([-%d]+)|([-%d]+)|([-%d]+)|([-%d]+)|([-%d]+)")
+  if not slot then
+    return
+  end
+  slot, x, y, n, hours, pres = tonumber(slot), tonumber(x), tonumber(y), tonumber(n), tonumber(hours), tonumber(pres)
+  if slot == link.me then
+    return
+  end
+  local o = oth.by[slot] or oth.add(slot, pres)
+  if name ~= "" and name ~= o.name then
+    o.name, o.named = name, nil
+  end
+  o.pres = pres
   if x ~= 0 or y ~= 0 then
-    link.tx, link.ty = x, y
+    o.tx, o.ty = x, y
     -- 12.12.2026: its speed, from the reports that moved, so the copy is
     -- walked to where the player is by now rather than where he was.
-    if link.rx and (x ~= link.rx or y ~= link.ry) then
-      local dt = t - (link.rt or t)
+    if o.rx and (x ~= o.rx or y ~= o.ry) then
+      local dt = t - (o.rt or t)
       if dt > 50 and dt < 3000 then
-        local nvx, nvy = (x - link.rx) / dt, (y - link.ry) / dt
+        local nvx, nvy = (x - o.rx) / dt, (y - o.ry) / dt
         if math.abs(nvx) > 10 or math.abs(nvy) > 10 then
           nvx, nvy = 0, 0 -- a jump, not a walk
         end
-        link.ovx = (link.ovx or nvx) * 0.5 + nvx * 0.5
-        link.ovy = (link.ovy or nvy) * 0.5 + nvy * 0.5
+        o.ovx = (o.ovx or nvx) * 0.5 + nvx * 0.5
+        o.ovy = (o.ovy or nvy) * 0.5 + nvy * 0.5
       end
-      link.rt = t
-    elseif not link.rx then
-      link.rt = t
+      o.rt = t
+    elseif not o.rx then
+      o.rt = t
     end
-    link.rx, link.ry = x, y
+    o.rx, o.ry = x, y
   end
+  oth.use(o)
   -- Presence first: an offline player must not be respawned by the apply below.
-  sv("g_rp_other_state", pres)
+  oth.set(o, "g_rp_other_state", pres)
   run_script("remote_player_apply_other_presence")
   if x ~= 0 or y ~= 0 then
-    sv("g_rp_other_x", x)
-    sv("g_rp_other_y", y)
-    sv("g_rp_other_n", n)
-    if not link_freeze_test() then
+    oth.set(o, "g_rp_other_x", x)
+    oth.set(o, "g_rp_other_y", y)
+    oth.set(o, "g_rp_other_n", n)
+    if not oth.freeze then
       run_script("remote_player_apply_other_state")
       run_script("remote_player_apply_other_presence")
     end
   end
+  local party = gv("g_rp_other_party", -1)
+  if party > 0 and o.named ~= party and cf("party_is_active", party) then
+    o.named = party
+    pcall(game.party_set_name, party, o.name)
+    run_script("remote_player_dress_other")
+  end
+  oth.tell(o, pres)
   -- The server's world clock (CLK) replaces the old player-to-player sync.
   if hours > 0 and not link.world_hours and t - link.last_clock >= 1000 then
     link.last_clock = t
     sv("g_rp_world_hours", hours)
     run_script("remote_player_sync_clock")
+  end
+end
+
+-- One line per other player, for tests: number|party|shown|x|y|gap|name.
+_G.wor_others = function()
+  local out = { "me " .. tostring(link.me) }
+  pcall(game.set_fixed_point_multiplier, 1000)
+  for slot, o in pairs(oth.by) do
+    local p = oth.get(o, "g_rp_other_party")
+    local x, y = 0, 0
+    local shown = p > 0 and cf("party_is_active", p) and oth.get(o, "g_rp_other_hidden") ~= 1
+    if shown then
+      pcall(game.party_get_position, 7, p)
+      x, y = lhs("position_get_x", 7) or 0, lhs("position_get_y", 7) or 0
+    end
+    local gap = math.sqrt((x - (o.tx or 0)) ^ 2 + (y - (o.ty or 0)) ^ 2)
+    out[#out + 1] = string.format("O|%d|%d|%d|%d|%d|%d|%s", slot, p, shown and 1 or 0, x, y, gap, o.name)
+  end
+  return table.concat(out, "\n")
+end
+
+-- For tests: only a click moves the player's own party in the engine, so it
+-- is moved here, a step every frame at a riding pace (0.6 map units a second).
+function _G.wor_walk(x, y)
+  oth.walk = { x = x, y = y }
+  return "walking"
+end
+
+function oth.walk_tick(t)
+  local w = oth.walk
+  local dt = math.min(200, t - (w.t or t))
+  w.t = t
+  pcall(game.set_fixed_point_multiplier, 1000)
+  pcall(game.party_get_position, 7, 0)
+  w.px = w.px or lhs("position_get_x", 7)
+  w.py = w.py or lhs("position_get_y", 7)
+  local dx, dy = w.x - w.px, w.y - w.py
+  local d = math.sqrt(dx * dx + dy * dy)
+  local k = d > 0 and math.min(1, 0.6 * dt / d) or 1
+  w.px, w.py = w.px + dx * k, w.py + dy * k
+  pcall(game.position_set_x, 7, math.floor(w.px + 0.5))
+  pcall(game.position_set_y, 7, math.floor(w.py + 0.5))
+  pcall(game.party_set_position, 0, 7)
+  if k >= 1 then
+    oth.walk = nil
+  end
+end
+
+-- "ME|number|name": who this client is. One module serves every player.
+function oth.me(ln)
+  local slot, name = ln:match("^ME|(%d+)|([^|]*)")
+  slot = tonumber(slot or "")
+  if not slot then
+    return
+  end
+  if link.me ~= slot or gv("g_rp_local_slot", -1) ~= slot then
+    link.me = slot
+    sv("g_rp_local_slot", slot)
+    oth.by[slot] = nil
+    status("player number " .. slot)
+  end
+  if name ~= "" and link.my_name ~= name and cf("party_is_active", 0) then
+    link.my_name = name
+    pcall(game.party_set_name, 0, name)
   end
 end
 
@@ -557,11 +752,19 @@ local function link_read(t, in_menu)
         link.world_hours = h
       end
     elseif tag == "O|" then
-      -- In a menu the map is not running: leave link.other unchanged so the
+      -- In a menu the map is not running: leave the line unread so the
       -- newest state is applied on the first map tick after the menu closes.
-      if ln ~= link.other and not in_menu then
-        link.other = ln
-        link_apply_other(ln, t)
+      local slot = tonumber(ln:match("^O|(%d+)") or "")
+      local o = slot and oth.by[slot]
+      if slot and link.me and not in_menu and not (o and o.line == ln) then
+        oth.apply(ln, t)
+        if oth.by[slot] then
+          oth.by[slot].line = ln
+        end
+      end
+    elseif tag == "ME" then
+      if not in_menu then
+        oth.me(ln)
       end
     elseif tag == "OW" then
       local ep, ow = ln:match("^OWN|(-?%d+)|(-?%d+)")
@@ -654,42 +857,34 @@ local SPD = {
   OTHER_STOP_MS = 1200,  -- no moved report for this long: it stopped
   OTHER_BASE = 42,       -- LITDUM_PLAYER_SPEED_MULT
 }
-local corr = {
-  last_t = nil, ex = nil, ey = nil, ai_acc = 0, win_t = 0, win_min_err = 1e9, stalled = false,
-  log_t = 0, n = 0, err_sum = 0, err_max = 0, leave = 0, soft = 0, slide = 0, tele = 0,
-  freeze = false, freeze_t = -100000, sw_d = 0, sw_o = 0, sw_t = 0, spd_n = 0, spd_sum = 0,
-}
 
-local function other_pred(t)
-  local vx, vy = link.ovx or 0, link.ovy or 0
-  if not link.rt or t - link.rt > SPD.OTHER_STOP_MS then
+local function other_pred(o, t)
+  local vx, vy = o.ovx or 0, o.ovy or 0
+  if not o.rt or t - o.rt > SPD.OTHER_STOP_MS then
     vx, vy = 0, 0
   end
-  local dt = math.min(SPD.OTHER_COAST_MS, math.max(0, t - (link.rt or t)) + SPD.OTHER_LAT_MS)
-  return link.tx + vx * dt, link.ty + vy * dt, vx, vy
+  local dt = math.min(SPD.OTHER_COAST_MS, math.max(0, t - (o.rt or t)) + SPD.OTHER_LAT_MS)
+  return o.tx + vx * dt, o.ty + vy * dt, vx, vy
 end
 
-link_freeze_test = function()
-  return corr.freeze
-end
-
-local function corr_reset()
+local function corr_reset(corr)
   corr.last_t, corr.ex, corr.ey = nil, nil, nil
   corr.ai_acc, corr.win_min_err, corr.stalled = 0, 1e9, false
 end
 
-local function corr_log(t)
+local function corr_log(o, t)
+  local corr = o.corr
   if t - corr.log_t < 2000 then
     return
   end
   corr.log_t = t
-  if corr.n > 0 and (corr.soft + corr.slide + corr.tele > 0 or corr.freeze) then
+  if corr.n > 0 and (corr.soft + corr.slide + corr.tele > 0 or oth.freeze) then
     local ok, f = pcall(io.open, CORR_LOG, "a")
     if ok and f then
-      f:write(string.format("%s frames=%d gap_avg=%.2f gap_max=%.2f leave=%d soft=%d slide=%d teleport=%d speed_fixes=%d speed_dev=%.2f%s\n",
-        os.date("%H:%M:%S"), corr.n, corr.err_sum / corr.n / 1000, corr.err_max / 1000,
+      f:write(string.format("%s player=%d frames=%d gap_avg=%.2f gap_max=%.2f leave=%d soft=%d slide=%d teleport=%d speed_fixes=%d speed_dev=%.2f%s\n",
+        os.date("%H:%M:%S"), o.slot, corr.n, corr.err_sum / corr.n / 1000, corr.err_max / 1000,
         corr.leave, corr.soft, corr.slide, corr.tele, corr.spd_n,
-        corr.spd_n > 0 and corr.spd_sum / corr.spd_n or 0, corr.freeze and " FREEZE-TEST" or ""))
+        corr.spd_n > 0 and corr.spd_sum / corr.spd_n or 0, oth.freeze and " FREEZE-TEST" or ""))
       f:close()
     end
   end
@@ -698,28 +893,15 @@ local function corr_log(t)
   corr.spd_n, corr.spd_sum = 0, 0
 end
 
-local function corr_tick(t)
-  -- Test switch: link_test.txt containing "freeze" stops the local walk so
-  -- the slide path can be exercised without pausing the game.
-  if t - corr.freeze_t >= 1000 or t < corr.freeze_t then
-    corr.freeze_t = t
-    local ok, f = pcall(io.open, "link_test.txt", "r")
-    corr.freeze, corr.test_speedup = false, false
-    if ok and f then
-      local txt = f:read("*a") or ""
-      f:close()
-      corr.freeze = txt:find("freeze", 1, true) ~= nil
-      -- "speedup": behave as if Ctrl+Space were held (keys cannot be sent
-      -- to a background window in tests).
-      corr.test_speedup = txt:find("speedup", 1, true) ~= nil
-    end
-  end
-  local other = gv("g_rp_other_party", -1)
+-- One other player's party, every frame.
+local function corr_one(o, t)
+  local corr = o.corr
+  local other = oth.get(o, "g_rp_other_party")
   -- A party shown as fighting (battle marker up) stays where it is.
-  if not link.tx or not other or other <= 0 or gv("g_rp_other_hidden", 0) == 1
-      or gv("g_rp_battle_marker", -1) > 0
+  if not o.tx or not other or other <= 0 or oth.get(o, "g_rp_other_hidden") == 1
+      or oth.get(o, "g_rp_battle_marker") > 0
       or not cf("party_is_active", other) then
-    corr_reset()
+    corr_reset(corr)
     return
   end
   pcall(game.set_fixed_point_multiplier, 1000)
@@ -728,21 +910,21 @@ local function corr_tick(t)
   if not px or not py then
     return
   end
-  local tx, ty, ovx, ovy = other_pred(t)
+  local tx, ty, ovx, ovy = other_pred(o, t)
   tx, ty = math.floor(tx + 0.5), math.floor(ty + 0.5)
   if gv("g_rp_lua_speed", 0) ~= 1 then
     sv("g_rp_lua_speed", 1)
   end
   -- the module's catch-up snaps and steers to these: the predicted spot
-  sv("g_rp_other_x", tx)
-  sv("g_rp_other_y", ty)
-  if corr.freeze then
+  oth.set(o, "g_rp_other_x", tx)
+  oth.set(o, "g_rp_other_y", ty)
+  if oth.freeze then
     pcall(game.party_set_ai_behavior, other, 0) -- ai_bhvr_hold
   end
   local dt = corr.last_t and (t - corr.last_t) or 0
   corr.last_t = t
   if dt < 0 or dt > 500 then
-    corr_reset()
+    corr_reset(corr)
     corr.last_t = t
     dt = 0
   end
@@ -819,7 +1001,7 @@ local function corr_tick(t)
   end
   corr.ex, corr.ey = nx, ny
   -- keep the walk target ahead of the predicted spot, so it never arrives
-  if not corr.freeze and (lhs("get_party_ai_behavior", other) or -1) == 6 then
+  if not oth.freeze and (lhs("get_party_ai_behavior", other) or -1) == 6 then
     pcall(game.position_set_x, 2, math.floor(tx + ovx * SPD.OTHER_LEAD_MS + 0.5))
     pcall(game.position_set_y, 2, math.floor(ty + ovy * SPD.OTHER_LEAD_MS + 0.5))
     pcall(game.party_set_ai_target_position, other, 2)
@@ -829,7 +1011,58 @@ local function corr_tick(t)
   if err > corr.err_max then
     corr.err_max = err
   end
-  corr_log(t)
+  corr_log(o, t)
+  -- Still far off after the steps above (a stalled party): the module snaps it.
+  if oth.get(o, "g_rp_other_seen") == 1 and math.max(math.abs(tx - nx), math.abs(ty - ny)) > CORR_TELE * 0.7 then
+    oth.use(o)
+    run_script("remote_player_catchup_other")
+  end
+end
+
+local function corr_tick(t)
+  -- Test switch: link_test.txt containing "freeze" stops the local walk so
+  -- the slide path can be exercised without pausing the game.
+  if t - oth.freeze_t >= 1000 or t < oth.freeze_t then
+    oth.freeze_t = t
+    local ok, f = pcall(io.open, "link_test.txt", "r")
+    oth.freeze, oth.test_speedup = false, false
+    if ok and f then
+      local txt = f:read("*a") or ""
+      f:close()
+      oth.freeze = txt:find("freeze", 1, true) ~= nil
+      -- "speedup": behave as if Ctrl+Space were held (keys cannot be sent
+      -- to a background window in tests).
+      oth.test_speedup = txt:find("speedup", 1, true) ~= nil
+    end
+  end
+  for _, o in pairs(oth.by) do
+    corr_one(o, t)
+  end
+  -- Leave the nearest player in the globals (looked up four times a second).
+  if t - oth.near_t >= 250 or t < oth.near_t then
+    oth.near_t = t
+    pcall(game.set_fixed_point_multiplier, 1000)
+    pcall(game.party_get_position, 2, 0)
+    local x, y = lhs("position_get_x", 2) or 0, lhs("position_get_y", 2) or 0
+    local best
+    oth.near = nil
+    for _, o in pairs(oth.by) do
+      local p = oth.get(o, "g_rp_other_party")
+      if p > 0 and cf("party_is_active", p) and lhs("party_get_slot", p, oth.SLOT_PLAYER) ~= o.slot + 1 then
+        oth.reset() -- another game was started: these are not our parties
+        return
+      end
+      if o.tx and oth.get(o, "g_rp_other_party") > 0 and oth.get(o, "g_rp_other_hidden") ~= 1 then
+        local d = (o.tx - x) ^ 2 + (o.ty - y) ^ 2
+        if not best or d < best then
+          best, oth.near = d, o
+        end
+      end
+    end
+  end
+  if oth.near then
+    oth.use(oth.near)
+  end
 end
 
 -- ---- NPC replication, server-owned (coop technique #4) ----
@@ -1843,10 +2076,11 @@ local function nq_obj_out(p, bhvr)
     return 0, 0
   end
   if o == 0 then
-    return 4, 0
+    return 4, link.me or 0
   end
-  if o == gv("g_rp_other_party", -1) then
-    return 5, 0
+  local who = oth.slot_of(o)
+  if who then
+    return 5, who
   end
   if o <= nq.spe then
     return 1, o
@@ -1870,9 +2104,9 @@ local function nq_obj_in(kind, id)
     local p = nq.pid_of[id]
     return nq_alive(p) and p or nil
   elseif kind == 4 then
-    return gv("g_rp_other_party", -1) -- the old owner's player is the other player here
+    return oth.party_of(id) -- the owner's own player
   elseif kind == 5 then
-    return 0
+    return id == link.me and 0 or oth.party_of(id)
   end
   return nil
 end
@@ -1882,7 +2116,7 @@ local function nq_scan_one(p, owner)
   if not nq_alive(p) then
     return -- removed since the id list was made
   end
-  if p <= nq.spe or p == gv("g_rp_other_party", -1) or p == gv("g_rp_battle_marker", -1) then
+  if p <= nq.spe then
     return
   end
   local ty = lhs("party_get_slot", p, nq.s_type) or 0
@@ -2208,7 +2442,10 @@ local function npc_tick(t)
   end
   pcall(game.set_fixed_point_multiplier, 1000)
   npc.now = t
-  local me = gv("g_rp_local_slot", 0)
+  local me = link.me
+  if not me then
+    return -- the server has not said yet who this is
+  end
   if link.own_epoch ~= npc.epoch then
     npc.epoch = link.own_epoch
     npc.mine = link.own_slot == me
@@ -2315,7 +2552,7 @@ local function speed_tick(t)
     status("speed-up watch: keys readable=" .. tostring(okS and ok1 and ok2) .. " space=" .. tostring(sp) .. " ctrl=" .. tostring(c1))
   end
   local held = okS and sp == true and ((ok1 and c1 == true) or (ok2 and c2 == true))
-  if corr.test_speedup then
+  if oth.test_speedup then
     held = true
   end
   if not held then
@@ -2332,6 +2569,9 @@ end
 
 local function link_tick()
   local t = now_ms()
+  if not link.me and gv("g_rp_local_slot", -1) == 100 then
+    link.me = 100 -- the world host: its number is in its module, not in the login
+  end
   if t < link.last_in or t < link.last_out then
     link.last_in, link.last_out, link.last_clock = -1000, -1000, -100000  -- timer restarted
   end
@@ -2346,6 +2586,9 @@ local function link_tick()
   if t - link.last_out >= LINK_OUT_MS then
     link.last_out = t
     link_write(t)
+  end
+  if oth.walk then
+    oth.walk_tick(t)
   end
   corr_tick(t)
   npc_tick(t)
@@ -2412,14 +2655,16 @@ function game.OnGameLoad()
   -- Runs during "Loading setting data": no party exists yet, so party ops
   -- here raised "Invalid Party ID: 0". The first OnWorldTrigger dumps.
   status("OnGameLoad armed=" .. tostring(armed))
+  oth.reset()
+  link.my_name = nil
 end
 
--- World host (slot 2, module LitdumSrcW, runs on the server machine): no
+-- World host (number 100, module LitdumSrcW, runs on the server machine): no
 -- player. It always simulates the world (the link server makes it the NPC
 -- owner) and its clock is the world clock. Its own party waits attached to a
 -- town (attached parties cannot be attacked) and rests, so map time runs on
 -- its own; any menu or dialog the game opens is closed back to the map.
-local HOST_SLOT = 2
+local HOST_SLOT = 100
 local host = { checked = false, on = false, attached = false, last_hours = -1,
   hours_at = 0, rest_at = -1e9, rest_n = 0, log_at = 0 }
 local HOST_REST_HOURS = 24 * 30
@@ -2594,7 +2839,8 @@ function pstate.inv_str()
     local it = lhs("troop_get_inventory_slot", 0, i) or -1
     if it >= 0 then
       parts[#parts + 1] = string.format("%d:%d:%d:%d", i, it, lhs("troop_get_inventory_slot_modifier", 0, i) or 0,
-        lhs("troop_inventory_slot_get_item_amount", 0, i) or 0)
+        -- food of a fresh character can read below zero after the jump to world time
+        math.max(0, lhs("troop_inventory_slot_get_item_amount", 0, i) or 0))
     end
   end
   return #parts > 0 and table.concat(parts, "/") or "-"
@@ -3349,14 +3595,15 @@ link_on("HELP", function(data)
   end
   local what = f[1]
   status("HELP " .. tostring(data))
-  if what == "ask" then                       -- ask|battle|who|enemies|seconds
+  if what == "ask" then                       -- ask|battle|who|enemies|seconds|name
     help.bid = f[2]
+    sv("g_rp_help_player", (tonumber(f[3]) or -1) + 1)
     sv("g_rp_help_enemies", tonumber(f[4]) or 0)
     sv("g_rp_help_seconds", tonumber(f[5]) or 0)
     sv("g_rp_help_answer", 0)
     sv("g_rp_help_open", 1)
-  elseif what == "wait" then                  -- wait|battle|who|seconds
-    pcall(game.display_message, "[WoR] The other player is close. Asked to join your battle, waiting up to " .. tostring(f[4]) .. " seconds.", 0xFF66FFCC)
+  elseif what == "wait" then                  -- wait|battle|how many|seconds|names
+    pcall(game.display_message, "[WoR] Close to you: " .. tostring(f[5]) .. ". Asked to join your battle, waiting up to " .. tostring(f[4]) .. " seconds.", 0xFF66FFCC)
   elseif what == "joined" then
     help.close()
     pcall(game.display_message, "[WoR] You fight this battle together. It is starting...", 0xFF66FFCC)
@@ -3826,11 +4073,17 @@ local function native_cmd_poll()
         .. ((p and p > 0) and _G.wor_lord_stacks_str(p) or "none")
         .. " fixes=" .. tostring(_G.wor_npc_stack_fixes and _G.wor_npc_stack_fixes() or "?")
     elseif cmd == "lordstate" then
-      -- lordstate|<lord tid>: faction and prisoner slot here
+      -- lordstate|<lord tid>: faction, prisoner slot and place (map units x 1000) here
       local tid = tonumber(a)
+      local at, p = "", tid and _G.wor_npc_party(tid)
+      if p and p > 0 then
+        pcall(game.set_fixed_point_multiplier, 1000)
+        pcall(game.party_get_position, 7, p)
+        at = " x=" .. tostring(lhs("position_get_x", 7)) .. " y=" .. tostring(lhs("position_get_y", 7))
+      end
       return "lord " .. tostring(tid) .. " fac=" .. tostring(lhs("store_troop_faction", tid))
         .. " prisoner_of=" .. tostring(lhs("troop_get_slot", tid, 8)) .. " party=" .. tostring(_G.wor_npc_party(tid))
-        .. " applied=" .. _G.wor_nl.applied .. " changes=" .. _G.wor_nl.changes
+        .. " applied=" .. _G.wor_nl.applied .. " changes=" .. _G.wor_nl.changes .. at
     elseif cmd == "prisoners" then
       -- prisoners|<troop id>: how many of them the main party holds
       return "prisoners " .. tostring(lhs("party_count_prisoners_of_type", 0, tonumber(a)))
@@ -3860,6 +4113,12 @@ local function native_cmd_poll()
       -- near: the closest world parties (lords and stand-ins) to the player
       local W = _G.wor_pve_near
       return W and W() or "n/a"
+    elseif cmd == "others" then
+      -- others: the other players' parties as this client shows them
+      return _G.wor_others()
+    elseif cmd == "walk" then
+      -- walk|<x>|<y>: the player's own party goes there (map units x 1000)
+      return _G.wor_walk(tonumber(a), tonumber(b))
     elseif cmd == "facrel" then
       -- facrel|<faction a>|<faction b>: relation and treaty slots here
       local fa, fb = tonumber(a), tonumber(b)
@@ -4156,6 +4415,7 @@ function poc_apply_character()
     try_op(function()
       game.troop_set_name(troop, name)
     end)
+    link.my_name = nil -- the map label is the account's name again (ME line)
     try_op(function()
       -- p_main_party is 0; skip until the party exists (avoids Invalid Party ID: 0).
       if game.party_is_active and game.party_is_active(0) then

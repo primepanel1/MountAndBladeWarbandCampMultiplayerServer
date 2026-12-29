@@ -44,7 +44,7 @@ KEEP_IDS = ("str_credits_litdum", "credits_litdum")
 ID_PREFIXES = ("str_", "qstr_", "menu_", "mno_", "ip_", "dlga_", "trp_", "pt_",
                "p_", "fac_", "itm_", "qst_", "prsnt_", "script_", "scn_")
 TXT_FILES = ("strings.txt", "quick_strings.txt", "menus.txt", "info_pages.txt")
-MODULES = ("LitdumSrc", "LitdumSrcA", "LitdumSrcB", "LitdumBattle")
+MODULES = ("LitdumSrc", "LitdumSrcA", "LitdumBattle")
 HOMES = ("CampaignMP_Phase_Lityum", "CampaignMP_Phase7", "CampaignMP_Phase8")
 BUNDLES = ("dev", "server", "client_a", "client_b")
 SOURCES = ("module_strings.py", "module_remote_player.py", "module_game_menus.py",

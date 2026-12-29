@@ -64,7 +64,7 @@ SERVER_JOBS = (
      "CampaignMP_Phase11", []),
     ("Battle daemon", "CampaignMP_Phase_Lityum/start_battle_daemon.py",
      "CampaignMP_Phase_Lityum", []),
-    # Non-player campaign that simulates the world (slot 2); runs only where
+    # Non-player campaign that simulates the world; runs only where
     # setup_world_host.py installed it.
     ("World host", "CampaignMP_Phase_Lityum/start_world_host.py",
      "CampaignMP_Phase_Lityum", []),
@@ -316,26 +316,18 @@ class Hub(QMainWindow):
         self.panels: list[ProcessTab] = []
         jobs = list(SERVER_JOBS) if role == "server" else []
         if role == "client":
-            slot = 0
-            cfg = bundle / "config.json"
-            if cfg.is_file():
-                try:
-                    import json
-                    slot = 1 if int(json.loads(cfg.read_text()).get("player_slot", 0)) == 1 else 0
-                except Exception:
-                    slot = 0
             jobs = [
                 # Campaign first — bridges need campaign pid on disk.
                 ("Campaign", "CampaignMP_Phase_Lityum/start_litdum_client.py",
-                 "CampaignMP_Phase_Lityum", ["--no-sidecars", str(slot)]),
+                 "CampaignMP_Phase_Lityum", ["--no-sidecars"]),
                 ("Battle stack sync", "CampaignMP_Phase_Lityum/start_battle_stack_sync.py",
-                 "CampaignMP_Phase_Lityum", [str(slot)]),
+                 "CampaignMP_Phase_Lityum", []),
                 ("Battle bridge", "CampaignMP_Phase_Lityum/start_battle_bridge.py",
-                 "CampaignMP_Phase_Lityum", [str(slot)]),
+                 "CampaignMP_Phase_Lityum", []),
                 ("Net link", "CampaignMP_Phase_Lityum/start_net_link.py",
-                 "CampaignMP_Phase_Lityum", [str(slot)]),
+                 "CampaignMP_Phase_Lityum", []),
                 ("Location bridge", "CampaignMP_Phase_Lityum/start_location_bridge.py",
-                 "CampaignMP_Phase_Lityum", [str(slot)]),
+                 "CampaignMP_Phase_Lityum", []),
                 # Nopause WndProc subclass crashes Warband — do not auto-start.
             ]
 
@@ -476,7 +468,7 @@ def _children_die_with_hub() -> None:
     starts afterwards (controller, world host, games, sidecars) is in it.
     12.12.2026: closing the console windows killed the hubs hard and left the
     controller, the world host supervisor and three link sidecars running;
-    the next start fought them for the port and slot 2."""
+    the next start fought them for the port and its place."""
     global _JOB
     try:
         import ctypes

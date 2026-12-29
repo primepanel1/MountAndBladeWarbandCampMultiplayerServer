@@ -4,6 +4,7 @@
     py -3 tools/setup_dev.py --wse2-zip C:\\Downloads\\WSE2.zip
     py -3 tools/setup_dev.py --check           only report what is missing
     py -3 tools/setup_dev.py --no-bundles      stop before server/ client_a/ client_b/
+    py -3 tools/setup_dev.py --clients 3       another client folder (1 to 8, normally 2; about 11 GB each)
 
 Safe to run again: finished steps are skipped. Steam and Workshop files are only
 read. The repo must be cloned as <MountBlade Warband>\\dev.
@@ -205,15 +206,15 @@ def make_runtimes() -> None:
 
 def compile_modules(force: bool) -> None:
     mods = LIT / "runtime" / "Modules"
-    # A/B first: that build also patches the menus of an existing LitdumSrc,
+    # LitdumSrcA first: that build also patches the menus of an existing LitdumSrc,
     # and LitdumBattle has to start from an unpatched one.
-    if force or not (mods / "LitdumSrcB" / "postfx.txt").is_file():
-        step("Compiling LitdumSrcA and LitdumSrcB")
+    if force or not (mods / "LitdumSrcA" / "postfx.txt").is_file():
+        step("Compiling LitdumSrcA")
         script(LIT / "build_litdum_dual.py")
     if force or not (mods / "LitdumSrc" / "postfx.txt").is_file():
         step("Compiling LitdumSrc")
         script(LIT / "build_litdum_src.py")
-    for name in ("LitdumSrc", "LitdumSrcA", "LitdumSrcB"):
+    for name in ("LitdumSrc", "LitdumSrcA"):
         link(P7 / "runtime" / "Modules" / name, mods / name)
     if force or not (mods / "LitdumBattle" / "lua" / "main.lua").is_file():
         step("Building LitdumBattle")
@@ -223,17 +224,20 @@ def compile_modules(force: bool) -> None:
         script(P10 / "setup_location_mp.py")
 
 
-def make_bundles() -> None:
-    names = ("server", "client_a", "client_b")
+def make_bundles(clients: int) -> None:
+    names = ["server"] + ["client_" + c for c in "abcdefgh"[:clients]]
     have = [n for n in names if (GAME / n).exists()]
     if have:
         print("\n%s already there, not rebuilt. After a change: py -3 deploy_dual_to_bundles.py"
               % ", ".join(have))
+    if len(have) == len(names):
         return
-    step("Building server, client_a and client_b (real copies, takes a while)")
-    script(DEV / "build_wor_bundles.py", "--target", "both", "--client-slots", "A,B")
+    step("Building %s (real copies, takes a while)" % ", ".join(n for n in names if n not in have))
+    target = "client" if "server" in have else "both"
+    script(DEV / "build_wor_bundles.py", "--target", target, "--clients", clients)
     script(DEV / "deploy_dual_to_bundles.py")
-    script(LIT / "setup_world_host.py")
+    if target == "both":
+        script(LIT / "setup_world_host.py")
 
 
 def main() -> int:
@@ -241,6 +245,8 @@ def main() -> int:
     ap.add_argument("--wse2-zip", type=Path)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--no-bundles", action="store_true")
+    ap.add_argument("--clients", type=int, default=2, choices=range(1, 9), metavar="N",
+                    help="client folders on this PC (default 2)")
     ap.add_argument("--rebuild", action="store_true", help="compile the modules again")
     args = ap.parse_args()
     if sys.platform != "win32":
@@ -266,7 +272,7 @@ def main() -> int:
     step("Making the launcher images from the Workshop mod")
     script(DEV / "tools" / "make_launcher_art.py")
     if not args.no_bundles:
-        make_bundles()
+        make_bundles(args.clients)
     print("\nREADY.\n  1. server\\start_server.bat\n  2. client_a\\start_client.bat\n  3. client_b\\start_client.bat")
     return 0
 

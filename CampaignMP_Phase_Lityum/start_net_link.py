@@ -9,7 +9,8 @@ The game's Lua has no sockets (no ffi, no loadlib), so it talks through two
 files in the campaign module's lua folder:
 
   link_out.txt   written by Lua each tick:   seq / ST|... / EV|... / EA|... / END
-  link_in.txt    written here, read by Lua:  seq / O|... / EV|... / ACK|... / END
+  link_in.txt    written here, read by Lua:  seq / ME|... / O|... (one per player)
+                                             / EV|... / ACK|... / END
 
 Both files hold the whole current picture and end with END, so a half-written
 read is detected and skipped. Reliability of events lives at the two ends (Lua
@@ -38,15 +39,10 @@ if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
 
 import server_access  # noqa: E402
-from launcher_server import load_launcher_server  # noqa: E402
 from phase7_clients import pid_alive, read_pids  # noqa: E402
 from wor_layout import campaign_lua_dirs  # noqa: E402
 
-SLOT_META = {
-    0: ("campaign_a", ("LitdumSrc", "LitdumSrcA")),
-    1: ("campaign_b", ("LitdumSrcB",)),
-    2: ("world_host", ("LitdumSrcW",)),  # server machine, start_world_host.py
-}
+HOST_KEY, HOST_MODULE = "world_host", "LitdumSrcW"      # server machine, start_world_host.py
 OUT_FILE = "link_out.txt"
 IN_FILE = "link_in.txt"
 LOOP_SEC = 0.03
@@ -76,23 +72,14 @@ def log(msg: str) -> None:
 
 
 def resolve_slot() -> int:
-    if len(sys.argv) > 1 and sys.argv[1].isdigit():
-        n = int(sys.argv[1])
-        return n if n in SLOT_META else 0
-    cfg = load_launcher_server()
-    try:
-        return 1 if int(cfg.get("player_slot", 0)) == 1 else 0
-    except (TypeError, ValueError):
-        return 0
+    if sys.argv[1:2] == [str(server_access.HOST_SLOT)]:
+        return server_access.HOST_SLOT
+    return server_access.player_number()
 
 
 def lua_dirs(slot: int) -> list[Path]:
-    dirs: list[Path] = []
-    for mod in SLOT_META[slot][1]:
-        for d in campaign_lua_dirs(mod):
-            if d.is_dir() and d not in dirs:
-                dirs.append(d)
-    return dirs
+    module = HOST_MODULE if slot == server_access.HOST_SLOT else server_access.MODULE
+    return [d for d in campaign_lua_dirs(module) if d.is_dir()]
 
 
 def read_complete(path: Path) -> list[str] | None:
@@ -152,8 +139,8 @@ class Requests:
             answer.put((status, body))
 
 
-def start_local_door(slot: int, requests: Requests) -> None:
-    address = server_access.local_address(slot)
+def start_local_door(copy: int, requests: Requests) -> None:
+    address = server_access.local_address(copy)
     last: dict = {}         # kind of request -> last answer, to log changes only
 
     class Handler(BaseHTTPRequestHandler):
@@ -237,7 +224,7 @@ class Link:
             return
         if int(who["slot"]) != self.slot:
             stream.close()
-            self.ended = "this account plays character %s" % "AB"[int(who["slot"])]
+            self.ended = "another account logged in here (%s)" % who["name"]
             log("stopped: %s - close the game and start it again" % self.ended)
             return
         stream.sock.settimeout(0.0)
@@ -292,18 +279,20 @@ def main() -> int:
     host, port = server_access.server_address()
     if slot == server_access.HOST_SLOT:
         host = "127.0.0.1"
-    camp_key = SLOT_META[slot][0]
+    is_host = slot == server_access.HOST_SLOT
+    camp_key = HOST_KEY if is_host else server_access.CAMPAIGN
     log("net link slot=%d (%s) -> %s:%d" % (slot, camp_key, host, port))
     link = Link(slot, host, port)
     requests = Requests()
     # The world host is no player: its game's requests are answered with
     # "nothing new" here (a Requests that never goes online).
-    start_local_door(slot, requests if slot != server_access.HOST_SLOT else Requests())
+    start_local_door(slot if is_host else server_access.client_copy(), Requests() if is_host else requests)
 
     last_hb = 0.0
     last_out_seq = ""
     forwarded: dict[str, float] = {}     # client event id -> last forward time
-    other_line = ""
+    me_line = ""
+    others: dict[str, str] = {}          # player number -> his O line
     own_line = ""
     clk_line = ""
     npc_in_line = {"NP": "", "NQ": "", "NC": "", "NL": "", "NF": ""}
@@ -411,8 +400,13 @@ def main() -> int:
         for ln in link.recv_lines():
             tag = ln.split("|", 1)[0]
             if tag == "O":
-                if ln != other_line:
-                    other_line = ln
+                who = ln.split("|", 2)[1]
+                if ln != others.get(who):
+                    others[who] = ln
+                    in_dirty = True
+            elif tag == "ME":
+                if ln != me_line:
+                    me_line = ln
                     in_dirty = True
             elif tag == "OWN":
                 if ln != own_line:
@@ -494,8 +488,9 @@ def main() -> int:
         if in_dirty and dirs and now - last_in_write >= 0.03:
             in_seq += 1
             body = [str(in_seq), "L|%d" % (1 if link.connected() else 0)]
-            if other_line:
-                body.append(other_line)
+            if me_line:
+                body.append(me_line)
+            body.extend(others.values())
             if own_line:
                 body.append(own_line)
             if clk_line:

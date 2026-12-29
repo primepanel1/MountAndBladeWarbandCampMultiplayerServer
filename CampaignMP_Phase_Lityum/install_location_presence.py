@@ -88,7 +88,7 @@ def patch_location_ticks(mod: Path) -> None:
 
 if __name__ == "__main__":
     rt = LIT / "runtime" / "Modules"
-    for name, slot in (("LitdumSrcA", "PlayerA"), ("LitdumSrcB", "PlayerB")):
+    for name, slot in (("LitdumSrcA", "PlayerA"),):
         mod = rt / name
         install_presence_lua(mod / "lua", slot)
         patch_location_ticks(mod)

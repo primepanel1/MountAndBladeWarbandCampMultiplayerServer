@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Accept: hide Litdum campaign, run LitdumBattle, apply troop losses.
+"""One battle on the server: write its state file, run it, keep its result.
+
+The controller starts this when a battle begins; the players' battle bridges
+bring their games in and apply the losses.
 
 Does not edit Phase 7/8 sources. Stacks stay Litdum troop IDs. Human kit
 item kinds are mapped from Native template names to Litdum IDs.
 """
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import time
@@ -16,17 +18,18 @@ LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
 P7 = WARBAND / "CampaignMP_Phase7"
 RT = LIT / "runtime"
-BATTLE_CACHE = RT / "battle_cache"
 LIT_ITEMS = LIT / "litdum_src" / "ID_items.py"
 NAT_ITEMS = P7 / "Module_system 1.171" / "ID_items.py"
 
-from wor_layout import campaign_lua_dirs, newest_lua_file  # noqa: E402
+import battle_server  # noqa: E402
+
+BATTLE_CACHE = battle_server.CACHE
 
 for _p in (P7 / "external_controller", P7):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import battle
-from phase7_clients import pid_alive, read_pids, show_battle_hide_campaign, show_campaign_hide_battle
+from protocol import PLAYER_SLOTS, letter
 
 # Litdum MP classes: swadian_man_at_arms_multiplayer / vaegir_horseman_multiplayer
 A_TROOP_MP = 968
@@ -101,9 +104,6 @@ TERRAIN_NAME = {
 }
 DEFAULT_MAP = "random_multi_plain_medium"
 
-SLOT_KEYS = {0: "a", 1: "b"}
-MOD_A_NAMES = ("LitdumSrcA", "LitdumSrc")
-MOD_B_NAMES = ("LitdumSrcB",)
 
 
 def battle_cache_dir() -> Path:
@@ -116,21 +116,13 @@ def write_battle_state(state: str) -> None:
     (BATTLE_CACHE / "state.txt").write_text(state.strip() + "\n", encoding="ascii")
 
 
-def is_server_mode() -> bool:
-    if "--server" in sys.argv:
-        return True
-    pids = read_pids()
-    a = pid_alive(int(pids.get("campaign_a") or 0))
-    b = pid_alive(int(pids.get("campaign_b") or 0))
-    return not (a or b)
-
-
 def read_cached_terrain(slot_key: str) -> int | None:
-    path = BATTLE_CACHE / ("terrain_%s.txt" % slot_key)
+    base = battle_server.BASE_CACHE          # the players report to one place
+    path = base / ("terrain_%s.txt" % slot_key)
     t = read_terrain(path)
     if t is not None:
         return t
-    return read_terrain(BATTLE_CACHE / ("party_stacks_%s.txt" % slot_key))
+    return read_terrain(base / ("party_stacks_%s.txt" % slot_key))
 
 
 def read_battle_state() -> str:
@@ -161,32 +153,11 @@ def wait_daemon_round(timeout: float = 20 * 60) -> int:
 
 def daemon_battle_up() -> bool:
     try:
-        from start_litdum_battle import port_listening
+        from start_litdum_battle import PORT, port_listening
 
-        return port_listening(7248)
+        return port_listening(PORT)
     except Exception:
         return False
-
-
-def read_stacks_from_mods(names: tuple[str, ...]) -> list[tuple[int, int]]:
-    for mod in names:
-        found = newest_lua_file(mod, "party_stacks.txt")
-        if found:
-            stacks = read_stacks(found)
-            if stacks:
-                return stacks
-    return []
-
-
-def read_terrain_from_mods(names: tuple[str, ...]) -> int | None:
-    for mod in names:
-        for fname in ("terrain.txt", "party_stacks.txt"):
-            found = newest_lua_file(mod, fname)
-            if found:
-                t = read_terrain(found)
-                if t is not None:
-                    return t
-    return None
 
 
 def load_ids(path: Path, prefix: str) -> dict[str, int]:
@@ -249,45 +220,19 @@ def read_terrain(path: Path) -> int | None:
     return None
 
 
-def pick_terrain(a: int | None, b: int | None) -> int:
-    water = {0, 8}
-    for t in (a, b):
-        if t is not None and t not in water:
-            return t
-    for t in (a, b):
-        if t is not None:
-            return t
-    return 3
+def pick_terrain(reports: list) -> int:
+    """The first player's ground, unless that is water."""
+    known = [t for t in reports if t is not None]
+    dry = [t for t in known if t not in (0, 8)]
+    return (dry + known + [3])[0]
 
 
 def map_for_terrain(terrain: int) -> str:
     return TERRAIN_TO_MAP.get(int(terrain), DEFAULT_MAP)
 
 
-def read_stacks(path: Path) -> list[tuple[int, int]]:
-    out: list[tuple[int, int]] = []
-    if not path.is_file():
-        return out
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip().replace(" ", "")
-        if not line.startswith("stack="):
-            continue
-        body = line.split("=", 1)[1]
-        parts = body.split(",")
-        if len(parts) < 2:
-            continue
-        try:
-            tid = int(parts[0])
-            n = int(parts[1])
-        except ValueError:
-            continue
-        if tid > 0 and n > 0:
-            out.append((tid, n))
-    return out
-
-
 # Name each player joins the battle server with (his profile, set by the bridge).
-PROFILE_NAMES = {0: "PlayerA", 1: "PlayerB"}
+PROFILE_NAMES = {s: "Player" + letter(s).upper() for s in PLAYER_SLOTS}
 
 
 def write_campaign_state(
@@ -296,7 +241,7 @@ def write_campaign_state(
     terrain: int,
     map_name: str,
 ) -> None:
-    """Player 0 against player 1 (local two-client run, and the idle lobby)."""
+    """Player 0 against player 1: what an idle server shows."""
     fight = battle.new(battle.ACCEPTED, 0, [0], [1])
     fight["armies"] = {"0": stacks_a or list(DEFAULT_A), "1": stacks_b or list(DEFAULT_B)}
     write_battle_file(fight, terrain, map_name)
@@ -332,9 +277,9 @@ def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
         text += "human=%s,%d,%s\n" % (slot, team, PROFILE_NAMES[int(slot)])
     for row in battle.army_rows(fight):
         text += "army=%d,%d,%d,%d\n" % row
-    dst = LIT / "campaign_state.txt"
-    dst.write_text(text, encoding="utf-8")
     battle_cache_dir()
+    dst = battle_server.CAMPAIGN_STATE
+    dst.write_text(text, encoding="utf-8")
     (BATTLE_CACHE / "campaign_state.txt").write_text(text, encoding="utf-8")
     print("wrote", dst, "sides", fight["sides"], "armies", battle.army_rows(fight))
     print(
@@ -363,152 +308,31 @@ def write_apply(lua_dir: Path, dead_stacks: list[tuple[int, int]]) -> None:
 
 
 def main() -> int:
-    start = LIT / "start_litdum_battle.py"
-    if not start.is_file():
-        print("start_litdum_battle.py missing")
+    battle_cache_dir()
+    for stale in ("battle_result.txt", "state.txt"):
+        p = BATTLE_CACHE / stale
+        if p.is_file():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    write_battle_state("accepted")
+    # Give client stack-sync sidecars time to upload the terrain.
+    time.sleep(3.0)
+    # Sides and armies are the server's own record of this battle.
+    fight = battle.load(BATTLE_CACHE)
+    if not fight:
+        print("no battle.json - nothing to fight")
+        write_battle_state("idle")
         return 1
-
-    server_mode = is_server_mode()
-    if server_mode:
-        print("join_battle: server mode (remote campaign clients)")
-        battle_cache_dir()
-        for stale in ("battle_result.txt", "state.txt"):
-            p = BATTLE_CACHE / stale
-            if p.is_file():
-                try:
-                    p.unlink()
-                except OSError:
-                    pass
-        write_battle_state("accepted")
-        # Give client stack-sync sidecars time to upload the terrain.
-        time.sleep(3.0)
-        # Sides and armies are the server's own record of this battle.
-        fight = battle.load(BATTLE_CACHE)
-        if not fight:
-            print("no battle.json - nothing to fight")
-            write_battle_state("idle")
-            return 1
-        terrains = [read_cached_terrain(SLOT_KEYS[s]) for s in battle.players(fight)]
-        terrain = pick_terrain(*(terrains + [None, None])[:2])
-        map_name = map_for_terrain(terrain)
-        write_battle_file(fight, terrain, map_name)
-    else:
-
-        def campaign_file(mod: str, filename: str) -> Path:
-            found = newest_lua_file(mod, filename)
-            return found if found else RT / "Modules" / mod / "lua" / filename
-
-        stacks_a = read_stacks(campaign_file("LitdumSrcA", "party_stacks.txt"))
-        stacks_b = read_stacks(campaign_file("LitdumSrcB", "party_stacks.txt"))
-        if not stacks_a:
-            stacks_a = read_stacks_from_mods(MOD_A_NAMES)
-        if not stacks_b:
-            stacks_b = read_stacks_from_mods(MOD_B_NAMES)
-        terrain_a = read_terrain(campaign_file("LitdumSrcA", "terrain.txt"))
-        if terrain_a is None:
-            terrain_a = read_terrain(campaign_file("LitdumSrcA", "party_stacks.txt"))
-        if terrain_a is None:
-            terrain_a = read_terrain_from_mods(MOD_A_NAMES)
-        terrain_b = read_terrain(campaign_file("LitdumSrcB", "terrain.txt"))
-        if terrain_b is None:
-            terrain_b = read_terrain(campaign_file("LitdumSrcB", "party_stacks.txt"))
-        if terrain_b is None:
-            terrain_b = read_terrain_from_mods(MOD_B_NAMES)
-
-        terrain = pick_terrain(terrain_a, terrain_b)
-        map_name = map_for_terrain(terrain)
-        print("campaign stacks A", stacks_a, "B", stacks_b)
-        print("campaign terrain A", terrain_a, "B", terrain_b, "picked", terrain)
-        write_campaign_state(stacks_a, stacks_b, terrain, map_name)
-
-    if server_mode:
-        write_battle_state("starting")
-        daemon_handled = False
-        if daemon_battle_up():
-            print("Battle round signaled — see Battle Server console for logs")
-            rc = wait_daemon_round()
-            daemon_handled = True
-        else:
-            print("Starting LitdumBattle dedicated (one-shot, no daemon)...")
-            launcher = WARBAND / "LAUNCHER_PRIME" / "launch_with_banner.py"
-            battle_script_args = [str(start), "--dedicated-only"]
-            if launcher.is_file():
-                battle_argv = [
-                    sys.executable,
-                    str(launcher),
-                    "--banner",
-                    "battle",
-                    "--title",
-                    "LitdumBattle Monitor",
-                    "--",
-                    sys.executable,
-                ] + battle_script_args
-                flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
-            else:
-                battle_argv = [sys.executable] + battle_script_args
-                flags = 0
-            rc = subprocess.call(battle_argv, cwd=str(LIT), creationflags=flags)
-            print(
-                "LitdumBattle finished (exit %d) — see LitdumBattle Monitor / litdum_battle.log"
-                % rc
-            )
-        if daemon_handled:
-            print("Round complete — clients apply casualties via battle bridge.")
-            return 0 if rc == 0 else rc
-    else:
-        print("Hiding campaign, starting LitdumBattle...")
-        show_battle_hide_campaign()
-        launcher = WARBAND / "LAUNCHER_PRIME" / "launch_with_banner.py"
-        battle_script_args = [str(start)]
-        if launcher.is_file():
-            battle_argv = [
-                sys.executable,
-                str(launcher),
-                "--banner",
-                "battle",
-                "--title",
-                "LitdumBattle Monitor",
-                "--",
-                sys.executable,
-            ] + battle_script_args
-            flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
-        else:
-            battle_argv = [sys.executable] + battle_script_args
-            flags = 0
-        rc = subprocess.call(battle_argv, cwd=str(LIT), creationflags=flags)
-        print(
-            "LitdumBattle finished (exit %d) — see LitdumBattle Monitor / litdum_battle.log"
-            % rc
-        )
-
-    result_path = LIT / "battle_result.txt"
-    text = ""
-    if result_path.is_file():
-        text = result_path.read_text(encoding="utf-8", errors="replace")
-        print(text.rstrip())
-        if server_mode:
-            battle_cache_dir()
-            (BATTLE_CACHE / "battle_result.txt").write_text(text, encoding="utf-8")
-            write_battle_state("done")
-        else:
-            for mod in MOD_A_NAMES:
-                for lua in campaign_lua_dirs(mod):
-                    write_apply(lua, dead_stacks(text, 0))
-            for mod in MOD_B_NAMES:
-                for lua in campaign_lua_dirs(mod):
-                    write_apply(lua, dead_stacks(text, 1))
-    else:
-        print("no battle_result.txt")
-        if server_mode:
-            write_battle_state("idle")
-
-    if not server_mode:
-        time.sleep(1.5)
-        show_campaign_hide_battle()
-        print("Campaign windows restored. Losses applied on next map tick.")
-    else:
-        print("Server battle complete — clients apply casualties via battle bridge.")
-    return 0 if rc == 0 else rc
+    terrain = pick_terrain([read_cached_terrain(letter(s)) for s in battle.players(fight)])
+    write_battle_file(fight, terrain, map_for_terrain(terrain))
+    write_battle_state("starting")
+    if not battle_server.INDEX and daemon_battle_up():
+        print("Battle round signaled - see the Battle Server console")
+        return wait_daemon_round()
+    print("Battle server %d opens for this battle" % battle_server.INDEX, flush=True)
+    return subprocess.call([sys.executable, str(LIT / "start_battle_daemon.py"), "--once"], cwd=str(LIT))
 
 
 if __name__ == "__main__":

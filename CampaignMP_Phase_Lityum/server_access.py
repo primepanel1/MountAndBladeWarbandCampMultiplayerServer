@@ -29,16 +29,21 @@ if str(P7 / "external_controller") not in sys.path:
     sys.path.append(str(P7 / "external_controller"))
 
 import wor_tls  # noqa: E402
+from protocol import HOST_SLOT, PLAYER_SLOTS, letter  # noqa: E402,F401  (HOST_SLOT: start_net_link)
 from launcher_server import load_launcher_server  # noqa: E402
 
-PROTO = 2
-HOST_SLOT = 2
+PROTO = 3
 SESSION_FILE = LIT / "session.json"
 KNOWN_SERVERS = LIT / "known_servers.json"
 SERVER_SECRETS = P7 / "secrets"
 ENV_TOKEN = "WOR_SESSION_TOKEN"
 CONFIGS = (WARBAND / "config.json", WARBAND / "LAUNCHER_PRIME" / "config.json", LIT / "launcher_server.json")
 HOST_KEYS = ("controller_host", "battle_host", "location_host")
+COPY_FILE = LIT / "client_copy.txt"
+# What a client folder runs. Every player has the same files; which player he
+# is comes from the server at login.
+CAMPAIGN = "campaign_a"
+MODULE = "LitdumSrcA"
 URL_SUFFIX = "/{reg1}/{reg2}/{reg3}/{reg4}/{reg5}/{reg6}/{reg7}"
 
 
@@ -63,6 +68,38 @@ def _write_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def client_copy() -> int:
+    """0, or 1, 2 ... in another client folder on the same PC (a developer's:
+    tools/setup_dev.py --clients). It keeps the copies out of each other's way."""
+    try:
+        return max(0, min(50, int(COPY_FILE.read_text(encoding="ascii"))))
+    except (OSError, ValueError):
+        return 0
+
+
+def player_number() -> int:
+    """The player this client was logged in as last."""
+    try:
+        n = int(load_launcher_server().get("player_slot") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return n if n in PLAYER_SLOTS else 0
+
+
+def profile_names(prefix: str) -> list:
+    """PlayerA..PlayerH: the names the game's own servers know players by."""
+    return [prefix + letter(s).upper() for s in PLAYER_SLOTS]
+
+
+def own_mutex(exe: Path) -> None:
+    """Warband refuses to start twice under one mutex name: each copy of the
+    client gets its own (WSE2 MutA0, WSE2 MutA1, ...)."""
+    data = exe.read_bytes()
+    new = re.sub(rb"(WSE2 Mut[A-Z])\d", lambda m: m.group(1) + b"%d" % (client_copy() % 10), data)
+    if new != data:
+        exe.write_bytes(new)
 
 
 def server_address() -> tuple:
@@ -210,24 +247,24 @@ def use_server(host: str, port: int, slot: int) -> None:
 
 
 # ---- the local door: what the game and the other helpers use ----
-def local_address(slot: int) -> tuple:
+def local_address(copy: int) -> tuple:
     """Warband only ever connects to port 80: an address with another port is
-    skipped without a word. So two clients on one PC, and the world host, each
-    get a loopback address of their own (127.0.0.1, .2, .3)."""
-    return "127.0.0.%d" % (int(slot) + 1), 80
+    skipped without a word. So every copy of the client on one PC, and the
+    world host, gets a loopback address of its own (127.0.0.1, .2, ... .101)."""
+    return "127.0.0.%d" % (int(copy) + 1), 80
 
 
-def local_url(slot: int) -> str:
+def local_url(copy: int) -> str:
     if os.environ.get("WOR_LOCAL_URL"):      # controller.py --open-local
         return os.environ["WOR_LOCAL_URL"]
-    host, port = local_address(slot)
+    host, port = local_address(copy)
     return "http://" + (host if port == 80 else "%s:%d" % (host, port))
 
 
-def ask(slot: int, path: str, body: bytes | None = None, timeout: float = 5.0) -> str | None:
+def ask(copy: int, path: str, body: bytes | None = None, timeout: float = 5.0) -> str | None:
     """A request to the server through the net link, None when it fails."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(local_url(slot) + path, data=body), timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(local_url(copy) + path, data=body), timeout=timeout) as r:
             return r.read().decode("utf-8", errors="replace")
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -236,12 +273,12 @@ def ask(slot: int, path: str, body: bytes | None = None, timeout: float = 5.0) -
 class Towns:
     """The location manager on the server, as far as a player may use it."""
 
-    def __init__(self, slot: int, timeout: float = 90.0) -> None:
-        self.slot, self.timeout = slot, timeout
+    def __init__(self, copy: int, timeout: float = 90.0) -> None:
+        self.copy, self.timeout = copy, timeout
 
     def request(self, msg: dict) -> dict:
         path = "/warband/location/" + "/".join([msg["cmd"]] + ([msg["mp_scene"]] if "mp_scene" in msg else []))
-        text = ask(self.slot, path, timeout=self.timeout)
+        text = ask(self.copy, path, timeout=self.timeout)
         if text is None:
             raise OSError("no connection to the server")
         return json.loads(text)

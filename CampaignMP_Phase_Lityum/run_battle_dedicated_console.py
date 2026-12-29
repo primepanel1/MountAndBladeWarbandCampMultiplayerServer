@@ -8,22 +8,22 @@ import threading
 import time
 from pathlib import Path
 
+from battle_server import CONFIG_NAME, MODULE_NAME, RT, own_file
+
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P8 = WARBAND / "CampaignMP_Phase8"
-RT = P8 / "runtime"
-MOD = RT / "Modules" / "LitdumBattle"
+MOD = RT / "Modules" / MODULE_NAME
 POC = MOD / "lua" / "poc_status.txt"
 RESULT = MOD / "lua" / "battle_result.txt"
-BLOG = LIT / "litdum_battle.log"
-CONSOLE_PID = LIT / "battle_console.pid"
+BLOG = own_file("litdum_battle.log")
+CONSOLE_PID = own_file("battle_console.pid")
 
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
 if str(WARBAND / "CampaignMP_Phase7") not in sys.path:
     sys.path.insert(0, str(WARBAND / "CampaignMP_Phase7"))
 
-from start_litdum_battle import CONFIG_NAME, MODULE_NAME, PORT, port_listening  # noqa: E402
+from start_litdum_battle import PORT, port_listening  # noqa: E402
 
 
 def emit(line: str) -> None:

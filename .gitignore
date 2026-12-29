@@ -48,6 +48,7 @@ __pycache__/
 /_*/
 **/runtime/
 **/runtime_b/
+**/runtime[0-9]/
 /CampaignMP_WSE2_PoC/wse2_dist/
 /CampaignMP_WSE2_PoC/_download/
 /CampaignMP_Phase5/

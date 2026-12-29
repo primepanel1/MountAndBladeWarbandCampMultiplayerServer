@@ -77,6 +77,9 @@ class Server:
         link_server.start_link_server(self.hub, self.link_port, self.stop, wor_tls.server_context(secrets), self.gate)
 
     def join(self, slot: int, **kw) -> FakePlayer:
+        while slot != HOST and slot >= len(self.tokens):      # a third player and so on
+            acc = self.db.register("Player %d" % len(self.tokens), PASSWORD, self.db.new_invite())
+            self.tokens.append(self.db.new_session(acc["id"]))
         auth = {"mode": "host", "key": "host-key"} if slot == HOST else {"mode": "session", "token": self.tokens[slot]}
         p = FakePlayer(self.link_port, slot, auth, **kw)
         self.players.append(p)
@@ -134,7 +137,7 @@ def start_server(tmp_path, monkeypatch, secrets_dir):
         s = Server(tmp_path / "wor.db", secrets_dir)
         running.append(s)
 
-        def relaunch() -> None:  # the real one starts the game
+        def relaunch(fight) -> None:  # the real one starts the game
             s.relaunches += 1
 
         monkeypatch.setattr(controller, "schedule_battle_relaunch", relaunch)

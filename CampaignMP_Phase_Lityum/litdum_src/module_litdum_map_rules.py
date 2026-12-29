@@ -5,6 +5,7 @@ from header_operations import *
 from header_skills import *
 from header_troops import *
 from header_items import *
+from header_rp_slots import slot_party_rp_player
 
 LITDUM_TARGET_SPEED_X100 = 300  # 3.00
 
@@ -102,7 +103,7 @@ litdum_speed_calibrate_simple_triggers = [
                   (neq, ":party", "p_main_party"),
                   # The other player's party: its speed is set from the
                   # distance to the reported position (module_remote_player).
-                  (neq, ":party", "$g_rp_other_party"),
+                  (party_slot_eq, ":party", slot_party_rp_player, 0),
                   # 12.12.2026: only the world owner paces the NPC parties; a
                   # follower's copies get their pace from the owner (Lua).
                   (eq, "$g_rp_world_sim", 1),

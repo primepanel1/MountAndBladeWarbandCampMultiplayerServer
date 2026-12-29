@@ -2,12 +2,13 @@
 
 Side 0 is team 0 on the battle server ("A" in its result), side 1 is team 1.
 A side has players and, against a world party, that party's army (owner -1).
-The controller keeps the running battle in WORLD.fight and writes it to
+The controller keeps every running battle in WORLD.fights and writes it to
 battle.json, which join_battle.py, the status page and the battle end read.
 """
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -24,7 +25,7 @@ def idle() -> Dict[str, object]:
 def new(state: str, battle_id: int, side0: List[int], side1: List[int], npc: dict | None = None) -> Dict[str, object]:
     """npc: {"kind", "id", "stacks"} of the world party on side 1, or None."""
     return {"state": state, "battle_id": int(battle_id), "sides": [list(side0), list(side1)],
-            "npc": npc, "armies": {}}
+            "npc": npc, "armies": {}, "server": 0, "made": time.time()}
 
 
 def players(fight: dict) -> List[int]:

@@ -72,3 +72,9 @@ def test_no_game_or_personal_files():
     bad = re.compile(r"\.(dds|brf|sco|sav|dat|log|dmp|ogg|mp3|wav)$|(^|/)runtime/|^LAUNCHER_PRIME/save/"
                      r"|launcher_server\.json$|world_state\.json$|LAUNCHER_PRIME/config\.json$", re.I)
     assert not [f for f in tracked() if bad.search(f)]
+
+
+def test_no_negated_script_calls():
+    """The engine ignores neg| in front of call_script: such a condition never holds."""
+    src = DEV / "CampaignMP_Phase_Lityum" / "litdum_src" / "module_remote_player.py"
+    assert "(neg|call_script" not in src.read_text(encoding="utf-8")

@@ -1,5 +1,5 @@
 diff --git a/module_game_menus.py b/module_game_menus.py
-index c585106..0fb93c9 100644
+index c585106..cbc289b 100644
 --- a/module_game_menus.py
 +++ b/module_game_menus.py
 @@ -10,8 +10,12 @@ from header_items import *
@@ -68,7 +68,7 @@ index c585106..0fb93c9 100644
          (start_presentation, "prsnt_litdum_preferences"),
        ]
        ),
-@@ -2449,6 +2463,39 @@ game_menus = [
+@@ -2449,6 +2463,40 @@ game_menus = [
        ]
        ),
  
@@ -85,6 +85,7 @@ index c585106..0fb93c9 100644
 +        (assign, "$g_rp_need_duel_upload", 1),
 +        (assign, "$g_rp_fight_ui", 0),
 +        (assign, "$g_rp_lua_armed", 0),
++        (assign, "$g_rp_duel_target", "$g_rp_other_no"),
 +        # Same as encounter Challenge: send duel GET before menu jump.
 +        # Wait menu freezes simple triggers, so a queued-only upload never fires
 +        # and B never receives FIGHT_INVITE.
@@ -108,7 +109,7 @@ index c585106..0fb93c9 100644
        ("resume_travelling",
        [],
        "Resume_travelling.",
-@@ -6244,71 +6291,51 @@ game_menus = [
+@@ -6244,71 +6292,51 @@ game_menus = [
      ],
    ),
  
@@ -199,7 +200,7 @@ index c585106..0fb93c9 100644
      ],
    ),
  
-@@ -15047,6 +15074,14 @@ game_menus = [
+@@ -15047,6 +15075,14 @@ game_menus = [
        ]
        ),
  
@@ -214,7 +215,7 @@ index c585106..0fb93c9 100644
        ("go_to_track",
        [
          (eq, "$cheat_mode", 1),
-@@ -21631,4 +21666,9 @@ game_menus = [
+@@ -21631,4 +21667,9 @@ game_menus = [
      ],
    ),
  

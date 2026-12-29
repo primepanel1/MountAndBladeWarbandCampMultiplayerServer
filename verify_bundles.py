@@ -59,11 +59,10 @@ CLIENT_MODULES = {
         "WSE2PoCConnect",
         "LitdumSrc",
         "LitdumSrcA",
-        "LitdumSrcB",
     ),
     "CampaignMP_Phase8/runtime": ("LitdumBattle", "Native", "Phase8Battle"),
     "CampaignMP_Phase10/runtime": ("LocationMP",),
-    "CampaignMP_Phase_Lityum/runtime": ("LitdumSrc", "LitdumSrcA", "LitdumSrcB", "LitdumBattle"),
+    "CampaignMP_Phase_Lityum/runtime": ("LitdumSrc", "LitdumSrcA", "LitdumBattle"),
 }
 
 
@@ -163,8 +162,7 @@ def main() -> int:
     if args.target in ("server", "both"):
         bad += run("server", with_modules(SERVER_PAIRS, SERVER_MODULES), args.show)
     if args.target in ("client", "both"):
-        # Prefer split slots; fall back to legacy client\
-        for name in ("client_a", "client_b", "client"):
+        for name in ("client", *("client_" + c for c in "abcdefgh")):
             if (INSTALL / name).is_dir():
                 bad += run(name, with_modules(CLIENT_PAIRS, CLIENT_MODULES), args.show)
 

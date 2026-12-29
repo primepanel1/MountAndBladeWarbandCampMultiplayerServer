@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the WoR world host (slot 2) into a bundle.
+"""Install the WoR world host (number 100) into a bundle.
 
 The world host is a third campaign instance with no player. It runs on the
 server machine, always simulates the world (the link server makes it the NPC
@@ -13,7 +13,7 @@ What it builds in <bundle>/CampaignMP_Phase7/runtime:
     mb_warband_wse2_w.exe = mutex-patched copy ("WSE2 MutW0")
   - engine folders: junctions to the folders the dev runtime uses
   - Modules/LitdumSrcW: the compiled LitdumSrcA text files (all build patches
-    included) with one change, `$g_rp_local_slot` = 2 instead of 0; asset
+    included) with one change, `$g_rp_local_slot` = 100 instead of 0; asset
     folders are junctions to LitdumSrcA's; its own lua folder
   - CampaignMP_PausePoC/start_pause_poc.py (menu clicker) if the bundle lacks it
 
@@ -40,7 +40,7 @@ PAUSE_POC = DEV / "CampaignMP_PausePoC" / "start_pause_poc.py"
 HOST_MODULE = "LitdumSrcW"
 HOST_EXE = "mb_warband_wse2_w.exe"
 HOST_MUTEX = b"WSE2 MutW0"
-HOST_SLOT = 2
+HOST_SLOT = 100      # protocol.HOST_SLOT
 SKIP_ROOT = {"rgl_log.txt", "dedicated_rgl_log.txt", "phase7_pids.txt", "lua51.dll"}
 REAL_DIRS = {"Logs", "Dumps", "Modules", "appdata"}
 MOD_ASSET_DIRS = ("Data", "languages", "Music", "Resource", "SceneObj", "Sounds", "Textures")

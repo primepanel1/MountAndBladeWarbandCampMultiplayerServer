@@ -176,7 +176,7 @@ def main() -> int:
     print("=" * 58)
     print("Players connect   TCP %s:%s (encrypted)" % (ip, int(cfg["controller_port"]) + 1))
     print("Owner's tools     TCP 127.0.0.1:%s" % cfg["controller_port"])
-    print("Battle dedicated  UDP %s" % cfg["battle_port"])
+    print("Battle servers    UDP %s, then counting down (one per battle)" % cfg["battle_port"])
     print("Location servers  UDP %s+" % cfg["location_base_port"])
     print("Manager IPC       TCP 127.0.0.1:%s" % cfg["ipc_port"])
     print()

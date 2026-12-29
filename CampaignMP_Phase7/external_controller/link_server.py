@@ -23,7 +23,9 @@ Line protocol, UTF-8, fields split by "|":
     EA|id                         this client applied server event <id>
 
   server -> client
-    O|x|y|n|hours|presence        the other player's state, 10 times a second
+    ME|slot|name                  which player this client is
+    O|slot|name|x|y|n|hours|presence   another player's state, a line for each
+                                  who has been here, 10 times a second
     OWN|epoch|slot                who simulates the NPC parties (server decides)
     Both tables carry an age field (ms) after the epoch: every hop adds the
     time it held the table, so a follower knows how old the positions are.
@@ -59,10 +61,11 @@ from typing import Callable, Dict, List, Optional
 import audit
 import store as store_mod
 import wor_tls
+from protocol import HOST_SLOT, PLAYER_SLOTS
 from store import Denied
 
 LINK_PORT_OFFSET = 1          # link port = HTTP port + 1
-PROTO = 2
+PROTO = 3
 PUSH_INTERVAL = 0.1
 EVENT_RESEND_SEC = 1.0
 EVENT_TTL_SEC = 600.0         # give up on an undeliverable event
@@ -116,8 +119,6 @@ def _row_map(table: str) -> Dict[str, str]:
 # machine. While it is live it always simulates the world (NPC owner) and its
 # clock is the world clock; the players only follow. Without it the old rule
 # applies (one of the players simulates).
-HOST_SLOT = 2
-PLAYER_SLOTS = (0, 1)
 ALL_SLOTS = PLAYER_SLOTS + (HOST_SLOT,)
 # Persistence (2026-12-12): the world (clock, lord and party tables) and each
 # player's state (position, gold, army) live on the server, in its database
@@ -637,6 +638,8 @@ class LinkHub:
                 ev["sent"] = 0.0      # resend everything on a fresh connection
         if old is not None and old is not conn:
             old.close("replaced")
+        if slot in PLAYER_SLOTS:
+            self.world.names[slot] = conn.name
         self.log_ok("LINK slot %s (%s) connected from %s" % (slot, conn.name, conn.peer))
 
     def detach(self, slot: int, conn: "LinkConn") -> None:
@@ -840,7 +843,7 @@ class LinkConn:
                     break
             self.hub.npc_owner_tick()
             self.hub.save_state()
-            lines = [] if self.slot == HOST_SLOT else [self.hub.world.link_other_line(self.slot)]
+            lines = [] if self.slot == HOST_SLOT else self.hub.world.link_other_lines(self.slot)
             clk = self.hub.clock_line()
             if clk:
                 lines.append(clk)

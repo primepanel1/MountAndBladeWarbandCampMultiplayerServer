@@ -25,7 +25,6 @@ from mount_launcher.services import (
     PausePoCLaunchWorker,
     Phase5DualWorker,
     Phase7DualWorker,
-    LitdumDualWorker,
 )
 from mount_launcher.services.pause_poc import restore_shared_boot_art
 from mount_launcher.services.language import apply_language, language_label
@@ -109,7 +108,6 @@ class MedievalLauncher(QMainWindow):
         self._warband_worker = None
         self._phase5_worker: Phase5DualWorker | None = None
         self._phase7_worker: Phase7DualWorker | None = None
-        self._litdum_dual_worker: LitdumDualWorker | None = None
         self._sync_save_profile(quiet=True)
 
     def _sync_save_profile(self, quiet: bool = False) -> None:
@@ -227,11 +225,7 @@ class MedievalLauncher(QMainWindow):
             self.music.toggle()
         self.btn_music.set_on(self.music.is_enabled())
         self._exit_settings()
-        slot = "B" if int(self.cfg.get("player_slot", 0)) == 1 else "A"
-        note = "Fermanlar kaydedildi · Player %s · %s" % (
-            slot,
-            self.cfg.get("controller_host", "127.0.0.1"),
-        )
+        note = "Fermanlar kaydedildi · %s" % self.cfg.get("controller_host", "127.0.0.1")
         if not synced:
             note += " (sunucu dosyası yazılamadı)"
         self.status_label.setText(note)
@@ -295,8 +289,6 @@ class MedievalLauncher(QMainWindow):
         if self._phase5_worker and self._phase5_worker.isRunning():
             return
         if self._warband_worker and self._warband_worker.isRunning():
-            return
-        if getattr(self, "_litdum_dual_worker", None) and self._litdum_dual_worker.isRunning():
             return
         if confirm:
             ask = QMessageBox.question(
@@ -461,68 +453,6 @@ class MedievalLauncher(QMainWindow):
     def _on_phase7_finished(self) -> None:
         self._set_phase7_buttons_enabled(True)
         self._phase7_worker = None
-
-    def _set_litdum_dual_buttons_enabled(self, on: bool) -> None:
-        if hasattr(self, "_overlay") and hasattr(self._overlay, "btn_litdum_dual"):
-            self._overlay.btn_litdum_dual.setEnabled(on)
-        if hasattr(self, "profile_hub") and hasattr(self.profile_hub, "btn_litdum_dual"):
-            self.profile_hub.btn_litdum_dual.setEnabled(on)
-
-    def _launch_litdum_dual(self) -> None:
-        if self._litdum_dual_worker and self._litdum_dual_worker.isRunning():
-            return
-        if self._phase7_worker and self._phase7_worker.isRunning():
-            return
-        if self._phase5_worker and self._phase5_worker.isRunning():
-            return
-        if self._warband_worker and self._warband_worker.isRunning():
-            return
-        ask = QMessageBox.question(
-            self,
-            "Litdum A+B",
-            "İki Litdum kampanyası açılır (A ve B).\n\n"
-            "Haritaya çık, birbirine yaklaş, Attack / Accept.\n"
-            "Savaş Litdum Battle. A7+B7 Native düğmesi duruyor.\n\n"
-            "Açılsın mı?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
-        )
-        if ask != QMessageBox.Yes:
-            return
-        sheet = getattr(self.profile_hub, "character_sheet", None)
-        if sheet is not None and not sheet.save_for_launch():
-            return
-        self._set_litdum_dual_buttons_enabled(False)
-        if hasattr(self, "status_label"):
-            self.status_label.setText("Litdum A+B açılıyor…")
-        if self.music.is_enabled():
-            self.music.stop()
-        apply_language(str(self.cfg.get("game_language") or "en"))
-        self._litdum_dual_worker = LitdumDualWorker(self.cfg, self)
-        self._litdum_dual_worker.progress.connect(self._on_litdum_dual_progress)
-        self._litdum_dual_worker.succeeded.connect(self._on_litdum_dual_launched)
-        self._litdum_dual_worker.failed.connect(self._on_litdum_dual_failed)
-        self._litdum_dual_worker.finished.connect(self._on_litdum_dual_finished)
-        self._litdum_dual_worker.start()
-
-    def _on_litdum_dual_progress(self, message: str) -> None:
-        if hasattr(self, "status_label"):
-            self.status_label.setText(message)
-
-    def _on_litdum_dual_launched(self, message: str) -> None:
-        if hasattr(self, "status_label"):
-            self.status_label.setText(message)
-
-    def _on_litdum_dual_failed(self, message: str) -> None:
-        QMessageBox.warning(self, "Litdum A+B", message)
-        if hasattr(self, "status_label"):
-            self.status_label.setText("Litdum A+B başlatılamadı")
-        if self.cfg.get("music_enabled", True):
-            self.music.start()
-
-    def _on_litdum_dual_finished(self) -> None:
-        self._set_litdum_dual_buttons_enabled(True)
-        self._litdum_dual_worker = None
 
     def _launch_game(self):
         face = PROFILE_DIR / PROFILE_SCREENS["face"]
