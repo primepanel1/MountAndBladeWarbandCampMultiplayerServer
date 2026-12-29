@@ -20,6 +20,11 @@ slot_party_rp_ally = 1012
 rp_ally_offered = 1
 rp_ally_asked = 2
 rp_ally_allied = 3
+# Taverns and tournaments (towns.py): hour the mercenaries came, how many came
+# (slot 447: how many are left), and 1 = this player had his tournament here.
+slot_party_rp_merc_roll = 1013
+slot_party_rp_merc_count = 1014
+slot_party_rp_played = 1015
 slot_troop_occupation = 2
 slot_troop_renown = 7
 slot_troop_leaded_party = 10

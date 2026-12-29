@@ -37,6 +37,7 @@ if str(HERE) not in sys.path:
 import audit
 import battle
 import social
+import towns
 import trade
 from protocol import (
     BATTLE_HOST,
@@ -1163,6 +1164,7 @@ def attach_link(hub) -> None:
     TRADES = trade.Trades(hub, lambda s: WORLD.name_of(s), why_no_trade)
     ALLIES = social.Alliances(hub, lambda s: WORLD.name_of(s))
     social.Chat(hub, lambda s: WORLD.name_of(s))
+    hub.towns = towns.Towns(hub)
     hub.on_event("JOIN", on_join)
     hub.pve_battle_starter = start_pve_battle
     hub.on_event("HLPA", on_help_answer)

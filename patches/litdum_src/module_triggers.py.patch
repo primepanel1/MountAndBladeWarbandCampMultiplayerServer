@@ -1,8 +1,16 @@
 diff --git a/module_triggers.py b/module_triggers.py
-index 3e308c0..40f32fe 100644
+index 3e308c0..1c7dfd0 100644
 --- a/module_triggers.py
 +++ b/module_triggers.py
-@@ -985,4 +985,8 @@ triggers = [
+@@ -539,6 +539,7 @@ triggers = [
+   []),
+ 
+   (360, 0, 0,[
++    (eq, "$g_rp_world_sim", 1),
+     (call_script, "script_update_companion_candidates_in_taverns"),
+   ],
+   []),
+@@ -985,4 +986,8 @@ triggers = [
      (end_try),
    ]),
  

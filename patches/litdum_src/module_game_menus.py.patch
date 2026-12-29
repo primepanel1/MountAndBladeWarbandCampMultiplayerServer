@@ -1,8 +1,14 @@
 diff --git a/module_game_menus.py b/module_game_menus.py
-index c585106..8ac89d1 100644
+index c585106..d0f4c55 100644
 --- a/module_game_menus.py
 +++ b/module_game_menus.py
-@@ -10,8 +10,12 @@ from header_items import *
+@@ -5,13 +5,18 @@
+ ####################################################################################################################
+ 
+ from header_game_menus import *
++from header_rp_slots import slot_party_rp_played
+ from header_parties import *
+ from header_items import *
  from header_mission_templates import *
  from header_music import *
  from header_terrain_types import *
@@ -15,7 +21,7 @@ index c585106..8ac89d1 100644
  
  ####################################################################################################################
  #  (menu-id, menu-flags, menu_text, mesh-name, [<operations>], [<options>]),
-@@ -43,15 +47,19 @@ from module_constants import *
+@@ -43,15 +48,19 @@ from module_constants import *
  
  game_menus = [
    ("start_game_0", menu_text_color(0xFF000000)|mnf_disable_all_keys,
@@ -38,7 +44,7 @@ index c585106..8ac89d1 100644
        ]
        ),
  
-@@ -68,7 +76,13 @@ game_menus = [
+@@ -68,7 +77,13 @@ game_menus = [
    ("start_phase_2", mnf_disable_all_keys,
      "You hear about Calradia, a land torn between rival kingdoms battling each other for supremacy, a haven for knights and mercenaries,  cutthroats and adventurers, all willing to risk their lives in pursuit of fortune, power, or glory... In this land which holds great dangers and even greater opportunities, you believe you may leave your past behind and start a new life. You feel that finally, you hold the key of your destiny in your hands, free to choose as you will, and that whatever course you take, great adventures will await you. Drawn by the stories you hear about Calradia and its kingdoms, you...",
      "none",
@@ -53,7 +59,7 @@ index c585106..8ac89d1 100644
      [
        ("town_1",
        [
-@@ -2349,12 +2363,12 @@ game_menus = [
+@@ -2349,12 +2364,12 @@ game_menus = [
        ("dplmc_nobility_relations",
        [
          (str_store_string, s26, "@preferences"),
@@ -68,7 +74,7 @@ index c585106..8ac89d1 100644
          (start_presentation, "prsnt_litdum_preferences"),
        ]
        ),
-@@ -2449,6 +2463,41 @@ game_menus = [
+@@ -2449,6 +2464,41 @@ game_menus = [
        ]
        ),
  
@@ -110,7 +116,7 @@ index c585106..8ac89d1 100644
        ("resume_travelling",
        [],
        "Resume_travelling.",
-@@ -6244,71 +6293,51 @@ game_menus = [
+@@ -6244,71 +6294,51 @@ game_menus = [
      ],
    ),
  
@@ -201,7 +207,36 @@ index c585106..8ac89d1 100644
      ],
    ),
  
-@@ -15047,6 +15076,14 @@ game_menus = [
+@@ -11306,8 +11336,8 @@ game_menus = [
+       (end_try),
+       (try_begin),
+         (party_slot_ge, "$current_town", 156, 1),
++        (party_slot_eq, "$current_town", slot_party_rp_played, 0),
+         (neg|is_currently_night),
+-        (party_set_slot, "$current_town", 156, 1),
+         (str_store_string, s13, "@{s13} A tournament will be held here soon."),
+       (end_try),
+       (assign, "$castle_undefended", 0),
+@@ -11393,6 +11423,7 @@ game_menus = [
+         (party_slot_eq, "$current_town", 449, 0),
+         (neg|is_currently_night),
+         (party_slot_ge, "$current_town", 156, 1),
++        (party_slot_eq, "$current_town", slot_party_rp_played, 0),
+       ],
+       "Join_the_tournament.",
+       [
+@@ -13126,7 +13157,9 @@ game_menus = [
+     "{s1}You are at tier {reg0} of the tournament, with {reg1} participants remaining. In the next round, there will be {reg2} teams with {reg3} {reg4?fighters:fighter} each.",
+     "none",
+     [
+-      (party_set_slot, "$current_town", 156, 0),
++      # The tournament goes on for the others; Lua tells the server.
++      (party_set_slot, "$current_town", slot_party_rp_played, 1),
++      (assign, "$g_rp_tournament_town", "$current_town"),
+       (call_script, "script_sort_tournament_participant_troops"),
+       (call_script, "script_get_num_tournament_participants"),
+       (assign, ":var0", reg0),
+@@ -15047,6 +15080,14 @@ game_menus = [
        ]
        ),
  
@@ -216,7 +251,17 @@ index c585106..8ac89d1 100644
        ("go_to_track",
        [
          (eq, "$cheat_mode", 1),
-@@ -21631,4 +21668,9 @@ game_menus = [
+@@ -21122,7 +21163,8 @@ game_menus = [
+         (neg|troop_slot_eq, "trp_arena_training_fighter_4", 495, 1),
+         (troop_set_slot, "trp_arena_training_fighter_4", 495, 1),
+       (end_try),
+-      (party_set_slot, "$current_town", 156, 0),
++      (party_set_slot, "$current_town", slot_party_rp_played, 1),
++      (assign, "$g_rp_tournament_town", "$current_town"),
+       (troop_set_slot, "trp_arena_training_fighter_4", 5, 0),
+       (try_begin),
+         (ge, "$g_tournament_cur_tier", 6),
+@@ -21631,4 +21673,9 @@ game_menus = [
      ],
    ),
  

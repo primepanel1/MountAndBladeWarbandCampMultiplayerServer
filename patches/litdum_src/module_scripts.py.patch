@@ -1,8 +1,16 @@
 diff --git a/module_scripts.py b/module_scripts.py
-index e7910e1..201a448 100644
+index e7910e1..31c00fb 100644
 --- a/module_scripts.py
 +++ b/module_scripts.py
-@@ -16,7 +16,11 @@ from header_triggers import *
+@@ -4,6 +4,7 @@
+ # All rights of the module belong to their respective owners
+ ####################################################################################################################
+ 
++from header_rp_slots import slot_party_rp_merc_roll, slot_party_rp_merc_count
+ from header_common import *
+ from header_operations import *
+ from module_constants import *
+@@ -16,7 +17,11 @@ from header_triggers import *
  from header_terrain_types import *
  from header_music import *
  from header_map_icons import *
@@ -14,7 +22,7 @@ index e7910e1..201a448 100644
  
  
  ####################################################################################################################
-@@ -32,11 +36,21 @@ scripts = [
+@@ -32,11 +37,21 @@ scripts = [
      (faction_set_slot, "fac_player_supporters_faction", 21, 2),
      (assign, "$g_player_luck", 200),
      (assign, "$g_player_luck", 200),
@@ -39,7 +47,7 @@ index e7910e1..201a448 100644
      (call_script, "script_update_party_creation_random_limits"),
      (assign, "$g_player_party_icon", -1),
      (try_for_range, ":var1", 0, "trp_heroes_end"),
-@@ -2805,6 +2819,17 @@ scripts = [
+@@ -2805,6 +2820,17 @@ scripts = [
        (else_try),
          (eq, "$g_encountered_party", "p_camp_bandits"),
          (jump_to_menu, "mnu_camp"),
@@ -57,7 +65,7 @@ index e7910e1..201a448 100644
        (else_try),
          (jump_to_menu, "mnu_simple_encounter"),
        (end_try),
-@@ -8434,6 +8459,9 @@ scripts = [
+@@ -8434,6 +8460,9 @@ scripts = [
  
    ("game_receive_url_response",
    [
@@ -67,7 +75,7 @@ index e7910e1..201a448 100644
    ]),
  
    ("game_get_cheat_mode",
-@@ -8441,10 +8469,47 @@ scripts = [
+@@ -8441,10 +8470,47 @@ scripts = [
      (assign, reg0, "$cheat_mode"),
    ]),
  
@@ -115,7 +123,7 @@ index e7910e1..201a448 100644
      (try_begin),
        (eq, ":var1", 0),
        (store_script_param, ":var2", 3),
-@@ -9628,6 +9693,7 @@ scripts = [
+@@ -9628,6 +9694,7 @@ scripts = [
          (display_message, "str_server_s0", 0xFFFF6666),
        (end_try),
      (end_try),
@@ -123,7 +131,7 @@ index e7910e1..201a448 100644
    ]),
  
    ("cf_multiplayer_evaluate_poll",
-@@ -12236,31 +12302,10 @@ scripts = [
+@@ -12236,31 +12303,10 @@ scripts = [
      (set_trigger_result, ":var3"),
    ]),
  
@@ -158,7 +166,61 @@ index e7910e1..201a448 100644
  
    ("npc_get_troop_wage",
    [
-@@ -75984,4 +76029,9 @@ scripts = [
+@@ -15548,6 +15594,13 @@ scripts = [
+     (try_begin),
+       (call_script, "script_get_dynamic_quest", "$g_talk_troop"),
+       (assign, ":var17", reg0),
++      (try_begin),
++        (neg|is_between, ":var17", 0, "qst_quests_end"),
++      (else_try),
++        (call_script, "script_cf_remote_player_quest_open", ":var17"),
++      (else_try),
++        (assign, ":var17", -1),
++      (try_end),
+       (assign, ":var35", reg1),
+       (assign, ":var36", reg2),
+       (assign, ":var37", reg3),
+@@ -15634,6 +15687,7 @@ scripts = [
+         (end_try),
+         (neg|check_quest_active, ":var40"),
+         (neg|quest_slot_ge, ":var40", 25, 1),
++        (call_script, "script_cf_remote_player_quest_open", ":var40"),
+         (try_begin),
+           (eq, ":var40", "qst_deliver_grain"),
+           (try_begin),
+@@ -17099,6 +17153,7 @@ scripts = [
+       (eq, ":var0", ":var3"),
+       (call_script, "script_get_dynamic_quest", ":var2"),
+       (gt, reg0, -1),
++      (call_script, "script_cf_remote_player_quest_open", reg0),
+       (assign, ":var1", ":var2"),
+       (try_begin),
+         (eq, "$cheat_mode", 1),
+@@ -28574,6 +28629,13 @@ scripts = [
+       (quest_set_slot, ":var0", 25, ":var3"),
+     (end_try),
+     (start_quest, ":var0", ":var1"),
++    (try_begin), # Lua keeps the text: the server gives the quest back after a restart
++      (lua_set_top, 0),
++      (lua_push_int, ":var0"),
++      (lua_push_int, ":var1"),
++      (lua_push_str, s2),
++      (lua_call, "@wor_quest_started", 3),
++    (try_end),
+     (try_begin),
+       (eq, ":var0", "qst_report_to_army"),
+       (assign, "$number_of_report_to_army_quest_notes", 8),
+@@ -28773,6 +28835,9 @@ scripts = [
+         (val_div, ":var2", 80),
+       (end_try),
+       (party_set_slot, ":var0", 447, ":var2"),
++      (store_current_hours, ":rp_hours"),
++      (party_set_slot, ":var0", slot_party_rp_merc_roll, ":rp_hours"),
++      (party_set_slot, ":var0", slot_party_rp_merc_count, ":var2"),
+     (end_try),
+   ]),
+ 
+@@ -75984,4 +76049,9 @@ scripts = [
      (end_try),
    ]),
  

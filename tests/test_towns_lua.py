@@ -1,0 +1,192 @@
+"""The shared taverns on one client: tables and news in, wishes out."""
+import pytest
+from map_world import World
+
+TOWN = "22,%d,31,%d,211,0,0,0,233,0,%d"
+COMPANION = 240
+ME, OWNER = "ME|0|Me", "OWN|1|100|0"
+
+ENGINE = r"""
+troops, gold, army = {}, 1000, {}
+local L = game.op
+local function slots(t) troops[t] = troops[t] or {}; return troops[t] end
+L.troop_get_slot = function(t, s) return slots(t)[s] or 0 end
+L.store_troop_gold = function() return gold end
+L.party_count_companions_of_type = function(_, t) return army[t] or 0 end
+L.party_get_num_companion_stacks = function() return 0 end
+function game.troop_set_slot(t, s, v) slots(t)[s] = v end
+function game.troop_add_gold(_, n) gold = gold + n end
+function game.troop_remove_gold(_, n) gold = gold - n end
+function game.party_add_members(_, t, n) army[t] = (army[t] or 0) + n end
+function game.party_remove_members(_, t, n) army[t] = (army[t] or 0) - n end
+local S = W.scripts
+function S.remote_player_npc_consts()
+  local r = game.reg
+  r[0], r[1], r[2], r[3], r[4], r[5], r[6] = 300, 301, 2, 2, 10, 22, 203
+  for i = 7, 16 do r[i] = 0 end
+end
+function S.remote_player_npc_rep_enable() end
+troops[300] = { [2] = 2 }
+for name in pairs(S) do game.script[name] = name end
+for c = 22, 43 do W.parties[c] = { x = 0, y = 0, slots = {}, name = "", active = true, bhvr = 0 } end
+"""
+
+
+class Client(World):
+    ENGINE = ENGINE
+
+    def __init__(self, folder, monkeypatch, quests="-"):
+        super().__init__(folder, monkeypatch)
+        self.rt.execute(self.ENGINE)
+        self.g = self.rt.globals()
+        self.nt = self.g.wor_nt
+        self.keep, self.version, self.events = [ME, OWNER], 0, 0
+        self.say("QRESTORE", quests)
+        self.say("PRESTORE", "none")
+        for _ in range(420):
+            self.frame(50)
+
+    def say(self, kind, data):
+        self.events += 1
+        self.link(*self.keep, "EV|s%d|%s|%s" % (self.events, kind, data))
+        for _ in range(12):
+            self.frame()
+
+    def news(self, taken="", owners="", played=""):
+        self.version += 1
+        self.say("TAV", "%d|%s|%s|%s" % (self.version, taken, owners, played))
+
+    def table(self, roll=100, number=6, days=0, home=22):
+        self.keep = [ME, OWNER, "NT|1|0|%s;k%d,%d" % (TOWN % (roll, number, days), COMPANION, home)]
+        self.link(*self.keep)
+        for _ in range(12):
+            self.frame()
+        self.nt.apply()
+
+    def slot(self, s, town=22):
+        return self.W.parties[town].slots[s] or 0
+
+    def troop(self, s, t=COMPANION):
+        return self.g.troops[t][s] or 0
+
+    def sent(self, kind):
+        return [ln.split("|", 3)[3] for ln in self.out() if ln.startswith("EV|") and ln.split("|")[2] == kind]
+
+
+@pytest.fixture
+def c(tmp_path, monkeypatch):
+    return Client(tmp_path, monkeypatch)
+
+
+def test_the_table_fills_the_town(c):
+    c.table(days=9)
+    assert [c.slot(s) for s in (446, 447, 95, 99, 156, 1015)] == [31, 6, 211, 233, 9, 0]
+    assert c.troop(12) == 22
+
+
+def test_the_owners_row_is_what_the_others_read(c):
+    c.table(days=9)
+    assert c.nt.row(22) == TOWN % (100, 6, 9)
+
+
+def test_men_others_hired_are_gone_until_the_next_roll(c):
+    c.table()
+    c.news("22:100:4")
+    assert c.slot(447) == 2
+    c.table(roll=172, number=5)
+    assert c.slot(447) == 5
+
+
+def hire(c, n=6, cost=300):
+    c.G.g_rp_hire_cost, c.G.g_rp_hire_count, c.G.g_rp_hire_town = cost, n, 22
+    c.W.parties[22].slots[447] = 0
+    for _ in range(12):
+        c.frame()
+
+
+def test_men_come_and_are_paid_when_the_server_says_yes(c):
+    c.table()
+    c.news()
+    hire(c)
+    assert c.sent("HIRE") == ["22,100,6"] and c.g.gold == 1000
+    c.say("HIRED", "22,31,6")
+    assert (c.g.gold, c.g.army[31]) == (700, 6)
+    c.say("HIRED", "22,31,6")               # nobody asked
+    assert (c.g.gold, c.g.army[31]) == (700, 6)
+
+
+def test_nothing_is_paid_when_another_was_faster(c):
+    c.table()
+    c.news()
+    hire(c)
+    c.news("22:100:6")
+    c.say("HIRED", "22,31,0")
+    assert (c.g.gold, c.g.army[31], c.slot(447)) == (1000, None, 0)
+    assert "first" in c.said()[-1]
+
+
+def test_a_companion_of_another_is_not_in_the_tavern(c):
+    c.table()
+    c.news(owners="%d:1" % COMPANION)
+    assert c.troop(12) == -1
+    c.news()
+    assert c.troop(12) == 22
+
+
+def recruit(c, paid=0):
+    c.g.troops[COMPANION][2], c.g.troops[COMPANION][12] = 5, -1
+    c.g.army[COMPANION] = 1
+    if paid:
+        c.g.gold -= paid
+        c.G.g_rp_comp_troop, c.G.g_rp_comp_paid = COMPANION, paid
+    for _ in range(12):
+        c.frame()
+
+
+def test_a_new_companion_is_reported_and_so_is_his_leaving(c):
+    c.table()
+    c.news()
+    recruit(c)
+    assert c.sent("COMP")[-1] == str(COMPANION)
+    c.news(owners="%d:0" % COMPANION)
+    assert (c.troop(2), c.troop(12), c.g.army[COMPANION]) == (5, -1, 1)
+    c.g.troops[COMPANION][2] = 0
+    for _ in range(12):
+        c.frame()
+    assert c.sent("COMP")[-1] == ""
+
+
+def test_a_companion_another_got_first_leaves_and_the_pay_comes_back(c):
+    c.table()
+    c.news()
+    recruit(c, paid=400)
+    c.news(owners="%d:1" % COMPANION)
+    assert (c.troop(2), c.troop(12), c.troop(141), c.g.army[COMPANION], c.g.gold) == (0, -1, 400, 0, 1000)
+    c.news(owners="%d:1" % COMPANION)
+    assert c.g.gold == 1000
+
+
+def test_a_companion_on_an_errand_is_back_after_a_restart(c):
+    c.news(owners="%d:0/241:1" % COMPANION)
+    assert c.g.army[COMPANION] == 1 and c.troop(2) == 5 and not c.g.army[241]
+
+
+def test_a_tournament_is_reported_once_and_closed_for_him(c):
+    c.table(days=5)
+    c.news()
+    for _ in range(3):
+        c.G.g_rp_tournament_town = 22
+        for _ in range(12):
+            c.frame()
+    assert c.sent("TOUR") == ["22"]
+    c.news(played="22")
+    assert (c.slot(1015), c.slot(156)) == (1, 5)
+    c.news()
+    assert c.slot(1015) == 0
+
+
+def test_old_news_is_ignored(c):
+    c.table()
+    c.news("22:100:4")
+    c.say("TAV", "0|||")
+    assert c.slot(447) == 2

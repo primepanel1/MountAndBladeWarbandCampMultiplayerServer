@@ -1,5 +1,5 @@
 diff --git a/module_dialogs.py b/module_dialogs.py
-index 3571ef2..f8f4175 100644
+index 3571ef2..581844d 100644
 --- a/module_dialogs.py
 +++ b/module_dialogs.py
 @@ -13,6 +13,9 @@ from header_skills import *
@@ -11,4 +11,61 @@ index 3571ef2..f8f4175 100644
 +from header_items import *
  
  from module_constants import *
+ 
+@@ -5551,6 +5554,8 @@ dialogs = [
+       (gt, ":var0", 0),
+       (troop_remove_gold, "trp_player", ":var0"),
+       (troop_set_slot, "$g_talk_troop", 141, 0),
++      (assign, "$g_rp_comp_troop", "$g_talk_troop"),
++      (assign, "$g_rp_comp_paid", ":var0"),
+     ]],
+ 
+   [plyr|anyone, "companion_recruit_payment_response",
+@@ -16737,6 +16742,8 @@ dialogs = [
+         (call_script, "script_succeed_quest", "qst_rescue_prisoner"),
+         (assign, "$do_not_cancel_quest", 1),
+       (end_try),
++      (troop_get_slot, "$g_rp_freed_at", "$g_talk_troop", 8), # Lua tells the world owner
++      (assign, "$g_rp_freed_lord", "$g_talk_troop"),
+       (call_script, "script_remove_troop_from_prison", "$g_talk_troop"),
+       (assign, "$do_not_cancel_quest", 0),
+     ]],
+@@ -17270,6 +17277,7 @@ dialogs = [
+   [plyr|anyone, "pretender_start",
+     [
+       (troop_slot_eq, "$g_talk_troop", 78, 1),
++      (call_script, "script_cf_remote_player_quest_open", "qst_rebel_against_kingdom"),
+     ],
+     "I want to take up your cause and help you reclaim your throne!",
+     "pretender_discuss_rebellion_1",
+@@ -23405,6 +23413,8 @@ dialogs = [
+       (quest_get_slot, ":var1", "qst_rescue_lord_by_replace", 1),
+       (party_remove_prisoners, ":var1", ":var0", 1),
+       (troop_set_slot, ":var0", 8, -1),
++      (assign, "$g_rp_freed_at", ":var1"),
++      (assign, "$g_rp_freed_lord", ":var0"),
+       (assign, "$auto_menu", -1),
+       (assign, "$capturer_party", "$g_encountered_party"),
+       (jump_to_menu, "mnu_captivity_rescue_lord_taken_prisoner"),
+@@ -30858,6 +30868,7 @@ dialogs = [
+       (eq, "$players_kingdom", 0),
+       (troop_slot_eq, "$g_talk_troop", 14, "$g_talk_troop_faction"),
+       (neg|troop_slot_ge, "$g_talk_troop", 8, 0),
++      (call_script, "script_cf_remote_player_quest_open", "qst_freelancer_enlisted"),
+     ],
+     "My Lord, I would like to enlist in your army.",
+     "lord_request_enlistment",
+@@ -39790,9 +39801,10 @@ dialogs = [
+     [
+       (party_get_slot, ":var0", "$g_encountered_party", 446),
+       (call_script, "script_game_get_join_cost", ":var0"),
+-      (store_mul, ":var1", "$temp", reg0),
+-      (troop_remove_gold, "trp_player", ":var1"),
+-      (party_add_members, "p_main_party", ":var0", "$temp"),
++      # Lua asks the server; they come and are paid when it says yes.
++      (store_mul, "$g_rp_hire_cost", "$temp", reg0),
++      (assign, "$g_rp_hire_count", "$temp"),
++      (assign, "$g_rp_hire_town", "$g_encountered_party"),
+       (party_set_slot, "$g_encountered_party", 447, 0),
+     ]],
  

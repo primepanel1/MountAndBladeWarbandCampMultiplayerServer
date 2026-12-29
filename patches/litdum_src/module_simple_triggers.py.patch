@@ -1,5 +1,5 @@
 diff --git a/module_simple_triggers.py b/module_simple_triggers.py
-index 43caf42..2d05643 100644
+index 43caf42..33cec55 100644
 --- a/module_simple_triggers.py
 +++ b/module_simple_triggers.py
 @@ -14,6 +14,14 @@ from header_troops import *
@@ -28,7 +28,59 @@ index 43caf42..2d05643 100644
          (party_get_current_terrain, ":var7", "p_main_party"),
          (try_begin),
            (this_or_next|eq, ":var7", 8),
-@@ -5804,4 +5816,14 @@ simple_triggers = [
+@@ -2710,13 +2722,16 @@ simple_triggers = [
+ 
+   (72,
+   [
+-    (call_script, "script_update_mercenary_units_of_towns"),
+-    (call_script, "script_update_ransom_brokers"),
+-    (call_script, "script_update_tavern_travellers"),
+-    (call_script, "script_update_tavern_minstrels"),
+-    (call_script, "script_update_booksellers"),
++    (try_begin),
++      (eq, "$g_rp_world_sim", 1), # the taverns are the world owner's (Lua table NT)
++      (call_script, "script_update_mercenary_units_of_towns"),
++      (call_script, "script_update_ransom_brokers"),
++      (call_script, "script_update_tavern_travellers"),
++      (call_script, "script_update_tavern_minstrels"),
++      (call_script, "script_update_booksellers"),
++      (call_script, "script_litdum_update_tavern_women"),
++    (end_try),
+     (call_script, "script_update_villages_infested_by_bandits"),
+-    (call_script, "script_litdum_update_tavern_women"),
+     (try_for_range, ":var0", "p_town_1", "p_salt_mine"),
+       (call_script, "script_update_volunteer_troops_in_village", ":var0"),
+       (call_script, "script_update_npc_volunteer_troops_in_village", ":var0"),
+@@ -2725,6 +2740,7 @@ simple_triggers = [
+ 
+   (24,
+   [
++    (eq, "$g_rp_world_sim", 1),
+     (call_script, "script_update_other_taverngoers"),
+   ]),
+ 
+@@ -2771,6 +2787,7 @@ simple_triggers = [
+   [
+     (assign, ":var0", 0),
+     (try_for_range, ":var1", "p_town_1", "p_castle_1"),
++      (eq, "$g_rp_world_sim", 1), # tournaments too
+       (party_get_slot, ":var2", ":var1", 156),
+       (try_begin),
+         (eq, ":var2", 1),
+@@ -2867,10 +2884,12 @@ simple_triggers = [
+       (faction_slot_eq, ":var12", 4, 6),
+       (faction_get_slot, ":var13", ":var12", 5),
+       (is_between, ":var13", "p_town_1", "p_castle_1"),
++      (eq, "$g_rp_world_sim", 1),
+       (party_slot_ge, ":var13", 156, 1),
+       (party_set_slot, ":var13", 156, 2),
+     (end_try),
+     (try_begin),
++      (eq, "$g_rp_world_sim", 1),
+       (lt, ":var0", 3),
+       (store_random_in_range, ":var7", 0, 100),
+       (lt, ":var7", 30),
+@@ -5804,4 +5823,14 @@ simple_triggers = [
      (call_script, "script_quest_check_active_tournaments"),
    ]),
  

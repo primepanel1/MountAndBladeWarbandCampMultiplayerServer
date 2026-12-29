@@ -27,9 +27,9 @@ def test_event_is_resent_until_acknowledged(server):
     wait_for(lambda: 0 in server.hub._conns, what="slot 0")
     eid = server.hub.send_event(0, "MSG", "hello|with|pipes")
     wait_for(lambda: len([e for e in a.events if e[0] == eid]) >= 2, what="a second delivery")
-    assert a.events[0][2] == "hello|with|pipes"
+    assert [e[2] for e in list(a.events) if e[0] == eid][0] == "hello|with|pipes"
     a.send("EA|" + eid)
-    wait_for(lambda: not server.hub._outbox[0], what="an empty outbox")
+    wait_for(lambda: eid not in server.hub._outbox[0], what="the delivery to end")
 
 
 def test_event_waits_for_a_reconnect(server):

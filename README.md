@@ -109,13 +109,18 @@ trust.
   takes the agreements back. The server swaps both sides in one step, so a lost connection neither loses nor doubles anything.
 - **Allies** are green on the map and cannot attack each other. They can ride into each other's battles, even after the
   start. After breaking an alliance, neither can attack for one game day.
+- **Taverns** are the same for everybody. Mercenaries hired by one player are gone for the others, and a companion can
+  only be with one player at a time.
+- **Tournaments** take place in the same towns for everybody. Each player fights his own, once per tournament.
+- **Quests** belong to the player who took them and are saved with his character. A few that would need a war or a throne
+  of one's own are not offered: see [docs/QUESTS.md](docs/QUESTS.md).
 
 ## Development loop
 
 | You changed | Then run |
 |---|---|
 | `lua_dual.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 deploy_dual_to_bundles.py` |
-| `CampaignMP_Phase_Lityum\litdum_src\*.py` (module source) | `py -3 CampaignMP_Phase_Lityum\build_litdum_dual.py`, then `py -3 deploy_dual_to_bundles.py` and `py -3 CampaignMP_Phase_Lityum\setup_world_host.py` |
+| `CampaignMP_Phase_Lityum\litdum_src\*.py` (module source) | `py -3 CampaignMP_Phase_Lityum\build_litdum_dual.py`, then `py -3 deploy_dual_to_bundles.py` |
 | The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 tools/setup_dev.py --rebuild --no-bundles`, then `py -3 deploy_dual_to_bundles.py` |
 
 Close the server and the games before running these.
@@ -133,7 +138,7 @@ Close the server and the games before running these.
 | Folder | Purpose |
 |---|---|
 | `CampaignMP_Phase_Lityum\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
-| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`) |
+| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`) |
 | `CampaignMP_Phase8\`, `CampaignMP_Phase10\`, `CampaignMP_Phase11\` | Battle runtime, town/castle scenes, scene server manager |
 | `CampaignMP_PausePoC\`, `CampaignMP_WSE2_PoC\` | Helpers and early experiments |
 | `LAUNCHER_PRIME\` | Game launcher (PyQt5) |

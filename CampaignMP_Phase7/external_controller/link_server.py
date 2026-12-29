@@ -74,12 +74,12 @@ EVENT_TTL_SEC = 600.0         # give up on an undeliverable event
 LINK_FRESH_SEC = 4.0          # heartbeat older than this = link down
 SEEN_IDS_MAX = 512
 NPC_OWNER_SILENT_SEC = 5.0    # owner sends no state this long -> hand over
-NPC_TAGS = ("NP", "NQ", "NC", "NL", "NF")  # NF: kingdom relations (world owner decides)
+NPC_TAGS = ("NP", "NQ", "NC", "NL", "NF", "NT")  # NF: kingdom relations, NT: taverns and tournaments
 # NC (2026-12-12): centers - owner faction, lord, prosperity, village state,
 # garrison. Changes slowly, so a slower push.
 # NL: lord states (faction, held prisoner where) for every lord, with or
 # without a party.
-NPC_PUSH_INTERVAL = {"NP": 0.25, "NQ": 0.3, "NC": 1.0, "NL": 1.0, "NF": 1.0}   # the second table is far bigger
+NPC_PUSH_INTERVAL = {"NP": 0.25, "NQ": 0.3, "NC": 1.0, "NL": 1.0, "NF": 1.0, "NT": 1.0}   # the second table is far bigger
 NPC_SEED_SEC = 2.0            # a new owner gets the stored table this long
 # Delta (2026-12-12): to a follower only the rows that changed since what this
 # connection last got, as ND|tag|epoch|age|rows_after|row;row|key,key (keys =
@@ -236,6 +236,7 @@ class LinkHub:
         self._put_back_at: Dict[int, float] = {}
         self.state_lock = threading.RLock()     # held while a player's stored state changes
         self.tickers: List[Callable[[], None]] = []          # run a few times a second
+        self.save_rules: List[Callable[[int, str], str]] = []    # why a state is not kept, or ""
         self.on_hello: List[Callable[[int], None]] = []      # a player's game has (re)started
         self.log_ok = log_ok
         self.log_err = log_err
@@ -487,7 +488,7 @@ class LinkHub:
             out["slot_hours"] = {str(k): v for k, v in self.slot_hours.items()}
             out["players"] = {str(k): v[:120] for k, v in self.player_state.items()}
             out["state"] = {"saves": self.state_saves, "age": round(now - self.state_saved_at, 1)}
-            for tag, name in (("NP", "lords"), ("NQ", "others"), ("NC", "centers"), ("NL", "lord_states"), ("NF", "diplomacy")):
+            for tag, name in (("NP", "lords"), ("NQ", "others"), ("NC", "centers"), ("NL", "lord_states"), ("NF", "diplomacy"), ("NT", "towns")):
                 t = self.npc_tables[tag]
                 out["npc"][name] = {
                     "parties": _rows(str(t["table"])), "bytes": len(str(t["table"])),
@@ -569,6 +570,11 @@ class LinkHub:
             if verdict == audit.REJECT:
                 self._fix(slot, old)
                 return False
+            for rule in self.save_rules:
+                why = rule(slot, data)
+                if why:                     # his game is about to correct it
+                    self.log_err("SAVE slot %s not kept: %s" % (slot, why))
+                    return False
             self.player_state[slot] = data
             self.store.save_player(slot, data)
             return True

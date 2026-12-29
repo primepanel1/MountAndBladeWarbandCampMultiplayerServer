@@ -467,6 +467,9 @@ local function link_write(t)
   if link.nf_out and link.nf_out ~= "" then
     lines[#lines + 1] = link.nf_out
   end
+  if link.nt_out and link.nt_out ~= "" then
+    lines[#lines + 1] = link.nt_out
+  end
   if link.nq_fresh and link.nq_out then
     -- Big table: written once per rebuild, the sidecar keeps the newest.
     link.nq_fresh = false
@@ -796,6 +799,11 @@ local function link_read(t, in_menu)
       if ln ~= link.nf_in then
         link.nf_in = ln
         link.nf_in_new = true
+      end
+    elseif tag == "NT" then
+      if ln ~= link.nt_in then
+        link.nt_in = ln
+        link.nt_in_new = true
       end
     elseif tag == "NP" then
       if ln ~= link.npc_in then
@@ -2473,7 +2481,7 @@ local function npc_tick(t)
     npc.mine = link.own_slot == me
     npc.scan, npc.cur = 0, {}
     nc.scan, nc.cur = 0, {}
-    link.npc_out, link.nc_out, link.nl_out, link.nf_out = nil, nil, nil, nil
+    link.npc_out, link.nc_out, link.nl_out, link.nf_out, link.nt_out = nil, nil, nil, nil, nil
     link.nq_out, link.nq_fresh = nil, false
     nq.ids = nil
     status("npc owner epoch " .. npc.epoch .. ": " .. (npc.mine and "I simulate the lords" or ("following slot " .. tostring(link.own_slot))))
@@ -2492,9 +2500,10 @@ local function npc_tick(t)
     nc.apply()
     nl.apply()
     nf.apply()
+    _G.wor_nt.apply()
     if npc.release_at and t >= npc.release_at and npc.qi >= #npc.queue and nq.qi >= #nq.queue
         and nc.qi >= #nc.queue and not link.nc_in_new and nl.qi >= #nl.queue and not link.nl_in_new
-        and not link.nf_in_new
+        and not link.nf_in_new and not link.nt_in_new
         and not link.nq_in_new then
       npc.release_at = nil
       npc_release()
@@ -2514,6 +2523,7 @@ local function npc_tick(t)
         nl.export_at = t
         nl.export()
         nf.export()
+        _G.wor_nt.export()
       end
     end
   else
@@ -2522,6 +2532,7 @@ local function npc_tick(t)
     nc.apply()
     nl.apply()
     nf.apply()
+    _G.wor_nt.apply()
     nq_scan(false)
   end
   if t - npc.log_t >= 2000 or t < npc.log_t then
@@ -2614,6 +2625,8 @@ local function link_tick()
   end
   corr_tick(t)
   npc_tick(t)
+  _G.wor_quest.tick()            -- first: a companion who is away is not brought back
+  _G.wor_nt.tick()
   speed_tick(t)
 end
 
@@ -2639,6 +2652,7 @@ local function link_io_tick()
     link.last_out = t
     link_write(t)
   end
+  _G.wor_nt.tick()
 end
 
 -- Diagnostic: report the other player's party and the battle marker to the
@@ -3051,6 +3065,7 @@ function pstate.apply_more(inv, heroes, rel)
       have[tid] = true
       if not want[tid] then
         pcall(game.party_remove_members, 0, tid, 1)
+        _G.wor_nt.leave(tid)
       end
     end
     local added = 0
@@ -3059,6 +3074,7 @@ function pstate.apply_more(inv, heroes, rel)
         pcall(game.party_add_members, 0, tid, 1)
         added = added + 1
       end
+      _G.wor_nt.join(tid)
     end
     out[#out + 1] = "companions +" .. added
   end
@@ -3580,6 +3596,9 @@ link_on("PVM", function(data)
     local ok, more = pcall(pve.reward, dead, wnd)
     text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
   end
+  if won == "1" then
+    _G.wor_quest.won(pve.target)
+  end
   if won == "1" and left == "0" then
     pve.forget_target()
   end
@@ -3676,6 +3695,9 @@ link_on("PVR", function(data)
   if winner == "P" then
     local ok, more = pcall(pve.reward, f[10], f[11])
     text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
+  end
+  if winner == "P" then
+    _G.wor_quest.won(pve.target)
   end
   if winner == "P" and f[8] == "1" then
     pve.forget_target()
@@ -4027,6 +4049,630 @@ link_on("PANEL", function(data)
     local ok, r = pcall(panel_open)
     status("PANEL from server ok=" .. tostring(ok) .. " " .. tostring(r))
   end
+end)
+
+-- ---- Taverns, companions and tournaments (NT|epoch|age|town,...;k<troop>,town) ----
+-- The world owner rolls who is where. What the players did with it comes from
+-- the server for each of them (event TAV, towns.py): mercenaries that are gone,
+-- whose companion somebody is, tournaments this player has been in.
+_G.wor_nt = {};
+(function()
+local nt = _G.wor_nt
+local TOWN_LO, TOWN_HI = 22, 43
+local COMP_LO, COMP_HI = 239, 254
+local GUESTS = { 940, 942 }                  -- drunk, fight promoter: local once they have moved
+local COPIED = { 446, 95, 96, 97, 98, 99, 443, 156 }     -- after town, roll; the count goes third
+local S_ROLL, S_COUNT, S_LEFT, S_PLAYED = 1013, 1014, 447, 1015
+local S_OCC, S_CENTER, S_PRICE = 2, 12, 141
+local MINE = 5                               -- slot 2 of a troop: the player's companion
+local REPLAY_MS = 5000
+nt.rows, nt.home, nt.guest = {}, {}, {}      -- town rows; where the world has each companion and guest
+nt.taken, nt.owner, nt.played = {}, {}, {}
+nt.version, nt.applied, nt.at = 0, 0, 0
+
+local function pslot(p, s)
+  return lhs("party_get_slot", p, s) or 0
+end
+
+local function tslot(t, s)
+  return lhs("troop_get_slot", t, s) or 0
+end
+
+local function set(p, s, v)
+  if pslot(p, s) ~= v then
+    pcall(game.party_set_slot, p, s, v)
+  end
+end
+
+local function tset(t, s, v)
+  if tslot(t, s) ~= v then
+    pcall(game.troop_set_slot, t, s, v)
+  end
+end
+
+-- town,roll,mercenary troop,number,broker,traveller,his faction,bookseller,minstrel,woman,tournament days
+function nt.row(c)
+  local v = { c, pslot(c, S_ROLL), pslot(c, COPIED[1]), pslot(c, S_COUNT) }
+  for i = 2, #COPIED do
+    v[#v + 1] = pslot(c, COPIED[i])
+  end
+  return table.concat(v, ",")
+end
+
+function nt.export()
+  local parts = {}
+  for c = TOWN_LO, TOWN_HI do
+    parts[#parts + 1] = nt.row(c)
+  end
+  for t = COMP_LO, COMP_HI do
+    local at = tslot(t, S_CENTER)
+    -- hired by a player: where the world had him last
+    if at <= 0 and nt.owner[t] then
+      at = nt.home[t] or at
+    end
+    nt.home[t] = at
+    parts[#parts + 1] = "k" .. t .. "," .. at
+  end
+  for _, t in ipairs(GUESTS) do
+    parts[#parts + 1] = "k" .. t .. "," .. tslot(t, S_CENTER)
+  end
+  link.nt_out = "NT|" .. tostring(npc.epoch) .. "|0|" .. table.concat(parts, ";")
+end
+
+-- The world's table with what the players did to it.
+function nt.show()
+  local me = link.me
+  for c = TOWN_LO, TOWN_HI do
+    local gone = nt.taken[c]
+    local n = pslot(c, S_COUNT)
+    if gone and gone[1] == pslot(c, S_ROLL) then
+      n = math.max(0, n - gone[2])
+    end
+    if gv("g_rp_hire_town", 0) ~= c and not (nt.asked and nt.asked.town == c) then
+      set(c, S_LEFT, n)
+    end
+    set(c, S_PLAYED, nt.played[c] and 1 or 0)
+  end
+  if _G.wor_is_host and _G.wor_is_host() then
+    return
+  end
+  for t = COMP_LO, COMP_HI do
+    local other = nt.owner[t] and nt.owner[t] ~= me
+    local occ = tslot(t, S_OCC)
+    if occ == MINE and other then
+      nt.let_go(t)
+    elseif occ == 0 then
+      if other then
+        tset(t, S_CENTER, -1)
+      elseif nt.home[t] and not nt.owner[t] and tslot(t, 8) <= 0 and tslot(t, 150) == 0 then
+        tset(t, S_CENTER, nt.home[t])
+      end
+    end
+  end
+end
+
+-- Another player was faster: he leaves again, and the pay comes back.
+function nt.let_go(t)
+  if (lhs("party_count_companions_of_type", 0, t) or 0) > 0 then
+    pcall(game.party_remove_members, 0, t, 1)
+  end
+  tset(t, S_OCC, 0)
+  tset(t, S_CENTER, -1)
+  local paid = gv("g_rp_comp_troop", -1) == t and gv("g_rp_comp_paid", 0) or 0
+  if paid > 0 then
+    pcall(game.troop_add_gold, 0, paid)
+    tset(t, S_PRICE, paid)
+    sv("g_rp_comp_paid", 0)
+  end
+  status("companion " .. t .. " belongs to player " .. tostring(nt.owner[t]) .. ", paid back " .. paid)
+  pcall(game.display_message, "[WoR] That companion has already joined another player."
+    .. (paid > 0 and " You got your " .. paid .. " denars back." or ""), 0xFFFF6666)
+end
+
+function nt.apply()
+  local t = now_ms()
+  if link.nt_in_new then
+    link.nt_in_new = false
+    nt.rows = {}
+    for row in ((link.nt_in or ""):match("^NT|%-?%d+|%-?%d+|(.*)$") or ""):gmatch("[^;]+") do
+      local who, at = row:match("^k(%d+),(-?%d+)$")
+      if who then
+        who, at = tonumber(who), tonumber(at)
+        if who >= COMP_LO and who <= COMP_HI then
+          nt.home[who] = at
+          if npc.mine and tslot(who, S_OCC) == 0 then
+            tset(who, S_CENTER, at)
+          end
+        elseif nt.guest[who] ~= at then
+          nt.guest[who] = at
+          for _, g in ipairs(GUESTS) do
+            if g == who then
+              tset(who, S_CENTER, at)
+            end
+          end
+        end
+      else
+        local v = {}
+        for n in row:gmatch("-?%d+") do
+          v[#v + 1] = tonumber(n)
+        end
+        if #v == 3 + #COPIED and v[1] >= TOWN_LO and v[1] <= TOWN_HI then
+          nt.rows[#nt.rows + 1] = v
+        end
+      end
+    end
+  elseif npc.mine or #nt.rows == 0 or t - nt.at < REPLAY_MS then
+    return
+  end
+  nt.at = t
+  nt.applied = nt.applied + 1
+  for _, v in ipairs(nt.rows) do
+    local c = v[1]
+    set(c, S_ROLL, v[2])
+    set(c, COPIED[1], v[3])
+    set(c, S_COUNT, v[4])
+    for i = 2, #COPIED do
+      set(c, COPIED[i], v[3 + i])
+    end
+  end
+  nt.show()
+end
+
+link_on("TAV", function(data)
+  local version, taken, owner, played = tostring(data or ""):match("^(%d+)|([%d:/]*)|([%d:/]*)|([%d/]*)$")
+  version = tonumber(version or "")
+  if not version or version < nt.version then
+    return
+  end
+  nt.version = version
+  nt.taken, nt.owner, nt.played = {}, {}, {}
+  for c, roll, n in taken:gmatch("(%d+):(%d+):(%d+)") do
+    nt.taken[tonumber(c)] = { tonumber(roll), tonumber(n) }
+  end
+  for t, s in owner:gmatch("(%d+):(%d+)") do
+    nt.owner[tonumber(t)] = tonumber(s)
+  end
+  for c in played:gmatch("%d+") do
+    nt.played[tonumber(c)] = true
+  end
+  nt.news = true
+end)
+
+link_on("HIRED", function(data)
+  local town, troop, n = tostring(data or ""):match("^(%d+),(%d+),(%d+)$")
+  local a = nt.asked
+  nt.asked = nil
+  if not a or a.town ~= tonumber(town) then
+    return
+  end
+  troop, n = tonumber(troop), tonumber(n)
+  if n > 0 then
+    pcall(game.troop_remove_gold, 0, math.min(a.cost, lhs("store_troop_gold", 0) or 0))
+    pcall(game.party_add_members, 0, troop, n)
+    pcall(game.display_message, "[WoR] " .. n .. (n == 1 and " mercenary has" or " mercenaries have") .. " joined you.", 0xFF66FFCC)
+  else
+    pcall(game.display_message, "[WoR] Another player hired them first. You paid nothing.", 0xFFFF6666)
+  end
+  status("hired " .. n .. " of troop " .. troop .. " in town " .. town .. " for " .. (n > 0 and a.cost or 0))
+  nt.news = true
+end)
+
+function nt.mine()
+  local list = {}
+  for t = COMP_LO, COMP_HI do
+    if tslot(t, S_OCC) == MINE then
+      list[#list + 1] = t
+    end
+  end
+  return list
+end
+
+-- Runs on every screen: men are hired and tournaments begin off the map.
+function nt.tick()
+  if (_G.wor_is_host and _G.wor_is_host()) or not link.me then
+    return
+  end
+  local town = gv("g_rp_hire_town", 0)
+  if town > 0 then
+    sv("g_rp_hire_town", 0)
+    if link.up then
+      nt.asked = { town = town, cost = gv("g_rp_hire_cost", 0) }
+      link_send_event("HIRE", town .. "," .. pslot(town, S_ROLL) .. "," .. gv("g_rp_hire_count", 0))
+    else
+      nt.news = true
+      pcall(game.display_message, "[WoR] No connection to the server: they stay here.", 0xFFFF6666)
+    end
+  end
+  town = gv("g_rp_tournament_town", 0)
+  if town > 0 then
+    sv("g_rp_tournament_town", 0)
+    if not nt.played[town] then
+      nt.played[town] = true
+      link_send_event("TOUR", tostring(town))
+    end
+  end
+  if not pstate.done or nt.version == 0 or not _G.wor_quest.done then
+    return
+  end
+  if not nt.back then
+    -- One who was away on an errand when the game was closed: he is back.
+    nt.back = true
+    for t, s in pairs(nt.owner) do
+      if s == link.me and t >= COMP_LO and t <= COMP_HI and tslot(t, S_OCC) == 0 then
+        nt.join(t)
+        pcall(game.party_add_members, 0, t, 1)
+        status("companion " .. t .. " is back")
+      end
+    end
+  end
+  if nt.news then
+    nt.news = false
+    nt.show()
+  end
+  local mine = table.concat(nt.mine(), "/")
+  if mine ~= nt.told then
+    nt.told = mine
+    link_send_event("COMP", mine)
+  end
+end
+
+-- He is in the player's army (restored from the server) or not any more.
+function nt.join(t)
+  if t >= COMP_LO and t <= COMP_HI then
+    tset(t, S_OCC, MINE)
+    tset(t, S_CENTER, -1)
+  end
+end
+
+function nt.leave(t)
+  if t >= COMP_LO and t <= COMP_HI and tslot(t, S_OCC) == MINE then
+    tset(t, S_OCC, 0)
+  end
+end
+end)()
+
+-- ---- Quests of this player, kept by the server (QST, QRESTORE) ----
+-- Every quest runs in this player's game only, its parties too (slot 401 = 3).
+-- A game starts from nothing each time, so what a quest is made of is sent to
+-- the server and put back: text, quest slots, the module's $qst_ values, the
+-- quest's parties and companions who are away. Entries joined by ";":
+--   q<no>,<state>,<giver>,<text>,<slot>=<v>,...     s<no>,<days until offered again>
+--   (slot 8=n<id>: a party of the shared world, by its number there)
+--   g<name>,<v>    p<no>,<template>,<x>,<y>,<army>,<behaviour>,<object>,<flags>,<who means it>
+--   a<companion>,<slot>=<v>,...
+_G.wor_quest = {};
+(function()
+local qu = _G.wor_quest
+local QUESTS, SLOTS = 95, 30
+local S_WAIT, S_PARTY = 25, 8
+local LEND_COMPANION, TROUBLE, LOOTERS_Q, T_LOOTERS = 11, 31, 34, 10
+local TRACK_DOWN, FIND_MS = 53, 60000
+local TROUBLE_LAND, TROUBLE_SEA = 26, 20
+local PF_DEFAULT, PF_QUEST = 0x10000, 0x40000
+local SAVE_MS = 4000
+local COMP_LO, COMP_HI, AWAY_LO, AWAY_HI = 239, 254, 150, 156
+local PARTY_GLOBALS = { "qst_bring_back_runaway_serfs_party_1", "qst_bring_back_runaway_serfs_party_2",
+  "qst_bring_back_runaway_serfs_party_3", "qst_follow_spy_spy_party", "qst_follow_spy_spy_partners_party" }
+local GLOBALS = { "qst_bring_back_runaway_serfs_num_parties_fleed", "qst_bring_back_runaway_serfs_num_parties_returned",
+  "qst_collect_taxes_currently_collecting", "qst_collect_taxes_halve_taxes", "qst_collect_taxes_hourly_income",
+  "qst_collect_taxes_menu_counter", "qst_collect_taxes_total_hours", "qst_collect_taxes_unrest_counter",
+  "qst_deliver_wine_debt", "qst_eliminate_bandits_infesting_village_num_bandits",
+  "qst_eliminate_bandits_infesting_village_num_villagers", "qst_follow_spy_meeting_counter",
+  "qst_follow_spy_meeting_state", "qst_follow_spy_no_active_parties", "qst_follow_spy_partner_back_in_town",
+  "qst_follow_spy_run_away", "qst_follow_spy_spy_back_in_town", "qst_kill_local_merchant_center",
+  "qst_train_peasants_against_bandits_currently_training", "qst_train_peasants_against_bandits_num_hours_trained",
+  "escort_merchant_caravan_mode", "debt_to_merchants_guild" }
+-- These count parties destroyed since the game began: kept as "how many since the quest began".
+local COUNTED = { qst_troublesome_bandits_eliminated = "store_num_parties_destroyed",
+  qst_troublesome_bandits_eliminated_by_player = "store_num_parties_destroyed_by_player" }
+qu.text = {}
+qu.wanted = {}                 -- quest -> number of a party that has not come over from the world yet
+
+local function enc(s)
+  return (tostring(s or ""):gsub("[^%w _.'!?-]", function(c) return string.format("%%%02X", c:byte()) end))
+end
+
+local function dec(s)
+  return (tostring(s):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+local function qslot(q, s)
+  return lhs("quest_get_slot", q, s) or 0
+end
+
+local function state_of(q)
+  if not cf("check_quest_active", q) then
+    return 0
+  end
+  return cf("check_quest_failed", q) and 3 or cf("check_quest_succeeded", q) and 2
+    or cf("check_quest_concluded", q) and 4 or 1
+end
+
+-- Called by the module inside script_start_quest: the text is gone afterwards.
+_G.wor_quest_started = function(q, _giver, text)
+  qu.text[tonumber(q)] = tostring(text or "")
+end
+
+-- Called by the module while a quest is put back.
+_G.wor_quest_text = function()
+  return qu.say or ""
+end
+
+local function trouble_template()
+  return qslot(TROUBLE, 28) == 1 and TROUBLE_SEA or TROUBLE_LAND
+end
+
+function qu.read()
+  pcall(game.set_fixed_point_multiplier, 1000)
+  local out, parties, no, active = {}, {}, {}, false
+  local function mean(p, who)
+    if not p or p <= 0 or not cf("party_is_active", p) or lhs("party_get_slot", p, 401) ~= 3 then
+      return false
+    end
+    if not no[p] then
+      parties[#parties + 1] = p
+      no[p] = #parties
+      parties["who" .. p] = {}
+    end
+    local w = parties["who" .. p]
+    w[#w + 1] = who
+    return true
+  end
+  for q = 0, QUESTS - 1 do
+    local st = state_of(q)
+    if st > 0 then
+      active = true
+      local e = { "q" .. q, st, qslot(q, 6), enc(qu.text[q]) }
+      for s = 0, SLOTS do
+        local v = qslot(q, s)
+        if s == S_PARTY and mean(v, "q" .. q) then
+          v = 0
+        elseif s == S_PARTY and (qu.wanted[q] or nq.nid_of[v]) then
+          e[#e + 1] = s .. "=n" .. (qu.wanted[q] or nq.nid_of[v])
+          v = 0
+        elseif s == 10 and q == LEND_COMPANION then
+          v = v - (lhs("store_current_day") or 0)       -- the day he may leave
+        end
+        if v ~= 0 then
+          e[#e + 1] = s .. "=" .. v
+        end
+      end
+      out[#out + 1] = table.concat(e, ",")
+    elseif qslot(q, S_WAIT) > 0 then
+      out[#out + 1] = "s" .. q .. "," .. qslot(q, S_WAIT)
+    end
+  end
+  if active then
+    for _, name in ipairs(PARTY_GLOBALS) do
+      mean(gv(name, -1), name)
+    end
+    if state_of(LOOTERS_Q) > 0 then
+      for p in game.partiesIt() do
+        if lhs("party_get_slot", p, 401) == 3 and lhs("party_get_template_id", p) == T_LOOTERS then
+          mean(p, "looters")
+        end
+      end
+    end
+    for _, name in ipairs(GLOBALS) do
+      if gv(name, 0) ~= 0 then
+        out[#out + 1] = "g" .. name .. "," .. gv(name, 0)
+      end
+    end
+    if state_of(TROUBLE) > 0 then
+      for name, op in pairs(COUNTED) do
+        out[#out + 1] = "g" .. name .. "," .. (gv(name, 0) - (lhs(op, trouble_template()) or 0))
+      end
+    end
+    for i, p in ipairs(parties) do
+      pcall(game.party_get_position, pstate.POS, p)
+      local obj = lhs("get_party_ai_object", p) or -1
+      out[#out + 1] = table.concat({ "p" .. i, lhs("party_get_template_id", p) or -1,
+        lhs("position_get_x", pstate.POS) or 0, lhs("position_get_y", pstate.POS) or 0, lord_stacks_str(p),
+        lhs("get_party_ai_behavior", p) or 0, no[obj] and ("p" .. no[obj]) or obj < npc.town_hi and obj or -1,
+        lhs("store_faction_of_party", p) or 0, table.concat(parties["who" .. p], "+") }, ",")
+    end
+  elseif gv("debt_to_merchants_guild", 0) ~= 0 then
+    out[#out + 1] = "gdebt_to_merchants_guild," .. gv("debt_to_merchants_guild", 0)
+  end
+  for t = COMP_LO, COMP_HI do
+    if lhs("troop_get_slot", t, 2) == 5 and (lhs("troop_get_slot", t, AWAY_LO) or 0) > 0 then
+      local e = { "a" .. t }
+      for s = AWAY_LO, AWAY_HI do
+        e[#e + 1] = s .. "=" .. (lhs("troop_get_slot", t, s) or 0)
+      end
+      out[#out + 1] = table.concat(e, ",")
+    end
+  end
+  table.sort(out)
+  return #out > 0 and table.concat(out, ";") or "-"
+end
+
+local function split(s)
+  local f = {}
+  for v in (s .. ","):gmatch("([^,]*),") do
+    f[#f + 1] = v
+  end
+  return f
+end
+
+function qu.apply(data)
+  local n, made, objects = 0, {}, {}
+  pcall(game.set_fixed_point_multiplier, 1000)
+  for e in tostring(data):gmatch("[^;]+") do
+    local kind, f = e:sub(1, 1), split(e:sub(2))
+    local q = tonumber(f[1])
+    if kind == "a" and q and q >= COMP_LO and q <= COMP_HI then
+      for i = 2, #f do
+        local s, v = f[i]:match("^(%d+)=(-?%d+)$")
+        if s then
+          pcall(game.troop_set_slot, q, tonumber(s), tonumber(v))
+        end
+      end
+      _G.wor_nt.join(q)
+    elseif kind == "s" and q and q < QUESTS then
+      pcall(game.quest_set_slot, q, S_WAIT, tonumber(f[2]) or 0)
+    elseif kind == "q" and q and q < QUESTS and not cf("check_quest_active", q) then
+      local function slots()
+        for s = 0, SLOTS do                      -- what is not named was 0
+          pcall(game.quest_set_slot, q, s, 0)
+        end
+        for i = 5, #f do
+          local s, v = f[i]:match("^(%d+)=(-?%d+)$")
+          s, v = tonumber(s), tonumber(v)
+          local nid = f[i]:match("^" .. S_PARTY .. "=n(%d+)$")
+          if nid then
+            qu.wanted[q], qu.wanted_at = tonumber(nid), now_ms()
+          end
+          if s and s == 10 and q == LEND_COMPANION then
+            v = v + (lhs("store_current_day") or 0)
+          end
+          if s and s <= SLOTS then
+            pcall(game.quest_set_slot, q, s, v)
+          end
+        end
+      end
+      slots()
+      qu.say = dec(f[4])
+      sv("g_rp_quest_no", q)
+      sv("g_rp_quest_giver", tonumber(f[3]) or -1)
+      sv("g_rp_quest_state", tonumber(f[2]) or 1)
+      run_script("remote_player_quest_restore")
+      slots()                                    -- starting it set some of them again
+      n = n + 1
+    elseif kind == "g" then
+      for _, name in ipairs(GLOBALS) do
+        if name == f[1] then
+          sv(name, tonumber(f[2]) or 0)
+        end
+      end
+      if COUNTED[f[1]] then
+        qu.counted = qu.counted or {}
+        qu.counted[f[1]] = tonumber(f[2]) or 0
+      end
+    elseif kind == "p" and #f == 9 and tonumber(f[2]) and tonumber(f[2]) >= 0 then
+      sv("g_rp_nq_tpl", tonumber(f[2]))
+      sv("g_rp_nq_x", tonumber(f[3]) or 0)
+      sv("g_rp_nq_y", tonumber(f[4]) or 0)
+      sv("g_rp_nq_fac", tonumber(f[8]) or 0)
+      sv("g_rp_nq_type", 0)
+      run_script("remote_player_npc_proxy_spawn")
+      local p = game.reg[0]
+      if p and p > 0 then
+        sv("g_rp_nq_party", p)
+        run_script("remote_player_npc_keep_party")
+        lord_apply_stacks(p, f[5])
+        made[f[1]], objects[p] = p, { tonumber(f[6]) or 0, f[7], f[9] }
+      end
+    end
+  end
+  for name, v in pairs(qu.counted or {}) do      -- the quest's slots say which template
+    sv(name, v + (lhs(COUNTED[name], trouble_template()) or 0))
+  end
+  qu.counted = nil
+  for p, o in pairs(objects) do
+    local target = o[2]:match("^p(%d+)$")
+    target = target and made[target] or tonumber(o[2]) or -1
+    pcall(game.party_set_ai_behavior, p, o[1])
+    if target >= 0 then
+      pcall(game.party_set_ai_object, p, target)
+    end
+    pcall(game.party_get_position, pstate.POS, p)
+    pcall(game.party_set_ai_target_position, p, pstate.POS)
+    pcall(game.party_set_flags, p, PF_DEFAULT, 0)
+    for who in o[3]:gmatch("[^+]+") do
+      local q = who:match("^q(%d+)$")
+      if q then
+        pcall(game.quest_set_slot, tonumber(q), S_PARTY, p)
+      elseif who == "looters" then
+        pcall(game.party_set_flags, p, PF_QUEST, 1)
+        pcall(game.party_set_ai_patrol_radius, p, 2)
+      else
+        for _, name in ipairs(PARTY_GLOBALS) do
+          if name == who then
+            sv(name, p)
+          end
+        end
+      end
+    end
+  end
+  return n
+end
+
+link_on("QRESTORE", function(data)
+  if not qu.done then
+    qu.pending = tostring(data or "-")
+  end
+end)
+
+-- The parties of the shared world arrive a moment after the quests do.
+function qu.find()
+  for q, nid in pairs(qu.wanted) do
+    local p = nq.pid_of[nid]
+    if p then
+      pcall(game.quest_set_slot, q, S_PARTY, p)
+      qu.wanted[q] = nil
+    elseif now_ms() - qu.wanted_at > FIND_MS then
+      qu.wanted[q] = nil
+      nc.call("abort_quest", q, 0)
+      pcall(game.display_message, "[WoR] The party one of your quests was about is gone. The quest is over.")
+    end
+  end
+end
+
+-- A battle won on the server never sees the menu that ends this quest.
+function qu.won(p)
+  if p and state_of(TRACK_DOWN) == 1 and not qu.wanted[TRACK_DOWN] and qslot(TRACK_DOWN, S_PARTY) == p then
+    nc.call("succeed_quest", TRACK_DOWN)
+  end
+end
+
+-- On the map only: a quest that is being talked about is not whole yet.
+function qu.tick()
+  if (_G.wor_is_host and _G.wor_is_host()) or not pstate.done or not npc.ready then
+    return
+  end
+  if not qu.done then
+    if qu.pending then
+      local n = qu.apply(qu.pending)
+      qu.done, qu.pending = true, nil
+      status("quests put back: " .. n)
+      if n > 0 then
+        pcall(game.display_message, "[WoR] Your " .. n .. (n == 1 and " quest was" or " quests were") .. " restored from the server.")
+      end
+    end
+    return
+  end
+  qu.find()
+  local t = now_ms()
+  if t - (qu.at or -SAVE_MS) >= SAVE_MS then
+    qu.at = t
+    local s = qu.read()
+    if s ~= qu.told then
+      qu.told = s
+      link_send_event("QST", s)
+    end
+  end
+  local freed = gv("g_rp_freed_lord", 0)
+  if freed > 0 then
+    sv("g_rp_freed_lord", 0)
+    link_send_event("FREE", freed .. "," .. gv("g_rp_freed_at", 0))
+  end
+end
+end)()
+
+-- World owner: "tid,center" -- a player got this lord out of that prison.
+link_on("FREE", function(data)
+  local tid, at = tostring(data or ""):match("^(%d+),(%d+)$")
+  tid, at = tonumber(tid), tonumber(at)
+  if not tid or not npc.mine or lhs("troop_get_slot", tid, S_TROOP_PRISONER_OF) ~= at then
+    status("freeing lord " .. tostring(tid) .. " ignored")
+    return
+  end
+  pcall(game.party_remove_prisoners, at, tid, 1)
+  if not nc.call("remove_troop_from_prison", tid) then
+    pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, -1)
+  end
+  status("lord " .. tid .. " freed from the prison of " .. at)
 end)
 
 -- ---- Chat, trade and alliances with other players ----
@@ -4926,6 +5572,40 @@ local function native_cmd_poll()
     elseif cmd == "stackdiff" then
       -- lords whose army here differs from the owner's last table
       return _G.wor_stackdiff and _G.wor_stackdiff() or "n/a"
+    elseif cmd == "quests" then
+      -- quests: what the server is told about this player's quests
+      -- quests|<the same text>: take these on as well (tests)
+      if a and a ~= "" then
+        _G.wor_quest.apply(a)
+      end
+      return "quests " .. _G.wor_quest.read()
+    elseif cmd == "town" then
+      -- town|<party id>: who is in the tavern here, and whose the companions are
+      -- town|<party id>|hire or tour: what the dialog and the menu do (tests)
+      -- town|all: every town
+      local n = _G.wor_nt
+      if a == "all" then
+        local rows = {}
+        for c = 22, 43 do
+          rows[#rows + 1] = n.row(c) .. ":" .. tostring(lhs("party_get_slot", c, 447))
+        end
+        return "towns " .. table.concat(rows, ";")
+      end
+      if b == "hire" then
+        sv("g_rp_hire_count", lhs("party_get_slot", tonumber(a), 447) or 0)
+        sv("g_rp_hire_cost", 10)
+        sv("g_rp_hire_town", tonumber(a))
+      elseif b == "tour" then
+        sv("g_rp_tournament_town", tonumber(a))
+      end
+      local own = {}
+      for t, s in pairs(n.owner) do
+        own[#own + 1] = t .. ":" .. s
+      end
+      table.sort(own)
+      return "town " .. n.row(tonumber(a)) .. " left=" .. tostring(lhs("party_get_slot", tonumber(a), 447))
+        .. " played=" .. tostring(lhs("party_get_slot", tonumber(a), 1015)) .. " applied=" .. n.applied
+        .. " mine=" .. table.concat(n.mine(), "/") .. " owners=" .. table.concat(own, "/")
     elseif cmd == "social" or cmd == "offer" or cmd == "trade" or cmd == "allies" or cmd:sub(1, 4) == "chat" then
       return _G.wor_social.command(cmd, a, b)
     elseif cmd == "panel" then

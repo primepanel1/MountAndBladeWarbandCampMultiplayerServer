@@ -9,10 +9,12 @@
     py -3 tools/smoke_test.py --town       player A visits a town (~3 min)
     py -3 tools/smoke_test.py --social     chat, alliance, two trades (one with the line cut), an ally
                                            joins a running battle (~7 min)
+    py -3 tools/smoke_test.py --tavern     the same taverns for both; hiring, a companion, a tournament
     py -3 tools/smoke_test.py --players 3  a third game, needs client_c\\ (setup_dev.py --clients 3)
     py -3 tools/smoke_test.py --players 3 --two    two battles at the same time (~6 min)
     py -3 tools/smoke_test.py --installed D:\\WoR   test installations made with the setup file:
                                            server, player_a and player_b in D:\\WoR
+    py -3 tools/smoke_test.py --quests     quests outlive a restart; a freed lord is free for all
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
@@ -32,6 +34,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import traceback
 import urllib.request
 from pathlib import Path
 
@@ -577,6 +580,129 @@ def town() -> None:
          60, "player A left the town")
 
 
+def tavern_of(slot: int, town: int) -> dict:
+    """{row, left, played, mine, owners} of a town as this player's game has it."""
+    out = cmd(lua_dir(slot), "town|%d" % town)
+    m = re.search(r"town (\S+) left=(\d+) played=(\d+) applied=\d+ mine=(\S*) owners=(\S*)", out)
+    if not m:
+        raise RuntimeError("no answer about town %d: %s" % (town, out))
+    return dict(zip(("row", "left", "played", "mine", "owners"), m.groups()))
+
+
+def tavern() -> None:
+    """The same people in every tavern; mercenaries and companions go to one
+    player only; a tournament is over for who took part, not for the others."""
+    def towns(slot: int) -> dict:
+        rows = re.search(r"^towns (\S+)$", cmd(lua_dir(slot), "town|all"), re.M).group(1)
+        return {int(r.split(",")[0]): r for r in rows.split(";")}
+
+    wait(lambda _st: towns(HOST) == towns(0) == towns(1), 40, "both players have the people of the world host's taverns")
+    rows = towns(0)
+    town = max(rows, key=lambda t: int(rows[t].split(":")[1]))
+    men = int(tavern_of(0, town)["left"])
+    troop = tavern_of(0, town)["row"].split(",")[2]
+    for s in (0, 1):
+        cmd(lua_dir(s), "town|%d|hire" % town)
+    wait(lambda _st: all(tavern_of(s, town)["left"] == "0" for s in (0, 1)), 15, "the mercenaries of town %d are gone" % town)
+    time.sleep(2)
+    hired = [re.findall(r"hired (\d+) of troop %s in town %d for" % (troop, town),
+                        (lua_dir(s) / "poc_status.txt").read_text(encoding="utf-8", errors="replace"))[-1] for s in (0, 1)]
+    if sorted(hired) != ["0", str(men)]:
+        raise RuntimeError("%d mercenaries, but the players hired %s" % (men, hired))
+    say("ok    both wanted the %d mercenaries, one got them" % men)
+    who = 240
+    for s in (0, 1):
+        cmd(lua_dir(s), "script|recruit_troop_as_companion|%d" % who)
+    wait(lambda _st: sorted(str(who) in tavern_of(s, town)["mine"] for s in (0, 1)) == [False, True], 15,
+         "both recruited the same companion, one keeps him")
+    games = [t for t, r in rows.items() if int(r.split(":")[0].split(",")[-1]) > 0]
+    if not games:
+        say("--    no tournament anywhere in this world: not tried")
+        return
+    cmd(lua_dir(0), "town|%d|tour" % games[0])
+    wait(lambda _st: [tavern_of(s, games[0])["played"] for s in (0, 1)] == ["1", "0"], 15,
+         "player A had his tournament in town %d, player B can still go" % games[0])
+
+
+def quests_of(slot: int) -> dict:
+    """{first word: the rest} of what this player's game tells the server about his quests."""
+    text = re.search(r"^quests (.*)$", cmd(lua_dir(slot), "quests"), re.M).group(1)
+    return dict(e.split(",", 1) for e in text.split(";") if "," in e)
+
+
+def quests() -> None:
+    """Player A's quests outlive his game; a lord he frees is free for everybody."""
+    a = lua_dir(0)
+
+    def prison(slot: int, lord: int) -> int:
+        return int(lord_of(slot, lord)["prisoner_of"])
+
+    # A beaten lord: his party is gone and he sits in a town of another faction.
+    world = (lua_dir(HOST) / "link_out.txt").read_text(encoding="utf-8", errors="replace")
+    owner = {int(m[1]): m[2] for m in re.finditer(r"[|;](\d+),(\d+),", re.search(r"^NC\|.*$", world, re.M).group(0))}
+    lord, was = next((t, o) for t, o in ((t, lord_of(HOST, t)) for t in range(300, 340))
+                     if o["prisoner_of"] == "-1" and o["party"].isdigit())
+    jail = next(c for c in range(22, 44) if owner[c] != was["fac"])
+    for step in ("remove_party|%s" % was["party"], "troop_set_slot|%d,10,-1" % lord,
+                 "party_add_prisoners|%d,%d,1" % (jail, lord), "troop_set_slot|%d,8,%d" % (lord, jail)):
+        cmd(lua_dir(HOST), "op|" + step)
+    wait(lambda _st: prison(0, lord) == jail, 25, "lord %d sits in the prison of town %d" % (lord, jail))
+    cmd(a, "gv|g_rp_freed_at|%d" % jail)
+    cmd(a, "gv|g_rp_freed_lord|%d" % lord)
+    wait(lambda _st: all(prison(s, lord) == -1 for s in SLOTS), 15, "player A let him out, and he is free in every game")
+
+    for q, giver in ((3, 300), (34, 40)):
+        cmd(a, "script|start_quest|%d,%d" % (q, giver))
+    cmd(a, "op|quest_set_slot|3,1,30")
+    x, y = others(1)[0]["x"], others(1)[0]["y"]
+    cmd(a, "quests|p1,10,%d,%d,120:7:0,2,-1,0,looters" % (x + 9000, y + 9000))
+    before = quests_of(0)
+    if not {"q3", "q34", "p1"} <= set(before) or not before["p1"].endswith("looters"):
+        raise RuntimeError("the quests are not saved whole: %s" % before)
+
+    def stored() -> bool:
+        db = sqlite3.connect(os.environ["WOR_DB"], timeout=10)
+        row = db.execute("SELECT state FROM quests WHERE slot=0").fetchone()
+        db.close()
+        return bool(row) and "q3," in row[0] and "looters" in row[0]
+
+    wait(lambda _st: stored(), 15, "the server has player A's %d quests" % sum(k[0] == "q" for k in before))
+    restart(0)
+    wait(lambda _st: {"q3", "q34"} <= set(quests_of(0)), 40, "player A's quests are back after a restart of his game")
+    after = quests_of(0)
+    quest = {k: before[k] for k in ("q3", "q34")}        # an invitation of the game's own counts its days down
+    if {k: after.get(k) for k in quest} != quest or [
+            v.split(",")[0:1] + v.split(",")[3:4] for k, v in after.items() if k == "p1"] != [
+            v.split(",")[0:1] + v.split(",")[3:4] for k, v in before.items() if k == "p1"]:
+        raise RuntimeError("the quests changed: %s\n -> %s" % (before, after))
+    say("ok    text, slots and the looters' party are the same as before")
+
+
+def restart(slot: int) -> None:
+    """Close this player's game the way he does and start it again."""
+    mine = [(n, p) for n, p in procs if n in ("client %d" % slot, "net link %d" % slot)]
+    (lua_dir(slot) / "quit_to_launcher.txt").write_text("1\n", encoding="ascii")
+    for _ in range(40):
+        if mine[0][1].poll() is not None:
+            break
+        time.sleep(0.5)
+    for item in mine:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(item[1].pid)], capture_output=True, creationflags=NO_WINDOW)
+        procs.remove(item)
+    wait(lambda st: not live(st, slot), 30, NAMES[slot] + " is gone")
+    spawn("client %d" % slot, SLOTS[slot], LIT + "/start_litdum_client.py", "--no-sidecars")
+    time.sleep(5)
+    spawn("net link %d" % slot, SLOTS[slot], LIT + "/start_net_link.py")
+
+    def answers(st: dict) -> bool:          # the last report of the old game still counts as "live" for a while
+        try:
+            return live(st, slot) and bool(cmd(lua_dir(slot), "quests"))
+        except RuntimeError:
+            return False
+
+    wait(answers, 180, NAMES[slot] + " is on the map again")
+
+
 def others(slot: int) -> dict:
     """{player: {shown, x, y, gap, name}} as this player's game draws them."""
     rows = [ln.split("|") for ln in cmd(lua_dir(slot), "others").splitlines() if ln.startswith("O|")]
@@ -685,7 +811,8 @@ def two_battles() -> None:
         raise RuntimeError("armies %s, expected %s" % ({s: army(s) for s in want}, want)) from None
 
 
-def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool, talk: bool) -> None:
+def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool, talk: bool,
+         inn: bool, tasks: bool) -> None:
     say("starting the server")
     spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -714,6 +841,10 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
     everyone_sees_everyone()
     walk_apart()
     cheat()
+    if inn:
+        tavern()
+    if tasks:
+        quests()
     if visit:
         town()
     if battle or lord or fight or two or talk:
@@ -766,6 +897,8 @@ def main() -> int:
     ap.add_argument("--players", type=int, choices=(2, 3), default=2)
     ap.add_argument("--two", action="store_true")
     ap.add_argument("--social", action="store_true")
+    ap.add_argument("--tavern", action="store_true")
+    ap.add_argument("--quests", action="store_true")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--installed", type=Path)
     args = ap.parse_args()
@@ -797,11 +930,13 @@ def main() -> int:
     began = time.time()
     error = ""
     try:
-        play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social)
-    except (RuntimeError, KeyError) as exc:
-        error = str(exc) or "failed"
+        play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social,
+             args.tavern, args.quests)
     except KeyboardInterrupt:
         error = "stopped by hand"
+    except Exception as exc:        # whatever it was: the games must be closed and the files put back
+        traceback.print_exc()
+        error = "%s: %s" % (type(exc).__name__, exc)
     found = script_errors(began)
     if args.keep and not error:
         say("left running; the save and profiles are NOT put back")

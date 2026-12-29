@@ -90,6 +90,19 @@ remote_player_scripts = [
      # back, 5 break it, 6 join his battle.
      (assign, "$g_rp_social_action", 0),
      (assign, "$g_rp_social_party", -1),
+     # Tavern and tournament (module -> Lua -> server).
+     (assign, "$g_rp_hire_town", 0),
+     (assign, "$g_rp_hire_count", 0),
+     (assign, "$g_rp_hire_cost", 0),
+     (assign, "$g_rp_comp_troop", -1),
+     (assign, "$g_rp_comp_paid", 0),
+     (assign, "$g_rp_tournament_town", 0),
+     # A lord this player let out of a prison, and quests put back by Lua.
+     (assign, "$g_rp_freed_lord", 0),
+     (assign, "$g_rp_freed_at", 0),
+     (assign, "$g_rp_quest_no", 0),
+     (assign, "$g_rp_quest_giver", -1),
+     (assign, "$g_rp_quest_state", 0),
      # A question from another player (Lua -> menu): kind 1 trade, 2 alliance.
      (assign, "$g_rp_offer_open", 0),
      (assign, "$g_rp_offer_kind", 0),
@@ -774,6 +787,42 @@ remote_player_scripts = [
      (gt, ":party", "p_spawn_points_end"),
      (this_or_next|party_slot_eq, ":party", slot_party_rp_rep, 1),
      (party_slot_eq, ":party", slot_party_type, spt_kingdom_hero_party),
+   ]),
+
+  # Quests that need a war, an army or a throne of the player's own world:
+  # not offered while the world is shared (dev/docs/QUESTS.md).
+  ("cf_remote_player_quest_open",
+   [
+     (store_script_param_1, ":quest"),
+     (neq, ":quest", "qst_incriminate_loyal_commander"),
+     (neq, ":quest", "qst_persuade_lords_to_make_peace"),
+     (neq, ":quest", "qst_rebel_against_kingdom"),
+     (neq, ":quest", "qst_retaliate_for_border_incident"),
+     (neq, ":quest", "qst_raid_caravan_to_start_war"),
+     (neq, ":quest", "qst_cause_provocation"),
+     (neg|is_between, ":quest", "qst_follow_army", "qst_rescue_lord_by_replace"),
+     (neg|is_between, ":quest", "qst_freelancer_enlisted", "qst_active_tournament"),
+   ]),
+
+  # In: $g_rp_quest_no / _giver / _state (1 open, 2 done, 3 failed, 4 over),
+  # the quest's slots; the text comes from Lua.
+  ("remote_player_quest_restore",
+   [
+     (lua_set_top, 0),
+     (lua_call, "@wor_quest_text", 0),
+     (lua_to_str, s2, 1),
+     (lua_set_top, 0),
+     (call_script, "script_start_quest", "$g_rp_quest_no", "$g_rp_quest_giver"),
+     (try_begin),
+       (eq, "$g_rp_quest_state", 2),
+       (call_script, "script_succeed_quest", "$g_rp_quest_no"),
+     (else_try),
+       (eq, "$g_rp_quest_state", 3),
+       (call_script, "script_fail_quest", "$g_rp_quest_no"),
+     (else_try),
+       (eq, "$g_rp_quest_state", 4),
+       (call_script, "script_conclude_quest", "$g_rp_quest_no"),
+     (try_end),
    ]),
 
   # In: param 1 = mode (2 send troops). Lua picks it up on the map.

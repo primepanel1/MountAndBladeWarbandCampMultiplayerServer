@@ -41,6 +41,10 @@ mouse and keyboard alone while it runs. It plays on a copy of the server's datab
 `--social` (about 6 minutes) covers chat, an alliance, two trades (in one of them player A's connection is cut at the
 moment of the swap; no money, item or soldier may be lost or doubled) and an ally who joins a running battle.
 
+`--tavern` (about 5 minutes) compares all taverns with the world host's, lets both players want the same mercenaries and
+the same companion, and ends a tournament for one of them. `--quests` (about 6 minutes) gives player A quests, restarts
+his game and expects them back unchanged, and lets him free a lord from a prison.
+
 Changed anything about battles? Add `--battle` (about 8 minutes). Both players then fight a bandit party on the same
 side, one of them drops out and comes back in the middle, and they fight a duel. After each battle the soldiers left
 in both games must match the server's result.

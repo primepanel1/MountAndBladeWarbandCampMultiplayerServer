@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   created REAL NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS players(slot INTEGER PRIMARY KEY, state TEXT NOT NULL, saved REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS quests(slot INTEGER PRIMARY KEY, state TEXT NOT NULL, saved REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS world(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS trades(
   id INTEGER PRIMARY KEY, at REAL NOT NULL, a INTEGER NOT NULL, b INTEGER NOT NULL,
@@ -251,6 +252,14 @@ class Store:
 
     def load_players(self) -> Dict[int, str]:
         return {r["slot"]: r["state"] for r in self._all("SELECT slot, state FROM players")}
+
+    def save_quests(self, slot: int, state: str) -> None:
+        self._run("INSERT INTO quests VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET state=excluded.state,"
+                  " saved=excluded.saved", int(slot), state, time.time())
+
+    def load_quests(self, slot: int) -> str:
+        row = self._one("SELECT state FROM quests WHERE slot=?", int(slot))
+        return row["state"] if row else ""
 
     def swap(self, a: int, b: int, a_gave: str, b_gave: str, states: Callable[[int], Dict[int, str]]) -> tuple:
         """A trade: (its number, the new states), both players' or neither's.

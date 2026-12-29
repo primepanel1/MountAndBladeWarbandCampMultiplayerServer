@@ -55,7 +55,7 @@ ACK_KEEP_SEC = 15.0
 EVENT_KEEP_SEC = 30.0
 EVENT_FORWARD_SEC = 1.0
 STALE_OUT_SEC = 3.0
-NPC_FORWARD_SEC = {"NP": 0.25, "NQ": 0.3, "NC": 1.0, "NL": 1.0, "NF": 1.0}
+NPC_FORWARD_SEC = {"NP": 0.25, "NQ": 0.3, "NC": 1.0, "NL": 1.0, "NF": 1.0, "NT": 1.0}
 
 
 def log(msg: str) -> None:
@@ -295,12 +295,12 @@ def main() -> int:
     others: dict[str, str] = {}          # player number -> his O line
     own_line = ""
     clk_line = ""
-    npc_in_line = {"NP": "", "NQ": "", "NC": "", "NL": "", "NF": ""}
+    npc_in_line = {"NP": "", "NQ": "", "NC": "", "NL": "", "NF": "", "NT": ""}
     npc_base: dict = {}  # tag -> (epoch, {key: row}) for ND deltas
-    npc_out_line = {"NP": "", "NQ": "", "NC": "", "NL": "", "NF": ""}
-    npc_out_at = {"NP": 0.0, "NQ": 0.0, "NC": 0.0, "NL": 0.0, "NF": 0.0}
-    npc_latest = {"NP": "", "NQ": "", "NC": "", "NL": "", "NF": ""}
-    npc_seen_at = {"NP": 0.0, "NQ": 0.0, "NC": 0.0, "NL": 0.0, "NF": 0.0}
+    npc_out_line = {"NP": "", "NQ": "", "NC": "", "NL": "", "NF": "", "NT": ""}
+    npc_out_at = {"NP": 0.0, "NQ": 0.0, "NC": 0.0, "NL": 0.0, "NF": 0.0, "NT": 0.0}
+    npc_latest = {"NP": "", "NQ": "", "NC": "", "NL": "", "NF": "", "NT": ""}
+    npc_seen_at = {"NP": 0.0, "NQ": 0.0, "NC": 0.0, "NL": 0.0, "NF": 0.0, "NT": 0.0}
     server_events: dict[str, tuple[str, float]] = {}   # id -> (line, last seen)
     acks: dict[str, float] = {}
     in_seq = 0

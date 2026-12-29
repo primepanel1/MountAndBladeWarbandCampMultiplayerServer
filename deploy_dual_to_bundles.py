@@ -10,6 +10,7 @@ Usage: py -3 deploy_dual_to_bundles.py [--dry-run]
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -54,7 +55,7 @@ FILES = (
     *(("CampaignMP_Phase10/" + n,) * 2 for n in ("setup_location_mp.py", "setup_location_camp.py")),
     ("CampaignMP_Phase7/external_controller/store.py", "CampaignMP_Phase7/external_controller/store.py"),
     ("CampaignMP_Phase7/external_controller/audit.py", "CampaignMP_Phase7/external_controller/audit.py"),
-    *(("CampaignMP_Phase7/external_controller/" + n,) * 2 for n in ("trade.py", "social.py")),
+    *(("CampaignMP_Phase7/external_controller/" + n,) * 2 for n in ("trade.py", "social.py", "towns.py")),
     ("CampaignMP_Phase7/external_controller/accounts.py", "CampaignMP_Phase7/external_controller/accounts.py"),
     (LIT + "/start_battle_stack_sync.py", LIT + "/start_battle_stack_sync.py"),
     (LIT + "/join_battle.py", LIT + "/join_battle.py"),
@@ -179,6 +180,8 @@ def main() -> int:
                     if lua_dir.is_dir():
                         total += copy(DEV / NATIVE_LUA, lua_dir / "wor_native.lua", dry)
     print("files %s: %d" % ("to copy" if dry else "copied", total))
+    if not dry and (ROOT / "server").is_dir():       # the world host has its own copy of the module
+        return subprocess.call([sys.executable, str(DEV / LIT / "setup_world_host.py")])
     return 0
 
 
