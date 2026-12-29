@@ -1,8 +1,8 @@
 diff --git a/module_factions.py b/module_factions.py
-index b016ea6..c7c0c31 100644
+index b016ea6..eb7ecfa 100644
 --- a/module_factions.py
 +++ b/module_factions.py
-@@ -58,4 +58,8 @@ factions = [
+@@ -58,4 +58,10 @@ factions = [
    ("peasant_rebels", "{!}Peasant_Rebels", 0, 0.0, [("player_faction", -0.4),("player_supporters_faction", -0.1),("kingdom_1", -0.1),("kingdom_2", -0.1),("kingdom_3", -0.1),("kingdom_4", -0.1),("kingdom_5", -0.1),("kingdom_6", -0.1),("peasant_rebels", 1),("noble_refugees", -1)], []),
    ("noble_refugees", "{!}Noble_Refugees", 0, 0.0, [("peasant_rebels", -1),("noble_refugees", 0.5)], []),
    ("ccoop_all_stars", "All_Stars", 0, 0.0, [("ccoop_all_stars", 0.5)], []),
@@ -10,5 +10,7 @@ index b016ea6..c7c0c31 100644
 +  # Opponent of the other player's party while they are in a battle, so the
 +  # engine draws its own map battle symbol (see remote_player_battle_marker_on).
 +  ("rp_battle", "{!}Battle", 0, 0.5, [("remote_player", -1.00)], [], 0xAA3333),
++  # Players who are allies: their own colour on the map.
++  ("rp_ally", "Ally", 0, 0.9, [("player_faction", 1.00),("commoners", 1.00),("neutral", 1.00),("remote_player", 1.00),("rp_battle", -1.00)], [], 0x66FF33),
  ]
 \ No newline at end of file

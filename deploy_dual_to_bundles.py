@@ -54,6 +54,7 @@ FILES = (
     *(("CampaignMP_Phase10/" + n,) * 2 for n in ("setup_location_mp.py", "setup_location_camp.py")),
     ("CampaignMP_Phase7/external_controller/store.py", "CampaignMP_Phase7/external_controller/store.py"),
     ("CampaignMP_Phase7/external_controller/audit.py", "CampaignMP_Phase7/external_controller/audit.py"),
+    *(("CampaignMP_Phase7/external_controller/" + n,) * 2 for n in ("trade.py", "social.py")),
     ("CampaignMP_Phase7/external_controller/accounts.py", "CampaignMP_Phase7/external_controller/accounts.py"),
     (LIT + "/start_battle_stack_sync.py", LIT + "/start_battle_stack_sync.py"),
     (LIT + "/join_battle.py", LIT + "/join_battle.py"),

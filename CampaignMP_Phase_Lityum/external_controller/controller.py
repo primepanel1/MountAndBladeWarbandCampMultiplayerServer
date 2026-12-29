@@ -45,6 +45,9 @@ def pve_done(fight: dict) -> None:
     # A captured lord goes to the player who started the battle.
     p7c.LINK.send_event(p7c.HOST_SLOT, "PVA", "%s|%s|%s|%d|%d|%s|%d" % (
         npc["kind"], npc["id"], fmt(out["dead"]), out["won"], out["left"], fmt(out["wounded"]), fight["sides"][0][0]))
+    for slot in fight.get("late", []):
+        if slot not in out["shares"]:
+            p7c.LINK.send_event(slot, "MSG", "[WoR] The battle was over before you arrived.")
     for slot, share in out["shares"].items():
         p7c.LINK.send_event(slot, "PVM", "%d|%s|%d|%s|%s|%s|%d|%d" % (
             out["won"], fmt(share["dead"]), out["left"], fmt(share["wounded"]),

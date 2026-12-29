@@ -38,6 +38,9 @@ mouse and keyboard alone while it runs. It plays on a copy of the server's datab
 `--town`, `--battle`, `--lord` and `--duel` add those parts. `--installed DIR` plays on copies made by the installer
 (`DIR\server`, `DIR\player_a`, `DIR\player_b`) instead of the bundles, in a brand-new world.
 
+`--social` (about 6 minutes) covers chat, an alliance, two trades (in one of them player A's connection is cut at the
+moment of the swap; no money, item or soldier may be lost or doubled) and an ally who joins a running battle.
+
 Changed anything about battles? Add `--battle` (about 8 minutes). Both players then fight a bandit party on the same
 side, one of them drops out and comes back in the middle, and they fight a duel. After each battle the soldiers left
 in both games must match the server's result.

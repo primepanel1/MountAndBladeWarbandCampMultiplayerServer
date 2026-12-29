@@ -28,6 +28,7 @@ if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
 
 from join_battle import (  # noqa: E402
+    battle,
     DEFAULT_A,
     DEFAULT_B,
     DEFAULT_MAP,
@@ -80,7 +81,7 @@ def reset_round_lua() -> None:
     lua = MOD / "lua"
     lua.mkdir(parents=True, exist_ok=True)
     (lua / "poc_status.txt").write_text("reset\n", encoding="ascii")
-    for name in ("battle_result.txt", "quit_now.txt"):
+    for name in ("battle_result.txt", "quit_now.txt", "helpers.txt"):
         p = lua / name
         if p.is_file():
             try:
@@ -166,6 +167,25 @@ def read_state() -> str:
     return p.read_text(encoding="ascii", errors="replace").strip() or "idle"
 
 
+def bring_helpers(over: threading.Event) -> None:
+    """An ally may join a battle that has begun: his army (helper_<battle>_
+    <player>.txt from the controller) goes to the battle server's Lua, which
+    takes helpers.txt in and deletes it."""
+    cache, target, done = battle_cache_dir(), MOD / "lua" / "helpers.txt", set()
+    fight = battle.load(cache) or {}
+    while not over.wait(0.5):
+        for path in cache.glob("helper_%s_*.txt" % fight.get("battle_id")):
+            if path.name in done or target.exists():
+                continue
+            done.add(path.name)
+            tmp = target.with_suffix(".tmp")
+            tmp.write_bytes(path.read_bytes())
+            tmp.replace(target)
+            blog("%s handed over" % path.name)
+    for path in cache.glob("helper_*.txt"):
+        path.unlink(missing_ok=True)
+
+
 def run_round() -> bool:
     # A new server for every battle: with this battle's password and map.
     blog("Round prep — restarting the battle server")
@@ -177,7 +197,12 @@ def run_round() -> bool:
         return False
     write_battle_state("running")
     blog("Round running — waiting for clients")
-    found = wait_battle_result(20 * 60)
+    over = threading.Event()
+    threading.Thread(target=bring_helpers, args=(over,), daemon=True).start()
+    try:
+        found = wait_battle_result(20 * 60)
+    finally:
+        over.set()
     if found is None:
         blog("Round timeout (no battle_result.txt)")
         write_battle_state("idle")

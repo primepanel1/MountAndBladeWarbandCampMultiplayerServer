@@ -14,6 +14,12 @@ slot_party_rp_rep = 401
 # A player's party: player number + 1, and 1 while its map battle symbol is up.
 slot_party_rp_player = 1010
 slot_party_rp_fighting = 1011
+# How this player stands with him (social.py): 0 nothing, 1 offer made,
+# 2 offer received, 3 allies, 4 just ended. Also on his battle symbol.
+slot_party_rp_ally = 1012
+rp_ally_offered = 1
+rp_ally_asked = 2
+rp_ally_allied = 3
 slot_troop_occupation = 2
 slot_troop_renown = 7
 slot_troop_leaded_party = 10

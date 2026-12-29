@@ -1,12 +1,13 @@
 diff --git a/ID_factions.py b/ID_factions.py
-index 0de746e..806705d 100644
+index 0de746e..b6a794b 100644
 --- a/ID_factions.py
 +++ b/ID_factions.py
-@@ -32,3 +32,7 @@ fac_slavers = 30
+@@ -32,3 +32,8 @@ fac_slavers = 30
  fac_peasant_rebels = 31
  fac_noble_refugees = 32
  fac_ccoop_all_stars = 33
 +fac_remote_player = 34
 +fac_rp_battle = 35
++fac_rp_ally = 36
 +
 +

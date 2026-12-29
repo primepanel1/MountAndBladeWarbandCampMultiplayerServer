@@ -36,6 +36,8 @@ if str(HERE) not in sys.path:
 
 import audit
 import battle
+import social
+import trade
 from protocol import (
     BATTLE_HOST,
     BATTLE_PORT,
@@ -296,6 +298,8 @@ class WorldState:
         accepted = None
         duel_events = []  # (slot, data): tells clients the invite is settled
         tell = ""
+        no_attack = {s: ALLIES.why_no_attack(slot, s) for s in PLAYER_SLOTS if s != slot} if ALLIES else {}
+        trading = {s for s in PLAYER_SLOTS if TRADES and TRADES.busy(s)}
         with self._lock:
             duel_events += self._old_challenges_locked()
             fight = self.fight_of(slot)
@@ -308,6 +312,12 @@ class WorldState:
                     msg = "FIGHT challenge from %s ignored: battle %s is on" % (me, fight["battle_id"])
                 elif target < 0 or target == slot:
                     msg = "FIGHT challenge from %s ignored: nobody to fight" % me
+                elif no_attack.get(target):
+                    tell = "[WoR] " + no_attack[target]
+                    msg = "FIGHT challenge from %s ignored: allied with %s" % (me, slot_name(target))
+                elif {slot, target} & trading:
+                    tell = "[WoR] %s is trading." % self.name_of(target if target in trading else slot)
+                    msg = "FIGHT challenge from %s ignored: a trade is on" % me
                 elif again:
                     msg = "FIGHT challenge from %s to %s repeated" % (me, slot_name(target))
                     fight["made"] = time.time()
@@ -326,6 +336,9 @@ class WorldState:
                     msg = f"FIGHT accept ignored from {me}"
                     if not fight:
                         duel_events.append((slot, "closed"))
+                elif no_attack.get(fight["sides"][0][0]):
+                    duel_events += self._drop_challenge_locked(fight)
+                    msg = "BATTLE %s cancelled: they are allies now" % fight["battle_id"]
                 elif not all(armies[s] for s in battle.players(fight)):
                     # The armies are the server's own record of each player.
                     duel_events += self._drop_challenge_locked(fight)
@@ -488,6 +501,7 @@ class WorldState:
 
 WORLD = WorldState()
 LINK = None  # LinkHub, set in run_server
+TRADES = ALLIES = None  # trade.Trades and social.Alliances, set with it
 
 
 def send_duel_events(events) -> None:
@@ -936,6 +950,8 @@ def nopause_watchdog(stop_event: threading.Event) -> None:
 # HELP_SECONDS to join, then the battle starts with whoever is in.
 HELP_RANGE = 15.0      # map units between the two players
 HELP_SECONDS = 20.0
+TRADE_RANGE = 15.0
+AFTER_BATTLE_SEC = 20.0   # until then the dead may not be off the army yet
 CHALLENGE_SEC = 120.0  # a duel nobody answers ends
 MAX_BATTLE_SERVERS = 8
 
@@ -958,6 +974,7 @@ def helpers_for(slot: int) -> list:
     if LINK is None:
         return []
     ready = [s for s in PLAYER_SLOTS if s != int(slot) and LINK.link_up(s) and saved_army(s)]
+    trading = {s for s in PLAYER_SLOTS if TRADES and TRADES.busy(s)}
     with WORLD._lock:
         me = WORLD.players[slot_name(slot)]
         asked = {s for f in WORLD.fights.values() for s in f.get("invited", {})
@@ -967,11 +984,37 @@ def helpers_for(slot: int) -> list:
             st = WORLD.players[slot_name(s)]
             if None in (me["x"], me["y"], st["x"], st["y"]) or s in asked or WORLD.fight_of(s):
                 continue
-            if WORLD._presence_locked(slot_name(s)) != PRESENCE_LIVE:
+            if WORLD._presence_locked(slot_name(s)) != PRESENCE_LIVE or s in trading:
                 continue
-            if (me["x"] - st["x"]) ** 2 + (me["y"] - st["y"]) ** 2 <= HELP_RANGE ** 2:
+            if near_locked(slot, s, HELP_RANGE):
                 out.append(s)
     return out
+
+
+def near_locked(one: int, other: int, distance: float) -> bool:
+    a, b = WORLD.players[slot_name(one)], WORLD.players[slot_name(other)]
+    if None in (a["x"], a["y"], b["x"], b["y"]):
+        return False
+    return (a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2 <= distance ** 2
+
+
+def why_no_trade(slot: int, other: int) -> str:
+    """"" when these two can trade now. A battle or a report that is still on
+    its way would change what they own behind the trade's back."""
+    if other not in PLAYER_SLOTS or other == slot or LINK is None:
+        return "There is nobody to trade with."
+    fighting = {int(p["slot"]) for p in list(LINK.pve_pending.values())}
+    with WORLD._lock:
+        for s in (slot, other):
+            name = WORLD.name_of(s)
+            if not LINK.link_up(s) or WORLD._presence_locked(slot_name(s)) not in (PRESENCE_LIVE, PRESENCE_AWAY):
+                return "%s cannot trade now." % name
+            ended = WORLD.last_fight.get(s, {}).get("ended", 0.0)
+            if WORLD.fight_of(s) or s in fighting or time.time() - ended < AFTER_BATTLE_SEC:
+                return "%s is still busy with a battle." % name
+        if not near_locked(slot, other, TRADE_RANGE):
+            return "%s is too far away to trade." % WORLD.name_of(other)
+    return ""
 
 
 def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
@@ -983,6 +1026,8 @@ def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
     army = saved_army(slot)
     if not army:
         return "you have no troops"
+    if TRADES and TRADES.busy(slot):
+        return "you are trading"
     friends = helpers_for(slot)
     with WORLD._lock:
         events, busy = WORLD.leave_challenge_locked(slot)
@@ -1003,6 +1048,9 @@ def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
     send_duel_events(events)
     if why:
         return why
+    for s in PLAYER_SLOTS:       # an ally may come without being asked
+        if ALLIES and s != slot and s not in friends and LINK.link_up(s) and ALLIES.allied(slot, s):
+            LINK.send_event(s, "MSG", "[WoR] Your ally %s is in a battle. Ride there to join it." % WORLD.name_of(slot))
     if not friends:
         begin_battle(fight)
         return ""
@@ -1057,9 +1105,65 @@ def on_help_answer(slot: int, kind: str, data: str) -> None:
         settle_help(int(bid))
 
 
+def on_join(slot: int, kind: str, data: str) -> None:
+    """JOIN "<player>": into his ally's battle against a world party, asked or
+    not, also when it has begun already."""
+    ally = int(data) if data.isdigit() and int(data) in PLAYER_SLOTS else -1
+    if slot not in PLAYER_SLOTS or ally < 0 or ally == slot:
+        return
+    army = saved_army(slot)
+    allied = ALLIES.allied(slot, ally)
+    trading = TRADES.busy(slot)
+    settle, name = 0, WORLD.name_of(ally)
+    with WORLD._lock:
+        fight = WORLD.fight_of(ally)
+        if not allied:
+            why = "%s is not your ally." % name
+        elif not fight or not fight["npc"] or fight["state"] == battle.CHALLENGED:
+            why = "%s is not in a battle you can join." % name
+        elif not army:
+            why = "You have no soldiers who can fight."
+        elif trading or WORLD.fight_of(slot):
+            why = "You are busy yourself."
+        elif not near_locked(slot, ally, HELP_RANGE):
+            why = "You are too far away from the battle."
+        elif fight["state"] == battle.GATHERING:
+            why = ""
+            fight["invited"][slot] = True
+            settle = 0 if None in fight["invited"].values() else int(fight["battle_id"])
+        else:
+            cache = battle_cache_dir(fight["server"])
+            try:
+                state = (cache / "state.txt").read_text(encoding="ascii", errors="replace").strip()
+            except OSError:
+                state = ""
+            why = "" if state == "running" else "The battle is just starting or ending. Try again in a moment."
+            if not why:
+                fight["sides"][0].append(slot)
+                fight["armies"][str(slot)] = army
+                fight.setdefault("late", []).append(slot)
+                fight.setdefault("totals", {})[str(slot)] = audit.soldiers(LINK.player_state.get(slot, ""))
+                battle.save_helper(cache, fight, slot, army)
+    if why:
+        LINK.send_event(slot, "MSG", "[WoR] " + why)
+        return
+    log_ok("BATTLE %s: %s joins his ally %s" % (fight["battle_id"], slot_name(slot), slot_name(ally)))
+    if settle:
+        settle_help(settle)
+    elif fight["state"] == battle.ACCEPTED:
+        send_help(slot, "joined|%d" % fight["battle_id"])
+        for s in fight["sides"][0]:
+            if s != slot:
+                LINK.send_event(s, "MSG", "[WoR] %s is coming to help you." % WORLD.name_of(slot))
+
+
 def attach_link(hub) -> None:
-    global LINK
+    global LINK, TRADES, ALLIES
     LINK = hub
+    TRADES = trade.Trades(hub, lambda s: WORLD.name_of(s), why_no_trade)
+    ALLIES = social.Alliances(hub, lambda s: WORLD.name_of(s))
+    social.Chat(hub, lambda s: WORLD.name_of(s))
+    hub.on_event("JOIN", on_join)
     hub.pve_battle_starter = start_pve_battle
     hub.on_event("HLPA", on_help_answer)
     hub.request_handler = api_request
@@ -1096,7 +1200,8 @@ def end_battle(fight: dict) -> None:
         WORLD.fights.pop(int(fight["battle_id"]), None)
         for s in battle.players(fight):
             old = WORLD.last_fight.get(s, {"result": "", "at": 0.0})
-            WORLD.last_fight[s] = {"fight": fight, "result": text or old["result"], "at": at or old["at"]}
+            WORLD.last_fight[s] = {"fight": fight, "result": text or old["result"], "at": at or old["at"],
+                                   "ended": time.time()}
     # Battle over: a still-open invite/wait menu is dead now (Lua closes it).
     send_duel_events([(s, "closed") for s in battle.players(fight)])
 

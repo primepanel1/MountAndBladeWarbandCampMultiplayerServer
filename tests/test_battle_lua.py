@@ -8,6 +8,7 @@ local W = { players = {}, agents = {}, score = { [0] = 0, [1] = 0 }, kicked = {}
 local function agent(a) return W.agents[a] end
 local function put(p, troop, team, group)
   local id = W.next_agent
+  while W.agents[id] do id = id + 1 end
   W.next_agent = id + 1
   W.agents[id] = { player = p, troop = troop, team = team, group = group, st = "alive" }
   return id
@@ -206,3 +207,46 @@ def test_duel(tmp_path, monkeypatch):
     f.hit("killed", 2, team=1)
     f.tick(1)
     assert f.result["winner"] == "A" and f.result["armies"][0][11] == [0, 2, 0]
+
+
+def test_an_ally_comes_into_a_running_battle(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0], []), [(21, 6)], {"0": [[11, 4]]})
+    f.join(1, "PlayerA")
+    f.tick(1)
+    f.spawn_player(1)
+    f.tick(16)
+    f.hit("killed", 2, troop=11)
+    f.tick(1)
+    fallen = [i for i, a in f.w.agents.items() if a.st == "killed"][0]
+    f.w.agents[fallen] = None                          # its body is cleared away
+    f.tick(1)
+    f.join(2, "PlayerB")                               # his game is faster than his papers
+    fight = {"battle_id": 1}
+    f.jb.battle.save_helper(tmp_path, fight, 1, [(11, 3), (12, 2)])
+    (tmp_path / "helper_1_1.txt").rename(tmp_path / "helpers.txt")
+    f.w.next_agent = fallen                            # and its number is used again
+    f.tick(1)
+    assert f.w.players[2].team == 0 and not list(f.w.kicked.values())
+    f.spawn_player(2)
+    f.tick(3)
+    assert len(f.bots(team=0, group=2, st="alive")) == 5 and not (tmp_path / "helpers.txt").exists()
+    f.hit("killed", 1, group=2, troop=12)
+    f.hit("killed", 6, team=1)
+    f.tick(14)
+    assert f.result["winner"] == "A"
+    assert f.result["armies"][1] == {11: [3, 0, 0], 12: [1, 1, 0]}
+    assert f.result["armies"][-1] == {21: [0, 6, 0]}
+
+
+def test_a_helper_who_never_arrives_is_not_in_the_result(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0], []), [(21, 6)], {"0": [[11, 4]]})
+    f.join(1, "PlayerA")
+    f.tick(1)
+    f.spawn_player(1)
+    f.tick(16)
+    f.jb.battle.save_helper(tmp_path, {"battle_id": 1}, 1, [(11, 3)])
+    (tmp_path / "helper_1_1.txt").rename(tmp_path / "helpers.txt")
+    f.tick(2)
+    f.hit("killed", 6, team=1)
+    f.tick(14)
+    assert sorted(f.result["armies"]) == [-1, 0]

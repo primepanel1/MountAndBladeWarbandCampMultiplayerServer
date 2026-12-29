@@ -60,6 +60,7 @@ from typing import Callable, Dict, List, Optional
 
 import audit
 import store as store_mod
+import trade
 import wor_tls
 from protocol import HOST_SLOT, PLAYER_SLOTS
 from store import Denied
@@ -128,6 +129,12 @@ ALL_SLOTS = PLAYER_SLOTS + (HOST_SLOT,)
 # STATE_FILE is the save from before the database: read once, then left alone.
 STATE_FILE = Path(__file__).resolve().parent.parent / "world_state.json"
 STATE_SAVE_SEC = 30.0
+PUT_BACK_SEC = 15.0
+
+
+def _for_log(kind: str, data: str) -> str:
+    """What the players write to each other is not the owner's to read."""
+    return "(%d characters)" % len(data) if kind == "CHAT" else data[:400]
 
 
 def _rows(table: str) -> int:
@@ -226,6 +233,10 @@ class LinkHub:
         self.players_simulate = players_simulate
         self.request_handler: Optional[Callable[[int, str, str, bytes], tuple]] = None  # controller.api_request
         self._fixed_at: Dict[int, float] = {}
+        self._put_back_at: Dict[int, float] = {}
+        self.state_lock = threading.RLock()     # held while a player's stored state changes
+        self.tickers: List[Callable[[], None]] = []          # run a few times a second
+        self.on_hello: List[Callable[[int], None]] = []      # a player's game has (re)started
         self.log_ok = log_ok
         self.log_err = log_err
         self._lock = threading.Lock()
@@ -497,7 +508,7 @@ class LinkHub:
             self._outbox[int(slot)][eid] = {
                 "type": kind, "data": data, "born": time.time(), "sent": 0.0,
             }
-        self.log_ok("EVENT -> slot %s  %s %s %s" % (slot, eid, kind, data[:400]))
+        self.log_ok("EVENT -> slot %s  %s %s %s" % (slot, eid, kind, _for_log(kind, data)))
         return eid
 
     def broadcast_event(self, kind: str, data: str = "") -> None:
@@ -517,14 +528,20 @@ class LinkHub:
             return
         if kind == "PSAVE":
             if slot in PLAYER_SLOTS:
-                self._player_save(slot, data)   # every few seconds: not logged
+                self.player_save(slot, data)   # every few seconds: not logged
             return
-        self.log_ok("EVENT <- slot %s  %s %s %s" % (slot, eid, kind, data[:400]))
+        self.log_ok("EVENT <- slot %s  %s %s %s" % (slot, eid, kind, _for_log(kind, data)))
         if kind == "HELLO" and data == "lua" and slot in PLAYER_SLOTS:
-            # The player's game (re)started: give it its saved state.
-            with self._lock:
-                saved = self.player_state.get(slot, "")
-            self.send_event(slot, "PRESTORE", saved or "none")
+            # The player's game (re)started: give it its saved state. What was
+            # still on its way to the game before is older than that.
+            with self.state_lock:
+                with self._lock:
+                    box = self._outbox[slot]
+                    for old in [i for i, ev in box.items() if ev["type"] in ("PRESTORE", "PFIX", "TRD")]:
+                        del box[old]
+                self.send_event(slot, "PRESTORE", self.player_state.get(slot, "") or "none")
+            for tell in self.on_hello:
+                tell(slot)
         handler = self._handlers.get(kind)
         if handler is None:
             return
@@ -533,21 +550,43 @@ class LinkHub:
         except Exception as exc:  # noqa: BLE001
             self.log_err("event handler %s failed: %s" % (kind, exc))
 
-    def _player_save(self, slot: int, data: str) -> None:
+    def player_save(self, slot: int, data: str) -> bool:
         """Keep what the player's game reports, unless it cannot be true."""
-        old = self.player_state.get(slot, "")
-        verdict, why = self.audit.check(slot, old, data)
-        if verdict != audit.OK:
-            self.log_err("CHECK slot %s %s: %s" % (slot, verdict, why))
-            self.store.note(slot, verdict, why)
-        if verdict == audit.REJECT:
-            # Put the game back to the last good state, once per correction.
-            if old and time.time() - self._fixed_at.get(slot, 0.0) > 30.0:
-                self._fixed_at[slot] = time.time()
-                self.send_event(slot, "PFIX", old)
-            return
-        self.player_state[slot] = data
-        self.store.save_player(slot, data)
+        with self.state_lock:
+            old = self.player_state.get(slot, "")
+            if old and not audit.problem(data):
+                theirs, ours = trade.trade_no(data), trade.trade_no(old)
+                if theirs < ours:       # from before a trade: it would undo it
+                    self.put_back(slot)
+                    return False
+                if theirs > ours:       # an older database was put back here
+                    self._fix(slot, old)
+                    return False
+            verdict, why = self.audit.check(slot, old, data)
+            if verdict != audit.OK:
+                self.log_err("CHECK slot %s %s: %s" % (slot, verdict, why))
+                self.store.note(slot, verdict, why)
+            if verdict == audit.REJECT:
+                self._fix(slot, old)
+                return False
+            self.player_state[slot] = data
+            self.store.save_player(slot, data)
+            return True
+
+    def _fix(self, slot: int, old: str) -> None:
+        """Put the game back to the last good state, once per correction."""
+        if old and time.time() - self._fixed_at.get(slot, 0.0) > 30.0:
+            self._fixed_at[slot] = time.time()
+            self.send_event(slot, "PFIX", old)
+
+    def put_back(self, slot: int, now: bool = False) -> None:
+        """Give the game its state after a trade. Not again while the last one
+        is on its way or being taken over."""
+        with self.state_lock:
+            if now or time.time() - self._put_back_at.get(slot, 0.0) > PUT_BACK_SEC:
+                self._put_back_at[slot] = time.time()
+                state = self.player_state.get(slot, "")
+                self.send_event(slot, "TRD", "done|%d|%s" % (trade.trade_no(state), state))
 
     def _client_ack(self, slot: int, eid: str) -> None:
         with self._lock:
@@ -846,6 +885,8 @@ class LinkConn:
                     break
             self.hub.npc_owner_tick()
             self.hub.save_state()
+            for tick in self.hub.tickers:
+                tick()
             lines = [] if self.slot == HOST_SLOT else self.hub.world.link_other_lines(self.slot)
             clk = self.hub.clock_line()
             if clk:

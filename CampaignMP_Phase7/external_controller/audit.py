@@ -44,6 +44,7 @@ FIELDS = [re.compile(p, re.ASCII) for p in (
     _list(r"\d{1,6}:\d{1,6}"),                        # prisoners
     r"(?:-|%s(?:~%s)*)?" % (_CHAR, _CHAR),            # characters
     _list(r"\d{1,6}:\d{1,10}"),                       # soldier experience
+    r"\d{1,10}",                                      # number of the last trade (trade.py)
 )]
 
 

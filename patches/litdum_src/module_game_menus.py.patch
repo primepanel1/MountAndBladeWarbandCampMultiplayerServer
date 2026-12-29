@@ -1,5 +1,5 @@
 diff --git a/module_game_menus.py b/module_game_menus.py
-index c585106..cbc289b 100644
+index c585106..8ac89d1 100644
 --- a/module_game_menus.py
 +++ b/module_game_menus.py
 @@ -10,8 +10,12 @@ from header_items import *
@@ -68,7 +68,7 @@ index c585106..cbc289b 100644
          (start_presentation, "prsnt_litdum_preferences"),
        ]
        ),
-@@ -2449,6 +2463,40 @@ game_menus = [
+@@ -2449,6 +2463,41 @@ game_menus = [
        ]
        ),
  
@@ -78,6 +78,7 @@ index c585106..cbc289b 100644
 +        (party_is_active, "$g_rp_other_party"),
 +        (store_distance_to_party_from_party, ":rp_atk_d", "p_main_party", "$g_rp_other_party"),
 +        (lt, ":rp_atk_d", 8),
++        (neg|party_slot_eq, "$g_rp_other_party", 1012, 3), # slot_party_rp_ally: an ally
 +      ],
 +      "Attack Player",
 +      [
@@ -109,7 +110,7 @@ index c585106..cbc289b 100644
        ("resume_travelling",
        [],
        "Resume_travelling.",
-@@ -6244,71 +6292,51 @@ game_menus = [
+@@ -6244,71 +6293,51 @@ game_menus = [
      ],
    ),
  
@@ -200,7 +201,7 @@ index c585106..cbc289b 100644
      ],
    ),
  
-@@ -15047,6 +15075,14 @@ game_menus = [
+@@ -15047,6 +15076,14 @@ game_menus = [
        ]
        ),
  
@@ -215,7 +216,7 @@ index c585106..cbc289b 100644
        ("go_to_track",
        [
          (eq, "$cheat_mode", 1),
-@@ -21631,4 +21667,9 @@ game_menus = [
+@@ -21631,4 +21668,9 @@ game_menus = [
      ],
    ),
  

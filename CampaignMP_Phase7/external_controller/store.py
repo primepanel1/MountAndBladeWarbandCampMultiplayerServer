@@ -17,7 +17,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from protocol import PLAYER_SLOTS
 
@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS sessions(
   created REAL NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS players(slot INTEGER PRIMARY KEY, state TEXT NOT NULL, saved REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS world(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS trades(
+  id INTEGER PRIMARY KEY, at REAL NOT NULL, a INTEGER NOT NULL, b INTEGER NOT NULL,
+  a_gave TEXT NOT NULL, b_gave TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS alliances(
+  a INTEGER NOT NULL, b INTEGER NOT NULL, state TEXT NOT NULL, who INTEGER NOT NULL, hour INTEGER NOT NULL,
+  PRIMARY KEY(a, b));
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, at REAL NOT NULL, slot INTEGER, kind TEXT NOT NULL, detail TEXT NOT NULL);
 """
@@ -201,7 +207,11 @@ class Store:
         return bool(self._run("UPDATE accounts SET banned=NULL WHERE name_key=?", name_key(name)).rowcount)
 
     def remove(self, name: str) -> bool:
-        """The account goes, the character stays for whoever takes the place."""
+        """The account goes, the character stays for whoever takes the place.
+        His alliances were made by the one who goes."""
+        acc = self.account(name)
+        if acc:
+            self._run("DELETE FROM alliances WHERE a=? OR b=?", acc["slot"], acc["slot"])
         return bool(self._run("DELETE FROM accounts WHERE name_key=?", name_key(name)).rowcount)
 
     # ---- sessions ----
@@ -241,6 +251,46 @@ class Store:
 
     def load_players(self) -> Dict[int, str]:
         return {r["slot"]: r["state"] for r in self._all("SELECT slot, state FROM players")}
+
+    def swap(self, a: int, b: int, a_gave: str, b_gave: str, states: Callable[[int], Dict[int, str]]) -> tuple:
+        """A trade: (its number, the new states), both players' or neither's.
+        states(number) makes them; what it raises undoes everything. Numbers
+        only grow, also after an older copy of the database was put back."""
+        with self._lock:
+            # On the disk before anybody is told, also if the power fails.
+            self._db.execute("PRAGMA synchronous=FULL")
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    now = time.time()
+                    number = max(int(now), (self._one("SELECT MAX(id) FROM trades")[0] or 0) + 1)
+                    new = states(number)
+                    self._run("INSERT INTO trades VALUES(?,?,?,?,?,?)", number, now, int(a), int(b), a_gave, b_gave)
+                    for slot, state in new.items():
+                        self.save_player(slot, state)
+                    self._db.execute("COMMIT")
+                except BaseException:
+                    self._db.execute("ROLLBACK")
+                    raise
+            finally:
+                self._db.execute("PRAGMA synchronous=NORMAL")
+        return number, new
+
+    # ---- alliances ----
+    def has_player(self, slot: int) -> bool:
+        return self._one("SELECT 1 FROM accounts WHERE slot=?", int(slot)) is not None
+
+    def alliance(self, one: int, other: int) -> Optional[sqlite3.Row]:
+        """state asked (by who), allied or ended (at this campaign hour)."""
+        return self._one("SELECT * FROM alliances WHERE a=? AND b=?", *sorted((int(one), int(other))))
+
+    def set_alliance(self, one: int, other: int, state: str, who: int, hour: int) -> None:
+        a, b = sorted((int(one), int(other)))
+        self._run("INSERT INTO alliances VALUES(?,?,?,?,?) ON CONFLICT(a, b) DO UPDATE SET state=excluded.state,"
+                  " who=excluded.who, hour=excluded.hour", a, b, state, int(who), int(hour))
+
+    def end_alliance(self, one: int, other: int) -> None:
+        self._run("DELETE FROM alliances WHERE a=? AND b=?", *sorted((int(one), int(other))))
 
     def save_world(self, values: Dict[str, object]) -> None:
         with self._lock:

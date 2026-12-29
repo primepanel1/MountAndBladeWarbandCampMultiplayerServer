@@ -460,8 +460,8 @@ local function commander_of(owner, team, list)
   return owner == NPC_OWNER and -1 or other
 end
 
-local function enqueue_armies(st)
-  for _, a in ipairs(st.armies) do
+local function enqueue_armies(armies)
+  for _, a in ipairs(armies) do
     for _ = 1, a.count do
       spawn_queue[#spawn_queue + 1] = { entry = a.team == 1 and 32 or 0, troop = a.troop, team = a.team, owner = a.owner }
     end
@@ -469,13 +469,59 @@ local function enqueue_armies(st)
   status("army queue " .. tostring(#spawn_queue))
 end
 
+-- An ally may join a battle that has begun (helpers.txt, from the battle
+-- daemon). He is let in at once; his soldiers come when he is here.
+local helpers = {}      -- slot -> {rows}
+local function read_helpers(st)
+  local ok, f = pcall(io.open, "helpers.txt", "r")
+  if not ok or not f then
+    return
+  end
+  local text = f:read("*a") or ""
+  f:close()
+  pcall(os.remove, "helpers.txt")
+  for slot, team, name in text:gmatch("human=(%d+),(%d+),(%w+)") do
+    slot = tonumber(slot)
+    if not st.humans[slot] then
+      st.humans[slot] = { slot = slot, team = tonumber(team), name = name }
+      helpers[slot] = {}
+      status("helper " .. name .. " slot=" .. slot .. " may join team " .. team)
+    end
+  end
+  for owner, team, troop, n in text:gmatch("army=(%d+),(%d+),(%d+),(%d+)") do
+    local rows = helpers[tonumber(owner)]
+    if rows then
+      rows[#rows + 1] = { owner = tonumber(owner), team = tonumber(team), troop = tonumber(troop), count = tonumber(n) }
+    end
+  end
+  slot_of = {}      -- somebody who came before this file was read is known now
+  kicked = {}
+end
+
+local function bring_helpers(st)
+  if not army_done or result_written then
+    return
+  end
+  for slot, rows in pairs(helpers) do
+    if pid_of[slot] then
+      helpers[slot] = nil
+      for _, a in ipairs(rows) do
+        st.armies[#st.armies + 1] = a
+      end
+      status("helper slot=" .. slot .. " is here, his army comes")
+      army_done = false
+      enqueue_armies(rows)
+      return
+    end
+  end
+end
+
 -- Fate of every counted agent by id (12.12.2026): the engine takes corpses
 -- out of the agent list after a while, so an instant count lost them (test:
 -- A 29 alive + 19 dead of 60, the dead count then fell 19 -> 16). An agent
 -- is "killed" or "wounded" the first time it is seen down; one that was
 -- alive and is gone without being seen down counts as killed (logged as
--- vanished). The battle spawns no agents after the armies, so ids are not
--- reused.
+-- vanished). Only a helper's army comes later: its numbers may be used ones.
 local fate = {}
 local vanished_n = 0
 -- Each agent belongs to one army row: the group it was spawned with names the
@@ -505,6 +551,11 @@ local function count_team_humans(st)
     end
     seen[agent] = true
     local f = fate[agent]
+    if f and f.st ~= "alive" and cf("agent_is_alive", agent) then
+      -- A helper's soldier with the number of one who fell and was cleared away.
+      fate["fell " .. agent .. " " .. tick_n] = f
+      f = nil
+    end
     if not f then
       f = { team = lhs("agent_get_team", agent), trp = lhs("agent_get_troop_id", agent), st = "alive" }
       f.group = lhs("agent_get_group", agent) or -1
@@ -784,6 +835,7 @@ local function check_reload()
   gear_ticks = {}
   kicked = {}
   fate, vanished_n = {}, 0
+  helpers = {}
   status("battle reload — new campaign_state")
   load_state()
 end
@@ -795,6 +847,7 @@ local function dedicated_tick()
   check_reload()
   tick_n = tick_n + 1
   local st = load_state()
+  read_helpers(st)
   local humans = active_humans()
   if tick_n == 1 or tick_n % 10 == 0 then
     local bits = { "ded tick n=" .. tick_n, "humans=" .. tostring(#humans) }
@@ -851,6 +904,7 @@ local function dedicated_tick()
       gear_ticks[id] = nil      -- the next player with this id starts afresh
     end
   end
+  bring_helpers(st)
   -- Per side: how many players it should have, and how many are here.
   local want_n, here_n = { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }
   for slot, h in pairs(st.humans) do
@@ -867,7 +921,7 @@ local function dedicated_tick()
     local all_in = here_n[0] == want_n[0] and here_n[1] == want_n[1]
     if #spawn_queue > 0 or (sides_in and (all_in or tick_n - first_ready >= JOIN_WAIT_TICKS)) then
       if #spawn_queue == 0 then
-        enqueue_armies(st)
+        enqueue_armies(st.armies)
         score_base = { [0] = lhs("team_get_score", 0) or 0, [1] = lhs("team_get_score", 1) or 0 }
       end
       flush_visitors(8)

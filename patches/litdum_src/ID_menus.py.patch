@@ -1,8 +1,8 @@
 diff --git a/ID_menus.py b/ID_menus.py
-index 3e70c86..5b48cc1 100644
+index 3e70c86..120712b 100644
 --- a/ID_menus.py
 +++ b/ID_menus.py
-@@ -274,3 +274,13 @@ menu_litdum_start_map_conversation = 272
+@@ -274,3 +274,14 @@ menu_litdum_start_map_conversation = 272
  menu_start_game_recruitment_type = 273
  menu_recruit_women = 274
  menu_custom_banner = 275
@@ -15,4 +15,5 @@ index 3e70c86..5b48cc1 100644
 +menu_remote_player_in_battle = 282
 +menu_remote_player_fight_ready = 283
 +menu_remote_player_debug = 284
-+menu_remote_player_help_invite = 285
++menu_remote_player_offer = 285
++menu_remote_player_help_invite = 286

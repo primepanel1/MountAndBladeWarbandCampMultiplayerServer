@@ -101,6 +101,15 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
 This is young code that nobody outside the project has reviewed. For a server on the internet, invite only people you
 trust.
 
+## Playing together
+
+- **Enter** on the map opens the chat. Click the name above the text box to write to one player only.
+- **Riding to another player** opens a menu: trade, send a message, offer an alliance, or challenge to battle.
+- **Trade**: both see what they give and get (money, items from the bag, healthy soldiers) and both must agree. Every change
+  takes the agreements back. The server swaps both sides in one step, so a lost connection neither loses nor doubles anything.
+- **Allies** are green on the map and cannot attack each other. They can ride into each other's battles, even after the
+  start. After breaking an alliance, neither can attack for one game day.
+
 ## Development loop
 
 | You changed | Then run |
@@ -124,7 +133,7 @@ Close the server and the games before running these.
 | Folder | Purpose |
 |---|---|
 | `CampaignMP_Phase_Lityum\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
-| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`) |
+| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`) |
 | `CampaignMP_Phase8\`, `CampaignMP_Phase10\`, `CampaignMP_Phase11\` | Battle runtime, town/castle scenes, scene server manager |
 | `CampaignMP_PausePoC\`, `CampaignMP_WSE2_PoC\` | Helpers and early experiments |
 | `LAUNCHER_PRIME\` | Game launcher (PyQt5) |

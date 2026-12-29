@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from protocol import letter
+
 FILE_NAME = "battle.json"
 IDLE, CHALLENGED, GATHERING, ACCEPTED = "idle", "challenged", "gathering", "accepted"
 NPC_OWNER = -1
@@ -57,6 +59,16 @@ def save(cache: Path, fight: dict) -> None:
     tmp = cache / (FILE_NAME + ".tmp")
     tmp.write_text(json.dumps(fight), encoding="utf-8")
     tmp.replace(cache / FILE_NAME)
+
+
+def save_helper(cache: Path, fight: dict, slot: int, army: Stacks) -> None:
+    """A player who joins team 0 of a battle that has begun. The battle daemon
+    hands this over to the battle server (start_battle_daemon.py)."""
+    path = cache / ("helper_%d_%d.txt" % (fight["battle_id"], slot))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("human=%d,0,Player%s\n" % (slot, letter(slot).upper())
+                   + "".join("army=%d,0,%d,%d\n" % (slot, t, n) for t, n in army), encoding="ascii")
+    tmp.replace(path)
 
 
 def load(cache: Path) -> dict | None:
@@ -124,7 +136,9 @@ def pve_outcome(fight: dict, text: str) -> dict:
     npc = res["armies"].get(NPC_OWNER, {})
     dead = [(t, r[1]) for t, r in npc.items() if r[1] > 0]
     wounded = [(t, r[2]) for t, r in npc.items() if r[2] > 0]
-    weights = {int(s): count(fight["armies"].get(str(s), [])) for s in fight["sides"][0]}
+    # Who wanted to help but came when it was over has no part in it.
+    missed = [s for s in fight.get("late", []) if int(s) not in res["armies"]]
+    weights = {int(s): count(fight["armies"].get(str(s), [])) for s in fight["sides"][0] if s not in missed}
     total = sum(weights.values()) or 1
     dead_of, wounded_of = split(dead, weights), split(wounded, weights)
     return {

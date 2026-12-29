@@ -7,6 +7,8 @@
     py -3 tools/smoke_test.py --duel       only the duel (~4 min)
     py -3 tools/smoke_test.py --lord       both beat a lord: one is captured, one escapes (~5 min)
     py -3 tools/smoke_test.py --town       player A visits a town (~3 min)
+    py -3 tools/smoke_test.py --social     chat, alliance, two trades (one with the line cut), an ally
+                                           joins a running battle (~7 min)
     py -3 tools/smoke_test.py --players 3  a third game, needs client_c\\ (setup_dev.py --clients 3)
     py -3 tools/smoke_test.py --players 3 --two    two battles at the same time (~6 min)
     py -3 tools/smoke_test.py --installed D:\\WoR   test installations made with the setup file:
@@ -261,7 +263,8 @@ def fight_together() -> None:
     say("armies given, waiting for the server to store them")
     time.sleep(14)
     parties = [ln.split() for ln in cmd(lua_dir(0), "near").splitlines() if ln.startswith("Q")]
-    target = next((p for p in parties if 8 <= int(p[6]) <= 30), None)
+    # The smallest: after a defeat both players sit in the captivity menu, where their map stands still.
+    target = min((p for p in parties if 8 <= int(p[6]) <= 30), key=lambda p: int(p[6]), default=None)
     if not target:
         raise RuntimeError("no small party near player A: %s" % parties)
     say("player A attacks party %s with %s soldiers" % (target[2], target[6]))
@@ -388,6 +391,137 @@ def cheat() -> None:
     if count(refused, "CHECK slot 0 reject") != seen or saved_gold(0) != before:
         raise RuntimeError("player A's game was not put back (gold %d, was %d)" % (saved_gold(0), before))
     say("ok    player A has his old %d gold again" % before)
+
+
+def saved_states() -> list:
+    db = sqlite3.connect(os.environ["WOR_DB"], timeout=10)
+    rows = db.execute("SELECT state FROM players WHERE slot IN (0, 1) ORDER BY slot").fetchall()
+    db.close()
+    return [r[0] for r in rows]
+
+
+def goods(state: str) -> tuple:
+    """Gold, soldiers and items of a player's state, without the wounded, the slots
+    and the food (itm_smoked_fish to itm_butter): the party eats while the map runs."""
+    f = state.split("|")
+    return (int(f[2]), sorted(s.rsplit(":", 1)[0] for s in f[3].split("/")),
+            sorted(i.split(":", 1)[1] for i in f[4].split("/") if ":" in i and not 110 <= int(i.split(":")[1]) < 125))
+
+
+def in_game(slot: int) -> str:
+    return re.search(r"^state (.*)$", cmd(lua_dir(slot), "trade|show"), re.M).group(1)
+
+
+def chat() -> None:
+    cmd(lua_dir(0), "chat|*|hello everybody")
+    cmd(lua_dir(1), "chat|0|only for you")
+    wait(lambda _st: all("SmokeA: hello everybody" in cmd(lua_dir(s), "chatlog") for s in (0, 1))
+         and "SmokeB to you: only for you" in cmd(lua_dir(0), "chatlog"), 15, "chat to everybody and to one player")
+
+
+def answer(slot: int, yes: bool = True) -> None:
+    wait(lambda _st: "g_rp_offer_open = 2" in cmd(lua_dir(slot), "gv|g_rp_offer_open"), 15,
+         NAMES[slot] + " is asked in a menu")
+    cmd(lua_dir(slot), "offer|%d" % (1 if yes else 2))
+
+
+def become_allies() -> None:
+    cmd(lua_dir(0), "social|3|1")
+    answer(1)
+    seen = lambda s: cmd(lua_dir(s), "allies")            # noqa: E731
+    before = seen(0)
+    wait(lambda _st: all("code=3" in seen(s) for s in (0, 1)), 15, "player A and B are allies")
+    time.sleep(2)
+    say("      " + seen(0).splitlines()[0] + "  (was: " + before.splitlines()[0] + ")")
+    cmd(lua_dir(0), "gv|g_rp_duel_target|2")
+    cmd(lua_dir(0), "gv|g_rp_duel_action|1")
+    cmd(lua_dir(0), "script|remote_player_poll_duel|")
+    time.sleep(4)
+    if battle_status()["fight_state"] != "idle":
+        raise RuntimeError("an ally could be attacked")
+    say("ok    an ally cannot be attacked")
+
+
+def swap(cut: bool) -> None:
+    """A gives gold, recruits and a sword for B's gold. With cut, A's
+    connection is gone at the moment the server makes the swap."""
+    cmd(lua_dir(0), "social|1|1")
+    answer(1)
+    show = lambda s: cmd(lua_dir(s), "trade|show")         # noqa: E731
+    wait(lambda _st: all("window=true" in show(s) for s in (0, 1)), 20, "both see the trade window")
+    before = [in_game(s) for s in (0, 1)]
+    sword = re.search(r"(\d+):625:", before[0].split("|")[4]).group(1)
+    for line in ("trade|gold|70", "trade|men|%d,4" % RECRUIT, "trade|item|" + sword):
+        cmd(lua_dir(0), line)
+    cmd(lua_dir(1), "trade|gold|30")
+    wait(lambda _st: "view rev=" in show(1) and re.search(r"mine=30\|-\|- his=70\|%s:625:\S+\|%d:4" % (sword, RECRUIT), show(1)),
+         15, "player B sees what he gets")
+    cmd(lua_dir(0), "trade|agree")
+    wait(lambda _st: "ok=false/true" in show(1), 15, "player B sees that A agreed")
+    if cut:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(next(p for n, p in reversed(procs) if n == "net link 0").pid)],
+                       capture_output=True, creationflags=NO_WINDOW)
+        say("cut player A's connection")
+    number = saved_states()[1].split("|")[10]
+    cmd(lua_dir(1), "trade|agree")
+    wait(lambda _st: saved_states()[1].split("|")[10] != number, 15, "the server makes the swap")
+    after = saved_states()
+    if cut:
+        if goods(in_game(0)) != goods(before[0]):
+            raise RuntimeError("player A's game cannot know of the swap yet")
+        spawn("net link 0", SLOTS[0], LIT + "/start_net_link.py")
+    wait(lambda _st: all(in_game(s).split("|")[10] == after[s].split("|")[10] for s in (0, 1)), 40,
+         "both games have taken it over")
+    now = [in_game(s) for s in (0, 1)]
+    for s in (0, 1):
+        say("      %s: gold %s -> %s, army %s -> %s" % (NAMES[s], *(v for k in (2, 3) for v in (
+            before[s].split("|")[k], now[s].split("|")[k]))))
+        if goods(now[s]) != goods(after[s]):
+            raise RuntimeError("%s has %s, the server %s" % (NAMES[s], goods(now[s]), goods(after[s])))
+    total = [(sum(int(x.split("|")[2]) for x in both), sum(int(n) for x in both for n in re.findall(
+        r"\d+:(\d+):\d+", x.split("|")[3])), sorted(i for x in both for i in goods(x)[2])) for both in (before, now)]
+    if total[0] != total[1] or goods(now[0])[0] != goods(before[0])[0] - 40:
+        raise RuntimeError("goods were lost or doubled: %s, before %s" % (total[1], total[0]))
+    say("ok    nothing is lost or doubled")
+
+
+def ally_joins_late() -> None:
+    """A fights alone at first: B does not answer, then joins the running battle."""
+    before = {s: army(s) for s in (0, 1)}
+    parties = [ln.split() for ln in cmd(lua_dir(0), "near").splitlines() if ln.startswith("Q")]
+    target = min((p for p in parties if 5 <= int(p[6]) <= 40), key=lambda p: int(p[6]), default=None)
+    if not target:
+        raise RuntimeError("no small party near player A: %s" % parties)
+    cmd(lua_dir(0), "pve|%s|1" % target[2])
+    wait(lambda _st: battle_status()["fight_state"] == "gathering", 20, "player A attacks party %s, B is asked" % target[2])
+    time.sleep(2)
+    cmd(lua_dir(1), "help|2")
+    wait(lambda _st: battle_status()["state"] == "running", 40, "the battle begins without B")
+    if battle_status()["participants"] != [0]:
+        raise RuntimeError("player B is in it already")
+    cmd(lua_dir(1), "social|6|0")
+    wait(lambda _st: battle_status()["participants"] == [0, 1], 10, "player B joins his ally's battle")
+    log = GAME / SLOTS[HOST] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
+    wait(lambda _st: "is here, his army comes" in log.read_text(encoding="utf-8", errors="replace"), 90,
+         "his soldiers come onto the field")
+    run_battle(before)
+    if not any(owner == 1 for owner, _troop in result_rows()):
+        raise RuntimeError("player B's soldiers are not in the result")
+
+
+def social() -> None:
+    cmd(lua_dir(0), "op|party_add_members|0,%d,30" % RECRUIT)
+    cmd(lua_dir(1), "op|party_add_members|0,%d,20" % RECRUIT)
+    cmd(lua_dir(0), "op|troop_add_item|0,625,0")
+    cmd(lua_dir(0), "op|troop_add_item|0,625,0")
+    cmd(lua_dir(1), "op|troop_add_item|0,119,0")       # grain
+    time.sleep(14)
+    chat()
+    become_allies()
+    swap(cut=False)
+    swap(cut=True)
+    time.sleep(12)
+    ally_joins_late()
 
 
 def town() -> None:
@@ -551,7 +685,7 @@ def two_battles() -> None:
         raise RuntimeError("armies %s, expected %s" % ({s: army(s) for s in want}, want)) from None
 
 
-def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool) -> None:
+def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool, talk: bool) -> None:
     say("starting the server")
     spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -582,7 +716,7 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
     cheat()
     if visit:
         town()
-    if battle or lord or fight or two:
+    if battle or lord or fight or two or talk:
         battle_helpers()
     if lord:
         used: set = set()
@@ -590,10 +724,16 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
             capture_lord(escapes, used)
     if battle:
         fight_together()
+    if battle and any("Battle lost" in (lua_dir(s) / "poc_status.txt").read_text(encoding="utf-8", errors="replace")
+                      for s in (0, 1)):
+        raise RuntimeError("the players lost the battle and are captives now: no duel possible, run it again")
     if battle or fight:
         duel()
     if two:
         two_battles()
+    if talk:
+        time.sleep(25 if battle or lord or fight or two else 0)     # no trade right after a battle
+        social()
     say("ok    all keep reporting (world hour %s -> %s)" % (first["world_hours"], last["world_hours"]))
 
 
@@ -625,6 +765,7 @@ def main() -> int:
     ap.add_argument("--town", action="store_true")
     ap.add_argument("--players", type=int, choices=(2, 3), default=2)
     ap.add_argument("--two", action="store_true")
+    ap.add_argument("--social", action="store_true")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--installed", type=Path)
     args = ap.parse_args()
@@ -656,7 +797,7 @@ def main() -> int:
     began = time.time()
     error = ""
     try:
-        play(args.watch, args.battle, args.lord, args.town, args.duel, args.two)
+        play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social)
     except (RuntimeError, KeyError) as exc:
         error = str(exc) or "failed"
     except KeyboardInterrupt:

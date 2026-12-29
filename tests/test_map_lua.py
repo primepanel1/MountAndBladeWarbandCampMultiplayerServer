@@ -130,3 +130,72 @@ def test_help_request_names_who_asks(world):
     world.link("ME|1|Me", "EV|e2|HELP|wait|7|2|20|Anna, Boris")
     world.frame(60)
     assert "Anna, Boris" in world.said()[-1] and "20 seconds" in world.said()[-1]
+
+
+# ---- chat, alliances, trade ----
+def sent(w, kind):
+    return [ln.split("|", 3)[3] for ln in w.out() if ln.startswith("EV|") and ln.split("|")[2] == kind]
+
+
+def test_chat_lines_reach_the_log(world):
+    world.link("ME|0|Me", line(1, (5000, 0)), "EV|e1|CHAT|all|1|Name1|hello you", "EV|e2|CHAT|pm|1|Name1|psst")
+    world.frame(60)
+    assert world.said()[-2:] == ["Name1: hello you", "Name1 to you: psst"]
+
+
+def test_an_ally_is_marked_on_his_party_and_unmarked_again(world):
+    world.link("ME|0|Me", line(1, (5000, 0)), line(2, (9000, 0)), "EV|e1|ALLY|1:3:0")
+    for _ in range(10):
+        world.frame()
+    world.link("ME|0|Me", line(1, (5100, 0)), line(2, (9100, 0)))
+    for _ in range(10):
+        world.frame()
+    assert world.party(1).slots[1012] == 3 and not world.party(2).slots[1012]
+    world.link("ME|0|Me", line(1, (5200, 0)), "EV|e2|ALLY|1:4:24")
+    for _ in range(10):
+        world.frame()
+    world.link("ME|0|Me", line(1, (5300, 0)))
+    for _ in range(10):
+        world.frame()
+    assert world.party(1).slots[1012] == 4
+
+
+@pytest.mark.parametrize("answer,word", [(1, "yes"), (2, "no")])
+def test_offers_are_asked_one_after_the_other(world, answer, word):
+    world.link("ME|0|Me", line(1, (5000, 0)), line(2, (9000, 0)), "EV|e1|TRD|ask|77|1|60|Name1", "EV|e2|ALLY|2:2:0")
+    world.frame(60)
+    world.frame(60)
+    g = world.G
+    assert (g.g_rp_offer_open, g.g_rp_offer_kind, g.g_rp_offer_player) == (1, 1, 2)
+    g.g_rp_offer_open, g.g_rp_offer_answer = 0, answer       # the menu
+    for _ in range(4):
+        world.frame(60)
+    assert sent(world, "TRD") == [word + "|77"]
+    assert (g.g_rp_offer_open, g.g_rp_offer_kind, g.g_rp_offer_player) == (1, 2, 3)
+    g.g_rp_offer_open, g.g_rp_offer_answer = 0, answer
+    for _ in range(4):
+        world.frame(60)
+    assert sent(world, "ALLY") == [word + "|2"]
+
+
+def test_an_offer_that_ends_closes_its_menu(world):
+    world.link("ME|0|Me", line(1, (5000, 0)), "EV|e1|TRD|ask|77|1|60|Name1")
+    world.frame(60)
+    world.frame(60)
+    world.G.g_rp_offer_open = 2
+    world.link("ME|0|Me", "EV|e2|TRD|end|77|Nobody answered the trade offer.")
+    world.frame(60)
+    assert world.G.g_rp_offer_open == 0 and "Nobody answered" in world.said()[-1]
+
+
+@pytest.mark.parametrize("action,want", [(1, ("TRD", "ask|1")), (3, ("ALLY", "ask|1")), (4, ("ALLY", "no|1")),
+                                         (5, ("ALLY", "break|1")), (6, ("JOIN", "1"))])
+def test_what_the_menu_says_goes_to_the_server(world, action, want):
+    world.link("ME|0|Me", line(1, (5000, 0)), line(2, (9000, 0)))
+    for _ in range(10):
+        world.frame()
+    world.G.g_rp_social_party = [i for i, p in world.W.parties.items() if i > 0 and p.slots[1010] == 2][0]
+    world.G.g_rp_social_action = action
+    for _ in range(10):
+        world.frame()
+    assert sent(world, want[0]) == [want[1]] and world.G.g_rp_social_action == 0

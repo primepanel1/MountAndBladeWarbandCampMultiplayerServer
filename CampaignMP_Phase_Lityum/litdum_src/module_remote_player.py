@@ -85,6 +85,16 @@ remote_player_scripts = [
      (assign, "$g_rp_challenger", 0),
      (assign, "$g_rp_help_player", 0),
      (assign, "$g_rp_name_of", 0),
+     # What the player chose about another one (menu -> Lua): 1 trade,
+     # 2 message, 3 offer or accept an alliance, 4 decline it or take it
+     # back, 5 break it, 6 join his battle.
+     (assign, "$g_rp_social_action", 0),
+     (assign, "$g_rp_social_party", -1),
+     # A question from another player (Lua -> menu): kind 1 trade, 2 alliance.
+     (assign, "$g_rp_offer_open", 0),
+     (assign, "$g_rp_offer_kind", 0),
+     (assign, "$g_rp_offer_player", 0),
+     (assign, "$g_rp_offer_answer", 0),
      (assign, "$g_rp_npc_rep", 0),
      # Inputs that Lua writes before calling the npc_* scripts. They must be
      # assigned somewhere in the module: a global that is only ever read gets
@@ -149,6 +159,7 @@ remote_player_scripts = [
      (assign, "$g_remote_player_last_ack_b", 0),
      (try_for_range, ":faction_no", "fac_no_faction", "fac_remote_player"),
        (set_relation, "fac_remote_player", ":faction_no", 100),
+       (set_relation, "fac_rp_ally", ":faction_no", 100),
      (try_end),
      (display_log_message, "str_rp_log_init", rp_msg_color),
    ]),
@@ -377,6 +388,13 @@ remote_player_scripts = [
      (try_end),
      (store_add, ":flag", "icon_banner_01", ":n"),
      (party_set_banner_icon, "$g_rp_other_party", ":flag"),
+     # An ally has his own colour.
+     (try_begin),
+       (party_slot_eq, "$g_rp_other_party", slot_party_rp_ally, rp_ally_allied),
+       (party_set_faction, "$g_rp_other_party", "fac_rp_ally"),
+     (else_try),
+       (party_set_faction, "$g_rp_other_party", "fac_remote_player"),
+     (try_end),
    ]),
 
   # The party that stands for player $g_rp_other_no; a second one is removed.
@@ -780,6 +798,7 @@ remote_player_scripts = [
        (assign, "$g_rp_battle_marker", reg0),
        (party_set_faction, "$g_rp_battle_marker", "fac_rp_battle"),
        (set_relation, "fac_rp_battle", "fac_remote_player", -100),
+       (set_relation, "fac_rp_battle", "fac_rp_ally", -100),
        (set_relation, "fac_rp_battle", "fac_player_faction", 0),
        (set_relation, "fac_rp_battle", "fac_player_supporters_faction", 0),
        (party_set_slot, "$g_rp_battle_marker", slot_party_name_tagged, 1),
@@ -1026,6 +1045,9 @@ remote_player_scripts = [
          (eq, "$g_rp_other_state", rp_presence_battle),
          (party_set_extra_text, "$g_rp_other_party", "@(in battle)"),
        (else_try),
+         (party_slot_eq, "$g_rp_other_party", slot_party_rp_ally, rp_ally_allied),
+         (party_set_extra_text, "$g_rp_other_party", "@(Ally)"),
+       (else_try),
          (party_set_extra_text, "$g_rp_other_party", "str_rp_tag_player"),
        (try_end),
      (try_end),
@@ -1270,6 +1292,11 @@ remote_player_simple_triggers = [
        (eq, "$g_rp_help_open", 1),
        (assign, "$g_rp_help_open", 2),
        (jump_to_menu, "mnu_remote_player_help_invite"),
+     (else_try),
+       (eq, "$g_rp_offer_open", 1),
+       (eq, "$g_rp_help_open", 0),
+       (assign, "$g_rp_offer_open", 2),
+       (jump_to_menu, "mnu_remote_player_offer"),
      (try_end),
    ]),
 
@@ -1300,28 +1327,82 @@ remote_player_simple_triggers = [
 remote_player_menus = [
 
   ("remote_player_encounter", 0,
-   "You have encountered another player: {s1}.^Challenge to Battle sends a request. If they Accept, the battle starts.",
+   "You have encountered another player: {s1}.{s2}",
    "none",
    [
      (str_store_party_name, s1, "$g_encountered_party"),
      (party_get_slot, "$g_rp_duel_target", "$g_encountered_party", slot_party_rp_player),
-     # Notify the other client immediately — sitting on this menu freezes our
-     # simple triggers, so without an upfront duel POST they never see invite UI.
-     (assign, "$g_rp_duel_action", 1),
-     (assign, "$g_rp_need_duel_upload", 1),
      (assign, "$g_rp_fight_ui", 0),
-     (call_script, "script_remote_player_poll_duel"),
+     (str_clear, s2),
+     (try_begin),
+       (party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_allied),
+       (str_store_string, s2, "@^You are allies."),
+     (else_try),
+       (party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_asked),
+       (str_store_string, s2, "@^{s1} offers you an alliance."),
+     (else_try),
+       (party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_offered),
+       (str_store_string, s2, "@^You offered an alliance and wait for the answer."),
+     (try_end),
    ],
    [
-     ("rp_enc_fight", [], "Challenge to Battle",
+     ("rp_enc_trade", [], "Trade.",
+      [
+        (assign, "$g_rp_social_action", 1),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+     ("rp_enc_message", [], "Send a message.",
+      [
+        (assign, "$g_rp_social_action", 2),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+     ("rp_enc_ally", [(neg|party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_offered), (neg|party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_asked), (neg|party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_allied)], "Offer an alliance.",
+      [
+        (assign, "$g_rp_social_action", 3),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+     ("rp_enc_ally_yes", [(party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_asked)], "Accept the alliance.",
+      [
+        (assign, "$g_rp_social_action", 3),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+     ("rp_enc_ally_no", [(party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_asked)], "Decline the alliance.",
+      [
+        (assign, "$g_rp_social_action", 4),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+     ("rp_enc_ally_back", [(party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_offered)], "Take the alliance offer back.",
+      [
+        (assign, "$g_rp_social_action", 4),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+     ("rp_enc_ally_break", [(party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_allied)], "Break the alliance.",
+      [
+        (assign, "$g_rp_social_action", 5),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+     ("rp_enc_fight", [(neg|party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_allied)], "Challenge to battle.",
       [
         (assign, "$g_rp_duel_action", 1),
         (assign, "$g_rp_need_duel_upload", 1),
         (assign, "$g_rp_fight_ui", 0),
         (assign, "$g_rp_lua_armed", 0),
-        # Send here instead of waiting for the poll loop: the jump below parks the
-        # player in a menu, where game time stops and simple triggers stop with it,
-        # so a queued-only challenge is never uploaded at all.
+        # Send here instead of waiting for the poll loop: a menu stops the
+        # simple triggers, so a challenge that is only queued would not go out.
         (call_script, "script_remote_player_poll_duel"),
         (display_log_message, "str_rp_log_fight_sent", rp_msg_color),
         (leave_encounter),
@@ -1330,9 +1411,6 @@ remote_player_menus = [
       ]),
      ("rp_enc_leave", [], "Leave.",
       [
-        (assign, "$g_rp_duel_action", 3),
-        (assign, "$g_rp_need_duel_upload", 1),
-        (call_script, "script_remote_player_poll_duel"),
         (leave_encounter),
         (change_screen_return),
       ]),
@@ -1413,6 +1491,14 @@ remote_player_menus = [
      (try_end),
    ],
    [
+     ("rp_inbattle_join", [(party_slot_eq, "$g_encountered_party", slot_party_rp_ally, rp_ally_allied)],
+      "Join the battle on your ally's side.",
+      [
+        (assign, "$g_rp_social_action", 6),
+        (assign, "$g_rp_social_party", "$g_encountered_party"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
      ("rp_inbattle_leave", [], "Leave.",
       [
         (leave_encounter),
@@ -1503,6 +1589,36 @@ remote_player_menus = [
      ("rp_dbg_back", [], "Back to camp.",
       [
         (jump_to_menu, "mnu_camp"),
+      ]),
+   ]),
+
+  # Another player offers a trade or an alliance. The Lua sends the answer and
+  # closes this menu when the offer ends.
+  ("remote_player_offer", 0,
+   "{s1} {s2}",
+   "none",
+   [
+     (assign, "$g_rp_name_of", "$g_rp_offer_player"),
+     (call_script, "script_remote_player_store_name"),
+     (try_begin),
+       (eq, "$g_rp_offer_kind", 1),
+       (str_store_string, s2, "@wants to trade with you."),
+     (else_try),
+       (str_store_string, s2, "@offers you an alliance.^Allies see each other in their own colour, can join each other's battles and cannot attack each other. After an alliance ends, neither can attack for one game day."),
+     (try_end),
+   ],
+   [
+     ("rp_offer_yes", [], "Accept.",
+      [
+        (assign, "$g_rp_offer_open", 0),
+        (assign, "$g_rp_offer_answer", 1),
+        (change_screen_return),
+      ]),
+     ("rp_offer_no", [], "Decline.",
+      [
+        (assign, "$g_rp_offer_open", 0),
+        (assign, "$g_rp_offer_answer", 2),
+        (change_screen_return),
       ]),
    ]),
 
