@@ -91,7 +91,10 @@ def main() -> int:
         src = WARBAND / name
         if src.is_file():
             copy_file(src, RT / name)
-    copy_file(POC / "Native.txt", RT / "Native.txt")
+    sys.path.append(str(WARBAND / "CampaignMP_Phase7"))
+    from server_passwords import fill
+
+    (RT / "Native.txt").write_text(fill((POC / "Native.txt").read_text(encoding="utf-8")), encoding="utf-8")
     shutil.copy2(RT / "mb_warband_wse2.exe", RT / "mb_warband_wse2_a.exe")
     shutil.copy2(RT / "mb_warband_wse2.exe", RT / "mb_warband_wse2_b.exe")
 

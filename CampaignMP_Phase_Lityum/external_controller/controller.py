@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Litdum A/B HTTP controller. Reuses Phase 7 protocol, does not edit Phase 7 sources.
 
-Patches LitdumSrcA/B poll URLs. Accept runs CampaignMP_Phase_Lityum/join_battle.py
+Accept runs CampaignMP_Phase_Lityum/join_battle.py
 then LitdumBattle (A7+B7 Native Phase 8 stays).
 """
 from __future__ import annotations
@@ -80,6 +80,7 @@ def schedule_battle_relaunch() -> None:
         else:
             p7c.log_ok("LitdumBattle finished, campaign restored")
         try:
+            p7c.note_battle_losses()
             pve_done()
         except Exception as exc:  # the next battle must still be able to start
             p7c.log_err("PvE result failed: %r" % exc)

@@ -1,5 +1,6 @@
 """Ana pencere — katmanları bir araya getirir."""
 
+import sys
 from datetime import datetime
 
 from PyQt5.QtCore import QPropertyAnimation, QEasingCurve, Qt, QTimer
@@ -30,7 +31,7 @@ from mount_launcher.services.pause_poc import restore_shared_boot_art
 from mount_launcher.services.language import apply_language, language_label
 from mount_launcher.services.app_icon import load_qicon
 from mount_launcher.services.save import sync_profile_from_save
-from mount_launcher.services.server_sync import sync_runtime_configs
+from mount_launcher.services.server_sync import LIT_DIR, sync_runtime_configs
 from mount_launcher.views import (
     LoadingOverlay,
     MainMenuOverlay,
@@ -235,6 +236,29 @@ class MedievalLauncher(QMainWindow):
             note += " (sunucu dosyası yazılamadı)"
         self.status_label.setText(note)
 
+    def _log_in(self) -> bool:
+        """The server's login window, unless the remembered session still works."""
+        if str(LIT_DIR) not in sys.path:
+            sys.path.insert(0, str(LIT_DIR))
+        from login_dialog import ensure_login
+
+        who = ensure_login(self)
+        if who is None:
+            self.status_label.setText("Giriş yapılmadı")
+            return False
+        self.cfg = load_config()      # the login wrote the server and the character
+        self.status_label.setText("Giriş yapıldı · %s" % who["name"])
+        return True
+
+    def _log_out(self) -> None:
+        if str(LIT_DIR) not in sys.path:
+            sys.path.insert(0, str(LIT_DIR))
+        import server_access
+
+        server_access.forget_session()
+        self.status_label.setText("Oturum kapandı")
+        QMessageBox.information(self, "Oturum", "Oturum kapandı. Bir sonraki açılışta giriş ekranı gelir.")
+
     def _launch_warband(self) -> None:
         if self._warband_worker and self._warband_worker.isRunning():
             return
@@ -244,6 +268,9 @@ class MedievalLauncher(QMainWindow):
             return
         sheet = getattr(self.profile_hub, "character_sheet", None)
         if sheet is not None and not sheet.save_for_launch():
+            return
+
+        if self.cfg.get("client_mode") and not self._log_in():
             return
 
         self.profile_hub.btn_battle.setEnabled(False)

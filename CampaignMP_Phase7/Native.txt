@@ -1,4 +1,4 @@
-set_pass_admin pocadmin
+set_pass_admin __ADMIN_PASS__
 set_server_name WSE2_PoC_Battle
 set_welcome_message Phase 7 Team Deathmatch
 set_mission multiplayer_tdm

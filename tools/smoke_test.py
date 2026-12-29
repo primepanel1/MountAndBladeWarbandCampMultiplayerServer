@@ -4,12 +4,15 @@
     py -3 tools/smoke_test.py              needs server\\, client_a\\ and client_b\\
     py -3 tools/smoke_test.py --watch 60   watch the running game longer
     py -3 tools/smoke_test.py --battle     also a joint battle against bandits, then a duel (~8 min)
+    py -3 tools/smoke_test.py --duel       only the duel (~4 min)
     py -3 tools/smoke_test.py --lord       both beat a lord: one is captured, one escapes (~5 min)
+    py -3 tools/smoke_test.py --town       player A visits a town (~3 min)
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
 Do not use mouse or keyboard while the games open: the start clicks need the
-window in front. The world save and the player profiles are put back afterwards.
+window in front. It plays on a copy of the server's database, with two accounts
+made for the test; the player profiles are put back afterwards.
 """
 from __future__ import annotations
 
@@ -17,6 +20,9 @@ import argparse
 import json
 import os
 import re
+import secrets
+import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -26,7 +32,8 @@ from pathlib import Path
 DEV = Path(__file__).resolve().parent.parent
 GAME = DEV.parent
 LIT = "CampaignMP_Phase_Lityum"
-RT = "CampaignMP_Phase7/runtime"
+P7 = "CampaignMP_Phase7"
+RT = P7 + "/runtime"
 BATTLE_RT = "CampaignMP_Phase8/runtime"
 RECRUIT = 46      # Swadian recruit
 LORDS = range(261, 381)
@@ -42,10 +49,37 @@ def say(msg: str) -> None:
     print(time.strftime("%H:%M:%S ") + msg, flush=True)
 
 
+def test_accounts() -> list[str]:
+    """A copy of the world with two test players. Their session keys."""
+    sys.path.insert(0, str(GAME / "server" / P7 / "external_controller"))
+    import store
+
+    live_db = GAME / "server" / P7 / "wor.db"
+    for old in LOGS.glob("test.db*"):
+        old.unlink()
+    path = LOGS / "test.db"
+    if live_db.is_file():
+        src, dst = sqlite3.connect(live_db.as_uri() + "?mode=ro", uri=True), sqlite3.connect(path)
+        src.backup(dst)
+        src.close()
+        dst.close()
+    os.environ["WOR_DB"] = str(path)       # without a database the server takes world_state.json over
+    db = store.Store(path)
+    for acc in db.accounts():
+        db.remove(acc["name"])
+    keys = [db.new_session(db.register(name, secrets.token_urlsafe(12), db.new_invite())["id"], remember=False)
+            for name in ("SmokeA", "SmokeB")]
+    db.close()
+    return keys
+
+
 def spawn(name: str, bundle: str, script: str, *args: str) -> None:
     path = GAME / bundle / script
     log = LOGS / ("%s.log" % name.replace(" ", "_"))
     env = dict(os.environ, WOR_EMBEDDED="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    if bundle.startswith("client"):
+        env.pop("WOR_DB", None)
+        env["WOR_SESSION_TOKEN"] = SESSIONS["client_b" == bundle]
     with log.open("wb") as f:
         procs.append((name, subprocess.Popen(
             [sys.executable, str(path), *args], cwd=path.parent, env=env, stdin=subprocess.DEVNULL,
@@ -58,10 +92,22 @@ def running(image: str) -> bool:
     return image.lower() in out.lower()
 
 
+def ask_server(url: str) -> dict:
+    """As the server's owner: with the key the controller wrote at its start."""
+    key = (GAME / "server" / P7 / "secrets" / "admin.key").read_text(encoding="ascii")
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"X-WoR-Key": key}), timeout=3) as r:
+        return json.loads(r.read())
+
+
+def server_runs() -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", 27100)) == 0
+
+
 def status() -> dict:
     try:
-        with urllib.request.urlopen(STATUS, timeout=3) as r:
-            return json.loads(r.read())
+        return ask_server(STATUS)
     except (OSError, ValueError):
         return {}
 
@@ -123,8 +169,7 @@ def army(slot: int) -> dict:
 
 
 def battle_status() -> dict:
-    with urllib.request.urlopen(STATUS.replace("link", "battle"), timeout=3) as r:
-        return json.loads(r.read())
+    return ask_server(STATUS.replace("link", "battle"))
 
 
 def result_rows() -> dict:
@@ -282,7 +327,88 @@ def duel() -> None:
     run_battle(before, retreat=1)
 
 
-def play(watch: float, battle: bool, lord: bool) -> None:
+def saved_gold(slot: int) -> int:
+    """What the server has stored for this player."""
+    db = sqlite3.connect(os.environ["WOR_DB"], timeout=10)
+    row = db.execute("SELECT state FROM players WHERE slot=?", (slot,)).fetchone()
+    db.close()
+    return int(row[0].split("|")[2]) if row else -1
+
+
+def cheat() -> None:
+    """Player A's game suddenly has five million more: the server must refuse
+    it and put the game back, after which its reports are fine again."""
+    log = lua_dir(0) / "poc_status.txt"
+    refused = LOGS / "controller.log"
+
+    def count(path: Path, text: str) -> int:
+        return path.read_text(encoding="utf-8", errors="replace").count(text)
+
+    before, done = saved_gold(0), count(log, "put back by the server")
+    cmd(lua_dir(0), "op|troop_add_gold|0,5000000")
+    wait(lambda _st: count(log, "put back by the server") > done, 40, "the server refuses five million from nowhere")
+    time.sleep(3)
+    seen = count(refused, "CHECK slot 0 reject")
+    time.sleep(15)
+    if count(refused, "CHECK slot 0 reject") != seen or saved_gold(0) != before:
+        raise RuntimeError("player A's game was not put back (gold %d, was %d)" % (saved_gold(0), before))
+    say("ok    player A has his old %d gold again" % before)
+
+
+def town() -> None:
+    """Player A walks into a keep: its server lets him in with the password
+    he got over the link, and not with another one."""
+    towns = {s: GAME / SLOTS[s] / "CampaignMP_Phase10/runtime/Modules/LocationMP/lua" for s in (0, 2)}
+    spawn("location bridge", SLOTS[0], LIT + "/start_location_bridge.py", "0")
+    ask = lua_dir(0) / "location_request.txt"
+    began = time.time()
+
+    def inside() -> bool:
+        log = towns[2] / "poc_status.txt"
+        return log.is_file() and log.stat().st_mtime > began and any(
+            "ded tick" in ln and " p" in ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines()[-3:])
+
+    def dialled() -> int:
+        log = towns[0] / "poc_status.txt"
+        return log.read_text(encoding="utf-8", errors="replace").count("CONNECT result") if log.is_file() else 0
+
+    def go() -> None:
+        ask.write_text("active=1\nmp_scene=town_6_castle\nplayer_slot=PlayerA\nkind=castle\nspawn_profile=keep\n"
+                       "instance_key=town_6_castle:1\n", encoding="ascii")
+
+    password = towns[0] / "connect_pass.txt"
+    try:
+        password.unlink(missing_ok=True)
+        go()
+        wait(lambda _st: password.is_file(), 100, "the town is open and player A got its password")
+        right = password.read_text(encoding="ascii").strip()
+        if len(right) < 12:
+            raise RuntimeError("the town has no password")
+        calls, end = dialled(), time.time() + 90
+        while dialled() == calls and time.time() < end:       # the bridge writes the right one again
+            password.write_text("not-the-password\n", encoding="ascii")
+            time.sleep(0.05)
+        if dialled() == calls:
+            raise RuntimeError("player A's town window never tried to connect")
+        end = time.time() + 20
+        while time.time() < end:
+            if inside():
+                raise RuntimeError("the town server took a wrong password")
+            time.sleep(1)
+        say("ok    a wrong password does not get in")
+        ask.unlink(missing_ok=True)
+        time.sleep(8)
+        password.write_text(right + "\n", encoding="ascii")
+        go()
+        wait(lambda _st: inside(), 100, "the right one does")
+        left = len((LOGS / "location_bridge.log").read_text(encoding="utf-8", errors="replace"))
+    finally:
+        ask.unlink(missing_ok=True)
+    wait(lambda _st: "left location" in (LOGS / "location_bridge.log").read_text(encoding="utf-8", errors="replace")[left:],
+         60, "player A left the town")
+
+
+def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool) -> None:
     say("starting the server")
     spawn("controller", "server", LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -305,7 +431,10 @@ def play(watch: float, battle: bool, lord: bool) -> None:
             raise RuntimeError(NAMES[slot] + " stopped reporting")
     if last["npc"]["lords"]["rx"] <= first["npc"]["lords"]["rx"]:
         raise RuntimeError("the lord table stopped changing")
-    if battle or lord:
+    cheat()
+    if visit:
+        town()
+    if battle or lord or fight:
         battle_helpers()
     if lord:
         used: set = set()
@@ -313,6 +442,7 @@ def play(watch: float, battle: bool, lord: bool) -> None:
             capture_lord(escapes, used)
     if battle:
         fight_together()
+    if battle or fight:
         duel()
     say("ok    all three keep reporting (world hour %s -> %s)" % (first["world_hours"], last["world_hours"]))
 
@@ -336,17 +466,19 @@ def stop() -> None:
 
 
 def main() -> int:
-    global LOGS
+    global LOGS, SESSIONS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--watch", type=float, default=30)
     ap.add_argument("--battle", action="store_true")
+    ap.add_argument("--duel", action="store_true")
     ap.add_argument("--lord", action="store_true")
+    ap.add_argument("--town", action="store_true")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
     missing = [b for b in ("server", "client_a", "client_b") if not (GAME / b).is_dir()]
     if missing:
         sys.exit("Missing: %s - run tools/setup_dev.py first" % ", ".join(missing))
-    if status() or running("mb_warband"):
+    if server_runs() or running("mb_warband"):
         sys.exit("A server or a game is already running. Close it first.")
     if not running("steam.exe"):
         sys.exit("Steam is not running. Start it first.")
@@ -356,12 +488,13 @@ def main() -> int:
     sys.path.insert(0, str(DEV / "CampaignMP_Phase7"))
     import profiles_util
 
-    keep = [GAME / "server" / "CampaignMP_Phase7" / "world_state.json", profiles_util.live_profiles_path()]
+    SESSIONS = test_accounts()
+    keep = [profiles_util.live_profiles_path()]
     saved = {p: p.read_bytes() if p.is_file() else None for p in keep}
     began = time.time()
     error = ""
     try:
-        play(args.watch, args.battle, args.lord)
+        play(args.watch, args.battle, args.lord, args.town, args.duel)
     except (RuntimeError, KeyError) as exc:
         error = str(exc) or "failed"
     except KeyboardInterrupt:

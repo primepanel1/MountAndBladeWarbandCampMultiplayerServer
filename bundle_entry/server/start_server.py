@@ -31,7 +31,6 @@ def load_config() -> dict:
     defaults = {
         "bind_host": "0.0.0.0",
         "controller_port": 27100,
-        "controller_alt_ports": "8080,80",
         "battle_port": 7248,
         "location_base_port": 7250,
         "ipc_port": 8765,
@@ -121,12 +120,11 @@ def publish_addresses(cfg: dict, ip: str) -> None:
     payload = {
         "controller_host": ip,
         "controller_port": int(cfg["controller_port"]),
-        "controller_alt_ports": str(cfg["controller_alt_ports"]),
         "battle_host": ip,
         "battle_port": int(cfg["battle_port"]),
         "location_host": ip,
         "location_port": int(cfg["location_base_port"]),
-        "ipc_host": ip,
+        "ipc_host": "127.0.0.1",
         "ipc_port": int(cfg["ipc_port"]),
     }
     target = LIT / "launcher_server.json"
@@ -176,11 +174,11 @@ def main() -> int:
     print("bundle  %s" % HERE)
     print("LAN IP  %s" % ip)
     print("=" * 58)
-    print("HTTP controller   %s:%s (alt %s)"
-          % (ip, cfg["controller_port"], cfg["controller_alt_ports"]))
+    print("Players connect   TCP %s:%s (encrypted)" % (ip, int(cfg["controller_port"]) + 1))
+    print("Owner's tools     TCP 127.0.0.1:%s" % cfg["controller_port"])
     print("Battle dedicated  UDP %s" % cfg["battle_port"])
     print("Location servers  UDP %s+" % cfg["location_base_port"])
-    print("Manager IPC       TCP %s" % cfg["ipc_port"])
+    print("Manager IPC       TCP 127.0.0.1:%s" % cfg["ipc_port"])
     print()
 
     if args.check:
@@ -235,7 +233,7 @@ def main() -> int:
         print("SERVER LIVE")
     else:
         print("SERVER PARTIALLY UP (%d/3 consoles)" % len(children))
-    print("Clients should point controller_host at %s" % ip)
+    print("Players log in at %s. Invite codes and accounts: accounts.bat" % ip)
     print("Battle dedicated runs from boot (Battle daemon console). Accept starts a round.")
     print("=" * 58)
     print()

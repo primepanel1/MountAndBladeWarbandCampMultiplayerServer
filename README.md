@@ -41,14 +41,35 @@ To only compile the code, add `--no-bundles`.
 
 ## Running (two players on one PC)
 
-1. `server\start_server.bat`
-2. `client_a\start_client.bat`, wait until it reaches the menu
-3. `client_b\start_client.bat`
+1. `server\start_server.bat`. The first start writes two invite codes to
+   `server\CampaignMP_Phase7\secrets\INVITE_CODES.txt`.
+2. `client_a\start_client.bat`. In the login window tick "İlk kez giriyorum" (first time here), choose a name and a
+   password and enter the first code. Wait until the game reaches the menu.
+3. `client_b\start_client.bat`, the same with the second code.
 
-To connect from another PC, put the server's address in the `*_host` fields of `client_x\config.json` there.
+The first account gets character A, the second character B. From another PC, enter the server's address in the login
+window.
 
-> This is a development server. Its ports have no authentication and the battle server's admin password is
-> public (the `set_pass_admin` lines). Do not expose it to the internet; use it on your own network only.
+## Accounts and security
+
+- **Players** log in with a name and a password. A new player needs an invite code from the server's owner.
+  `server\accounts.bat` makes codes, lists the accounts, kicks, bans, sets a new password and shows what the cheat
+  check found.
+- **The link** between a player and the server is TLS 1.3 with AES-256-GCM. The server makes its own certificate;
+  the client remembers it, and an invite code already contains its fingerprint, so another server cannot pose as it.
+- **The server decides** who a connection is, what happens in the world, and how a battle ends. Money, items, soldiers
+  and experience are still counted in the player's own game. The server checks every report of them, refuses what is
+  impossible, puts that game back to its last good state, and writes unusual growth down. Small, patient cheating is
+  not ruled out yet. `"cheat_check": "log"` in `server\config.json` only writes down and refuses nothing.
+- **Battle and town servers** get a new admin password at every start and a join password that only their players are
+  told. Their game traffic (UDP) is the engine's own and is not encrypted.
+- **Ports to open** for players on other PCs: TCP 27101 and UDP 7248, 7250-7749. Everything else listens on
+  127.0.0.x. The game itself can only talk to port 80, so each client's net link answers it there on a loopback
+  address; if another program (IIS, for example) holds port 80 for the whole PC, duels will not work.
+- **Back up** `server\CampaignMP_Phase7\wor.db` (SQLite: accounts and world). Never share the `secrets` folder.
+
+This is young code that nobody outside the project has reviewed. For a server on the internet, invite only people you
+trust.
 
 ## Development loop
 
@@ -65,7 +86,7 @@ Close the server and the games before running these.
 | Folder | Purpose |
 |---|---|
 | `CampaignMP_Phase_Lityum\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
-| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`) |
+| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`) |
 | `CampaignMP_Phase8\`, `CampaignMP_Phase10\`, `CampaignMP_Phase11\` | Battle runtime, town/castle scenes, scene server manager |
 | `CampaignMP_PausePoC\`, `CampaignMP_WSE2_PoC\` | Helpers and early experiments |
 | `LAUNCHER_PRIME\` | Game launcher (PyQt5) |

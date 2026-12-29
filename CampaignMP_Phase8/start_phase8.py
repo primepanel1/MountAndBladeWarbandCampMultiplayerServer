@@ -114,7 +114,10 @@ def map_from_campaign_state() -> tuple[int | None, str]:
 
 
 def write_runtime_native_txt() -> str:
-    src = (P8 / "Native.txt").read_text(encoding="utf-8", errors="replace")
+    sys.path.append(str(P8.parent / "CampaignMP_Phase7"))
+    from server_passwords import fill
+
+    src = fill((P8 / "Native.txt").read_text(encoding="utf-8", errors="replace"))
     terrain, map_name = map_from_campaign_state()
     if not map_name:
         (RT / "Native.txt").write_text(src, encoding="utf-8")

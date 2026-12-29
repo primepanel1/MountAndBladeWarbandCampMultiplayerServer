@@ -1,6 +1,8 @@
 """Runs the real server code on free local ports, with a throwaway save file."""
 from __future__ import annotations
 
+import random
+import os
 import importlib.util
 import socket
 import sys
@@ -21,9 +23,13 @@ sys.path.append(str(LIT))      # last: some of its scripts share a name with CTR
 
 import controller  # noqa: E402
 import link_server  # noqa: E402
+import store  # noqa: E402
+import wor_tls  # noqa: E402
 from fake_player import FakePlayer, wait_for  # noqa: E402
 
 controller._log_sink = lambda: None   # console only, no controller.log
+PASSWORD = "correct horse"
+NAMES = ("Anna", "Boris")
 
 BIAS = controller.COORD_BIAS
 HOST = link_server.HOST_SLOT
@@ -37,32 +43,50 @@ def load_module(name: str, path: Path):
     return mod
 
 
+# Below the range the system hands out by itself, and never the same one twice.
+_PORTS = iter(random.Random(os.urandom(8)).sample(range(28000, 48000), 2000))
+
+
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    for port in _PORTS:
+        with socket.socket() as s:
+            try:
+                s.bind(("0.0.0.0", port))
+                return port
+            except OSError:
+                pass
+    raise RuntimeError("no free port")
 
 
 class Server:
-    def __init__(self) -> None:
+    def __init__(self, db_path: Path, secrets: Path) -> None:
+        self.db = store.Store(db_path)
+        for name in NAMES[len(self.db.accounts()):]:
+            self.db.register(name, PASSWORD, self.db.new_invite())
+        self.tokens = [self.db.new_session(a["id"]) for a in self.db.accounts()]
+        self.secrets = secrets
+        self.gate = link_server.Gate(self.db, "host-key", controller.log_ok)
         self.stop = threading.Event()
         self.http_port, self.link_port = free_port(), free_port()
         self.players: list[FakePlayer] = []
         self.relaunches = 0
         self.world = controller.WORLD
-        self.hub = link_server.LinkHub(self.world, controller.log_ok, controller.log_err)
+        self.hub = link_server.LinkHub(self.world, controller.log_ok, controller.log_err, self.db)
         controller.attach_link(self.hub)
         controller.start_http(self.http_port, self.stop)
-        link_server.start_link_server(self.hub, self.link_port, self.stop)
+        link_server.start_link_server(self.hub, self.link_port, self.stop, wor_tls.server_context(secrets), self.gate)
 
     def join(self, slot: int, **kw) -> FakePlayer:
-        p = FakePlayer(self.link_port, slot, **kw)
+        auth = {"mode": "host", "key": "host-key"} if slot == HOST else {"mode": "session", "token": self.tokens[slot]}
+        p = FakePlayer(self.link_port, slot, auth, **kw)
         self.players.append(p)
         return p
 
-    def http(self, path: str, body: bytes | None = None) -> str:
+    def http(self, path: str, body: bytes | None = None, headers: dict | None = None) -> str:
+        """As the owner, unless other headers are given."""
+        headers = {"X-WoR-Key": controller.ADMIN_KEY} if headers is None else headers
         url = "http://127.0.0.1:%d%s" % (self.http_port, path)
-        with urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=5) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers), timeout=5) as r:
             return r.read().decode()
 
     def poll(self, slot: int, x: int = 0, y: int = 0, n: int = 10) -> list[int]:
@@ -82,22 +106,32 @@ class Server:
         self.stop.set()
         wait_for(lambda: not self.hub._conns, what="the link to close")
         controller.LINK = None
+        self.db.close()
+
+
+@pytest.fixture(scope="session")
+def secrets_dir(tmp_path_factory) -> Path:
+    folder = tmp_path_factory.mktemp("secrets")
+    wor_tls.ensure_certificate(folder)
+    return folder
 
 
 @pytest.fixture
-def start_server(tmp_path, monkeypatch):
+def start_server(tmp_path, monkeypatch, secrets_dir):
     """start_server() -> a running server; again -> a restart on the same save."""
     cache = tmp_path / "battle_cache"
     monkeypatch.setattr(link_server, "STATE_FILE", tmp_path / "world_state.json")
     monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", cache)
     monkeypatch.setattr(controller, "MODULE_DIRS", (tmp_path / "mod_a", tmp_path / "mod_b"))
+    monkeypatch.setattr(controller, "ADMIN_KEY", "owner-key")
+    monkeypatch.setitem(store.SCRYPT, "n", 16)          # the real cost only slows the tests
     running: list[Server] = []
 
     def start() -> Server:
-        for s in running:
-            s.close()
+        while running:
+            running.pop().close()
         monkeypatch.setattr(controller, "WORLD", controller.WorldState())
-        s = Server()
+        s = Server(tmp_path / "wor.db", secrets_dir)
         running.append(s)
 
         def relaunch() -> None:  # the real one starts the game

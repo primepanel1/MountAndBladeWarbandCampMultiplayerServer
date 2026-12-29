@@ -6,6 +6,7 @@ starter kit, and seamless menus. Does not start Phase 7 A/B dual.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -107,6 +108,7 @@ def _start_phase11_services() -> None:
         stop.unlink()
     subprocess.Popen(
         [sys.executable, str(HERE / "start_location_bridge.py")],
+        env=dict(os.environ, WOR_LOCAL_URL="http://127.0.0.1:27100"),
         cwd=str(HERE),
         creationflags=flags,
     )

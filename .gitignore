@@ -74,3 +74,4 @@ __pycache__/
 !/CampaignMP_Phase_Lityum/litdum_src/module_variables.py
 !/CampaignMP_Phase_Lityum/decomp_cli/Program.cs
 !/CampaignMP_Phase_Lityum/decomp_cli/DecompCli.csproj
+!/pytest.ini

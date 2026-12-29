@@ -6,6 +6,7 @@ Location MP uses Phase 10 runtime on UDP 7250.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -157,7 +158,7 @@ def _main() -> int:
     flags = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
     print("Starting Litdum dual controller...")
     subprocess.Popen(
-        [sys.executable, str(CTRL)],
+        [sys.executable, str(CTRL), "--open-local"],
         cwd=str(CTRL.parent),
         creationflags=flags,
     )
@@ -215,7 +216,9 @@ def _main() -> int:
 
     print("Starting location bridge...")
     subprocess.Popen(
+        # no login here: the bridge asks the controller's --open-local port
         [sys.executable, str(HERE / "start_location_bridge.py")],
+        env=dict(os.environ, WOR_LOCAL_URL="http://127.0.0.1:27100"),
         cwd=str(HERE),
         creationflags=flags,
     )

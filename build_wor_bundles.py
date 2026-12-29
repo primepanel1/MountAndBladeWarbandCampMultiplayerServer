@@ -205,7 +205,8 @@ class Copier:
         if not src_dir.is_dir():
             return
         for src in sorted(src_dir.glob(pattern)):
-            if not src.is_file():
+            # somebody's login and the servers he knows stay on his own PC
+            if not src.is_file() or src.name in ("session.json", "known_servers.json"):
                 continue
             self.planned += src.stat().st_size
             if self.dry_run:
@@ -318,6 +319,7 @@ def build_server(out: Path, cp: Copier) -> None:
             "profiles_util.py",
             "setup_runtime.py",
             "join_battle.py",
+            "server_passwords.py",
             "start_phase8.py",
         ),
     )
@@ -854,28 +856,35 @@ Copy this whole folder to the server machine and run:
 
 What comes up
 -------------
-  HTTP campaign controller   TCP 27100 (+8080, +80)   console 1
-  Location manager           TCP 8765 IPC             console 2
+  Controller, player link    TCP 27101 (encrypted)    console 1
+  Owner's tools              TCP 27100, this PC only
+  Location manager           TCP 8765, this PC only   console 2
   Location dedicated servers UDP 7250+                spawned by the manager
   Battle dedicated           UDP 7248                 spawned on challenge accept
 
 config.json
 -----------
   bind_host             0.0.0.0 listens on every interface
-  controller_port       campaign HTTP poll port
-  controller_alt_ports  extra ports (WinINet in Warband dislikes some)
+  controller_port       owner's tools; players connect to the next port
+  cheat_check           "block" (default) refuses impossible gains and puts the
+                        player back; "log" only writes them down
   battle_port           UDP battle dedicated
   location_base_port    first UDP port for location dedications
   ipc_port              manager IPC
 
 Firewall
 --------
-Allow inbound TCP 27100/8080/80 and UDP 7248, 7250-7749.
+Allow inbound TCP 27101 and UDP 7248, 7250-7749. Nothing else.
 
-Clients
--------
-Set controller_host / battle_host / location_host / ipc_host in the client
-bundle's config.json to this machine's address.
+Players and accounts
+--------------------
+On its first start the server writes one invite code per player to
+CampaignMP_Phase7\\secrets\\INVITE_CODES.txt. Give each player one, with this
+machine's address; he registers in the login window. More codes, kick, ban, a
+new password, and what the cheat check found: accounts.bat
+
+CampaignMP_Phase7\\wor.db holds the accounts and the whole world: back it up.
+CampaignMP_Phase7\\secrets holds the server's keys: never give that folder away.
 
 LitdumBattle IPC
 ----------------
@@ -909,11 +918,9 @@ config.json (server addresses)
   battle_port       default 7248
   location_host     location dedicated machine
   location_port     default 7250
-  ipc_host          location manager IPC
-  ipc_port          default 8765
 
-Set these to the server machine's address before launching. The launcher
-rewrites the game module poll URLs from these values.
+You only need the server's address: the login window that opens first asks for
+it and fills these in. A new player also needs an invite code from the owner.
 
 Everything here is also editable in the launcher: FERMANLAR (settings) is a
 full page with player identity and every server address. Saving there writes
@@ -921,7 +928,7 @@ both this config.json and the runtime files the phase scripts read.
 
 config.json (player identity)
 -----------------------------
-  player_slot   0 = PlayerA, 1 = PlayerB
+  player_slot   0 = PlayerA, 1 = PlayerB (the server sets it at login)
   player_name   character name (blank = whatever the profile already has)
 
 player_slot picks the module, the WSE2 exe and the profile this client uses:

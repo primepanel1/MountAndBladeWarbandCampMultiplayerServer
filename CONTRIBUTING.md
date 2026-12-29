@@ -34,7 +34,7 @@ py -3 tools/smoke_test.py
 
 This one needs the game, Steam running, and your change deployed to the bundles. It starts the server, the world
 host and both clients, checks that all three stay connected without script errors, and closes them again. Leave the
-mouse and keyboard alone while it runs.
+mouse and keyboard alone while it runs. It plays on a copy of the server's database with two accounts of its own.
 
 Changed anything about battles? Add `--battle` (about 8 minutes). Both players then fight a bandit party on the same
 side, one of them drops out and comes back in the middle, and they fight a duel. After each battle the soldiers left
@@ -52,4 +52,7 @@ If you fix a bug in the server, add a test that fails without the fix.
 - Do not write your own IP address into the source, use `127.0.0.1`. The real address comes from `config.json`.
 - Open an issue before touching the map motion settings (`SPD` and `NPC_*` in `lua_dual.lua`); they took long tuning.
 - The server decides: never change a battle result or the world state by trusting data sent by a client.
+- A new request to the server must not work without a login. Add it to `ENDPOINTS` in `tests/test_guard.py`, and never
+  take the player's number from the request: use the slot he logged in as.
+- Never log or commit passwords, session keys, invite codes, `wor.db` or anything from `secrets\`.
 - Never hard-code script ids. They shift when a script is added; read them from the compiled `scripts.txt`.

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Client net link sidecar: persistent TCP to the controller, file bridge to Lua.
+"""Client net link sidecar: encrypted connection to the server, file bridge to Lua.
+
+It logs in with the session key the login window left (server_access.py). On
+127.0.0.1 it also answers what the game and the other helpers used to ask the
+server over HTTP, and passes it on over the link.
 
 The game's Lua has no sockets (no ffi, no loadlib), so it talks through two
 files in the campaign module's lua folder:
@@ -13,10 +17,13 @@ and the server resend until acked); this process only forwards.
 """
 from __future__ import annotations
 
+import base64
 import os
-import socket
+import queue
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
@@ -30,6 +37,7 @@ if str(P7) not in sys.path:
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
 
+import server_access  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 from phase7_clients import pid_alive, read_pids  # noqa: E402
 from wor_layout import campaign_lua_dirs  # noqa: E402
@@ -44,6 +52,9 @@ IN_FILE = "link_in.txt"
 LOOP_SEC = 0.03
 HB_SEC = 1.0
 RECONNECT_SEC = 2.0
+REFUSED_RETRY_SEC = 30.0
+REQUEST_SEC = 8.0
+TOWN_SEC = 90.0               # a town server may have to start first
 ACK_KEEP_SEC = 15.0
 EVENT_KEEP_SEC = 30.0
 EVENT_FORWARD_SEC = 1.0
@@ -106,71 +117,166 @@ def write_atomic(path: Path, text: str) -> bool:
         return False  # Lua had it open; the next loop retries
 
 
+class Requests:
+    """Local HTTP requests on their way over the link. HTTP threads ask(),
+    the main loop sends what is in .out and hands the answers to done()."""
+
+    def __init__(self) -> None:
+        self.out: queue.SimpleQueue = queue.SimpleQueue()
+        self._waiting: dict = {}
+        self._lock = threading.Lock()
+        self._n = 0
+        self.online = False
+
+    def ask(self, method: str, path: str, body: bytes) -> tuple:
+        if not self.online or "|" in path:
+            return 503, b""
+        answer: queue.Queue = queue.Queue(1)
+        with self._lock:
+            self._n += 1
+            rid = "r%d" % self._n
+            self._waiting[rid] = answer
+        self.out.put("RQ|%s|%s|%s|%s" % (rid, method, path, base64.b64encode(body).decode("ascii")))
+        try:
+            return answer.get(timeout=TOWN_SEC if "/location/" in path else REQUEST_SEC)
+        except queue.Empty:
+            return 504, b""
+        finally:
+            with self._lock:
+                self._waiting.pop(rid, None)
+
+    def done(self, rid: str, status: int, body: bytes) -> None:
+        with self._lock:
+            answer = self._waiting.pop(rid, None)
+        if answer is not None:
+            answer.put((status, body))
+
+
+def start_local_door(slot: int, requests: Requests) -> None:
+    address = server_access.local_address(slot)
+    last: dict = {}         # kind of request -> last answer, to log changes only
+
+    class Handler(BaseHTTPRequestHandler):
+        def _pass_on(self) -> None:
+            # Only programs on this PC, no web page in a browser.
+            if "Origin" in self.headers or (self.headers.get("Host") or address[0]).split(":")[0] != address[0]:
+                log("local request refused: Host %r Origin %r" % (self.headers.get("Host"), self.headers.get("Origin")))
+                self.send_error(403)
+                return
+            size = min(int(self.headers.get("Content-Length") or 0), 65536)
+            status, body = requests.ask(self.command, self.path, self.rfile.read(size) if size else b"")
+            kind = "/".join(self.path.split("/")[:4 if "/location/" in self.path else 3])
+            if last.get(kind) != status:
+                last[kind] = status
+                log("%s -> %d%s" % (kind, status, "" if status == 200 else "  (%s)" % self.path[:120]))
+            if status != 200 and self.path.split("/")[2:3] in (["poll"], ["duel"], ["lord"]):
+                status, body = 200, b"0"      # the game takes this as "nothing new"
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = _pass_on
+
+        def log_message(self, *_args) -> None:
+            pass
+
+        def log_error(self, text, *args) -> None:
+            log("local request: " + text % args)
+
+    class Door(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = False      # on Windows it would share the port
+
+    def serve() -> None:
+        told = False
+        while True:
+            try:
+                Door(address, Handler).serve_forever()
+            except OSError as exc:
+                if not told:
+                    log("%s:%d is taken by another program: %s" % (*address, exc))
+                    told = True
+                time.sleep(2.0)
+
+    threading.Thread(target=serve, daemon=True).start()
+
+
 class Link:
     def __init__(self, slot: int, host: str, port: int) -> None:
         self.slot = slot
         self.host = host
         self.port = port
-        self.sock: socket.socket | None = None
+        self.stream = None
         self.buf = b""
-        self.last_try = 0.0
+        self.next_try = 0.0
+        self.ended = ""       # the server ended it for good: do not come back
 
     def connected(self) -> bool:
-        return self.sock is not None
+        return self.stream is not None
+
+    def _auth(self) -> dict:
+        if self.slot == server_access.HOST_SLOT:
+            key = (server_access.SERVER_SECRETS / "world_host.key").read_text(encoding="ascii")
+            return {"mode": "host", "purpose": "game", "key": key}
+        return {"mode": "session", "purpose": "game", "token": server_access.session_token()}
 
     def ensure(self) -> None:
-        if self.sock is not None or time.time() - self.last_try < RECONNECT_SEC:
+        if self.stream is not None or self.ended or time.time() < self.next_try:
             return
-        self.last_try = time.time()
+        self.next_try = time.time() + RECONNECT_SEC
         try:
-            s = socket.create_connection((self.host, self.port), timeout=2.0)
-            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            s.setblocking(False)
-            self.sock = s
-            self.buf = b""
-            self.send(["HELLO|%d|1" % self.slot])
-            log("connected to %s:%d" % (self.host, self.port))
+            stream, who, self.buf = server_access.connect(self.host, self.port, self._auth(), timeout=3.0)
+        except server_access.LoginError as exc:
+            log("login refused: %s" % exc)
+            self.next_try = time.time() + REFUSED_RETRY_SEC
+            return
         except OSError as exc:
-            self.sock = None
-            if int(self.last_try) % 20 < RECONNECT_SEC:
+            if int(time.time()) % 20 < RECONNECT_SEC:
                 log("connect failed: %s" % exc)
+            return
+        if int(who["slot"]) != self.slot:
+            stream.close()
+            self.ended = "this account plays character %s" % "AB"[int(who["slot"])]
+            log("stopped: %s - close the game and start it again" % self.ended)
+            return
+        stream.sock.settimeout(0.0)
+        self.stream = stream
+        log("connected to %s:%d as %s" % (self.host, self.port, who["name"]))
 
     def drop(self, why: str) -> None:
-        if self.sock is not None:
-            try:
-                self.sock.close()
-            except OSError:
-                pass
-            self.sock = None
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
             log("link down: %s" % why)
 
     def send(self, lines: list[str]) -> None:
-        if self.sock is None or not lines:
+        if self.stream is None or not lines:
             return
         data = ("\n".join(lines) + "\n").encode("utf-8", errors="replace")
         try:
-            self.sock.setblocking(True)
-            self.sock.settimeout(2.0)
-            self.sock.sendall(data)
-            self.sock.setblocking(False)
-        except OSError as exc:
+            self.stream.sock.settimeout(2.0)
+            self.stream.sendall(data)
+            self.stream.sock.settimeout(0.0)
+        except (OSError, ValueError) as exc:
             self.drop("send: %s" % exc)
 
     def recv_lines(self) -> list[str]:
-        if self.sock is None:
+        if self.stream is None:
             return []
-        try:
-            chunk = self.sock.recv(65536)
-        except BlockingIOError:
-            return []
-        except OSError as exc:
-            self.drop("recv: %s" % exc)
-            return []
-        if not chunk:
-            self.drop("closed by server")
-            return []
-        self.buf += chunk
-        out = []
+        out: list[str] = []
+        if b"\n" not in self.buf:
+            try:
+                chunk = self.stream.recv()
+            except BlockingIOError:
+                return []
+            except (OSError, ValueError) as exc:
+                self.drop("recv: %s" % exc)
+                return []
+            if chunk == b"":
+                self.drop("closed by server")
+                return []
+            self.buf += chunk or b""
         while b"\n" in self.buf:
             raw, self.buf = self.buf.split(b"\n", 1)
             line = raw.decode("utf-8", errors="replace").strip()
@@ -183,15 +289,16 @@ def main() -> int:
     if STOP.is_file():
         STOP.unlink()
     slot = resolve_slot()
-    cfg = load_launcher_server()
-    host = str(cfg.get("controller_host") or "127.0.0.1")
-    try:
-        port = int(cfg.get("controller_port") or 27100) + 1
-    except (TypeError, ValueError):
-        port = 27101
+    host, port = server_access.server_address()
+    if slot == server_access.HOST_SLOT:
+        host = "127.0.0.1"
     camp_key = SLOT_META[slot][0]
     log("net link slot=%d (%s) -> %s:%d" % (slot, camp_key, host, port))
     link = Link(slot, host, port)
+    requests = Requests()
+    # The world host is no player: its game's requests are answered with
+    # "nothing new" here (a Requests that never goes online).
+    start_local_door(slot, requests if slot != server_access.HOST_SLOT else Requests())
 
     last_hb = 0.0
     last_out_seq = ""
@@ -219,6 +326,9 @@ def main() -> int:
         now = time.time()
         dirs = lua_dirs(slot)
         link.ensure()
+        requests.online = link.connected()
+        while not requests.out.empty():
+            link.send([requests.out.get()])
 
         # Lua -> server
         newest: Path | None = None
@@ -368,6 +478,13 @@ def main() -> int:
                 if eid not in server_events:
                     in_dirty = True
                 server_events[eid] = (ln, now)
+            elif tag == "RS":
+                f = ln.split("|", 3)
+                if len(f) == 4 and f[2].isdigit():
+                    requests.done(f[1], int(f[2]), base64.b64decode(f[3]))
+            elif tag == "BYE":
+                link.ended = ln[4:]
+                link.drop("the server ended it: %s" % link.ended)
             elif tag == "ACK":
                 eid = ln.split("|")[1] if "|" in ln else ""
                 if eid not in acks:

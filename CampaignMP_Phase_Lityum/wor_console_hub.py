@@ -15,6 +15,7 @@ Requires PyQt5 (LAUNCHER_PRIME already uses it) or PySide6.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -118,6 +119,8 @@ class ProcessTab(QWidget):
         env.insert("PYTHONIOENCODING", "utf-8")
         # Battle/LOC children skip CREATE_NEW_CONSOLE + hide dedicated windows.
         env.insert("WOR_EMBEDDED", "1")
+        if os.environ.get("WOR_SESSION_TOKEN"):      # a login that is not remembered
+            env.insert("WOR_SESSION_TOKEN", os.environ["WOR_SESSION_TOKEN"])
         self.proc.setProcessEnvironment(env)
         self.proc.setWorkingDirectory(str(self.cwd))
         # Prefer pythonw.exe so Windows never allocates an empty console window.
@@ -300,6 +303,10 @@ class Hub(QMainWindow):
         self.btn_stop_all.clicked.connect(self.stop_all)
         top.addWidget(QLabel("Bundle: %s" % bundle))
         top.addStretch(1)
+        if role == "client":
+            self.btn_logout = QPushButton("Log out and close")
+            self.btn_logout.clicked.connect(self._log_out)
+            top.addWidget(self.btn_logout)
         top.addWidget(self.btn_all)
         top.addWidget(self.btn_stop_all)
         lay.addLayout(top)
@@ -411,6 +418,12 @@ class Hub(QMainWindow):
         self._stopping = True
         for p in self.panels:
             p.stop()
+
+    def _log_out(self) -> None:
+        import server_access
+
+        server_access.forget_session()
+        self.close()
 
     def closeEvent(self, event) -> None:
         # spontaneous=True: the window system asked (user clicked X, or another
@@ -529,6 +542,13 @@ def main() -> int:
             role = "client"
 
     app = QApplication(sys.argv)
+    if role == "client":
+        from login_dialog import ensure_login
+
+        app.setQuitOnLastWindowClosed(False)     # the login window closes first
+        if ensure_login() is None:
+            return 0
+        app.setQuitOnLastWindowClosed(True)
     win = Hub(bundle, role, auto_start=not args.no_auto)
     win.show()
     return app.exec_() if hasattr(app, "exec_") else app.exec()

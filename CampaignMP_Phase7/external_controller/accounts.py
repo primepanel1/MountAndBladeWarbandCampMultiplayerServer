@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""The server owner's tool for players and their accounts.
+
+    accounts.bat list                    accounts, who is banned
+    accounts.bat invite                  a new invite code for one player
+    accounts.bat kick NAME               end his connection; he must log in again
+    accounts.bat ban NAME [REASON]       and unban NAME
+    accounts.bat password NAME           a new password for a player who forgot his
+    accounts.bat remove NAME             delete the account; the character stays
+    accounts.bat audit                   what the server refused or found odd
+
+Works while the server runs; a kick or ban takes about two seconds.
+"""
+from __future__ import annotations
+
+import argparse
+import secrets
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import wor_tls  # noqa: E402
+from store import Store  # noqa: E402
+
+SECRETS_DIR = HERE.parent / "secrets"
+
+
+def when(t) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "never"
+
+
+def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
+    if command == "list":
+        rows = ["character %s  %-24s last login %s%s" % (
+            "AB"[a["slot"]], a["name"], when(a["last_login"]),
+            "  BANNED: %s" % (a["banned"] or "-") if a["banned"] is not None else "") for a in db.accounts()]
+        return "\n".join(rows + ["%d unused invite code(s)" % db.open_invites()])
+    if command == "invite":
+        wor_tls.ensure_certificate(SECRETS_DIR)
+        return db.new_invite(wor_tls.short_fingerprint(wor_tls.certificate_fingerprint(SECRETS_DIR)))
+    if command == "audit":
+        return "\n".join("%s  %s  %-7s %s" % (when(r["at"]), "AB"[r["slot"]] if r["slot"] in (0, 1) else "-",
+                                              r["kind"], r["detail"]) for r in reversed(db.notes())) or "nothing"
+    if not db.account(name):
+        raise SystemExit("no account %r" % name)
+    if command == "password":
+        password = secrets.token_urlsafe(9)
+        db.set_password(name, password)
+        return "new password for %s: %s" % (name, password)
+    if command == "ban":
+        db.ban(name, reason)
+    else:
+        {"kick": db.kick, "unban": db.unban, "remove": db.remove}[command](name)
+    db.note(None, "owner", "%s %s %s" % (command, name, reason))
+    return "done"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=("list", "invite", "kick", "ban", "unban", "password", "remove", "audit"))
+    ap.add_argument("name", nargs="?", default="")
+    ap.add_argument("reason", nargs="*")
+    args = ap.parse_args()
+    print(run(Store(), args.command, args.name, " ".join(args.reason)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

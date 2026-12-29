@@ -91,7 +91,10 @@ def main() -> int:
         src = WARBAND / name
         if src.is_file():
             copy_file(src, RT / name)
-    copy_file(P8 / "Native.txt", RT / "Native.txt")
+    sys.path.append(str(WARBAND / "CampaignMP_Phase7"))
+    from server_passwords import fill
+
+    (RT / "Native.txt").write_text(fill((P8 / "Native.txt").read_text(encoding="utf-8")), encoding="utf-8")
 
     cfg = (RT / "server_config.ini").read_text(encoding="utf-8", errors="replace")
     cfg = cfg.replace("bLoopbackServer=false", "bLoopbackServer=true")

@@ -2571,6 +2571,12 @@ link_on("PRESTORE", function(data)
   end
 end)
 
+-- The server refused what this game last reported (audit.py): go back to the
+-- last state it accepted. Applied on the next map tick.
+link_on("PFIX", function(data)
+  pstate.fix = data
+end)
+
 function pstate.exists(name)
   local ok, f = pcall(io.open, name, "r")
   if ok and f then
@@ -2861,6 +2867,12 @@ function pstate.tick()
       status("player state: none on the server (new player)")
     end
     pstate.done, pstate.pending, pstate.save_at = true, nil, t
+    return
+  end
+  if pstate.fix then
+    status("player state put back by the server: " .. pstate.apply(pstate.fix))
+    pcall(game.display_message, "[WoR] The server refused your last change and put your state back.", 0xFFFF6666)
+    pstate.fix, pstate.last, pstate.save_at = nil, nil, t
     return
   end
   if t - pstate.save_at >= pstate.SAVE_MS then

@@ -118,6 +118,17 @@ local function team_no()
   return team
 end
 
+-- The town server's password, from the server over the link.
+local function read_pass()
+  local ok, f = pcall(io.open, "connect_pass.txt", "r")
+  if not ok or not f then
+    return ""
+  end
+  local line = f:read("*l") or ""
+  f:close()
+  return (line:gsub("%s+", ""))
+end
+
 local function read_addr()
   local ok, f = pcall(io.open, ADDR_FILE, "r")
   if not ok or not f then
@@ -180,7 +191,7 @@ local function try_connect(reason)
   local addr = read_addr()
   status("CONNECT #" .. connect_count .. " via " .. tostring(reason) .. " addr=" .. addr)
   local ok, err = pcall(function()
-    return game.multiplayer_connect_to_server(addr, "")
+    return game.multiplayer_connect_to_server(addr, read_pass())
   end)
   status("CONNECT result ok=" .. tostring(ok) .. " err=" .. tostring(err))
 end

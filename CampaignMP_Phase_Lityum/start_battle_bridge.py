@@ -8,8 +8,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
@@ -34,6 +32,7 @@ for _p in (P7, LIT):
     sys.path.insert(0, str(_p))
 
 from join_battle import dead_stacks, write_apply  # noqa: E402
+import server_access  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 from wor_layout import campaign_lua_dirs  # noqa: E402
 from phase7_clients import pid_alive, read_pids  # noqa: E402
@@ -60,27 +59,6 @@ def resolve_slot() -> int:
         return 0
 
 
-def status_urls(cfg: dict) -> list[str]:
-    host = str(cfg.get("controller_host") or "127.0.0.1")
-    ports: list[int] = []
-    try:
-        ports.append(int(cfg.get("controller_port") or 27100))
-    except (TypeError, ValueError):
-        ports.append(27100)
-    for part in str(cfg.get("controller_alt_ports") or "").split(","):
-        part = part.strip()
-        if part.isdigit():
-            p = int(part)
-            if p not in ports:
-                ports.append(p)
-    urls: list[str] = []
-    for port in ports:
-        urls.append("http://%s:%d/warband/battle/status" % (host, port))
-        if port == 80:
-            urls.insert(0, "http://%s/warband/battle/status" % host)
-    return urls
-
-
 def battle_port_open(host: str, port: int) -> bool:
     """True when the remote dedicated has bound UDP (same check as start_litdum_battle)."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -100,14 +78,13 @@ def battle_port_open(host: str, port: int) -> bool:
         return False
 
 
-def fetch_status(urls: list[str]) -> dict | None:
-    for url in urls:
-        try:
-            with urllib.request.urlopen(url, timeout=4) as resp:
-                return json.loads(resp.read().decode("utf-8", errors="replace"))
-        except (urllib.error.URLError, OSError, TimeoutError, json.JSONDecodeError):
-            continue
-    return None
+def fetch_status(slot: int) -> dict | None:
+    """What the server says about the battle, through the net link."""
+    text = server_access.ask(slot, "/warband/battle/status")
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
 
 
 # Written by lua_battle.lua's network-error hook (wor_native, FFI DLL):
@@ -125,7 +102,7 @@ def read_net_event() -> tuple[str, float]:
         return "", float("inf")
 
 
-def write_team(host: str, port: int, team: int) -> None:
+def write_team(host: str, port: int, team: int, password: str) -> None:
     lua = MOD / "lua"
     lua.mkdir(parents=True, exist_ok=True)
     try:
@@ -135,6 +112,7 @@ def write_team(host: str, port: int, team: int) -> None:
     (lua / "team.txt").write_text("%d\n" % team, encoding="ascii")
     (lua / "join_now.txt").write_text("1\n", encoding="ascii")
     (lua / "connect_addr.txt").write_text("%s:%d\n" % (host, port), encoding="ascii")
+    (lua / "connect_pass.txt").write_text(password + "\n", encoding="ascii")
 
 
 def wait_lua(needle: str, timeout: float) -> bool:
@@ -228,16 +206,16 @@ def sync_campaign_state(st: dict) -> None:
     log("synced campaign_state from server (%d bytes)" % len(cs))
 
 
-def battle_still_running(urls: list[str], bid: int) -> bool:
+def battle_still_running(slot: int, bid: int) -> bool:
     """False once the controller says this battle is over (unreachable = keep going)."""
-    st = fetch_status(urls)
+    st = fetch_status(slot)
     if not st:
         return True
     return str(st.get("state") or "") == "running" and int(st.get("battle_id") or 0) == int(bid)
 
 
 def launch_battle_client(
-    slot: int, team: int, host: str, port: int, urls: list[str] | None = None, bid: int = 0
+    slot: int, team: int, host: str, port: int, password: str, bid: int
 ) -> subprocess.Popen | None:
     from start_litdum_battle import client_env, install_live_profile
 
@@ -256,11 +234,11 @@ def launch_battle_client(
         patch_all(MOD)
     except Exception as exc:
         log("patch_all warn: %s" % exc)
-    write_team(host, port, team)
+    write_team(host, port, team, password)
     install_live_profile(profile)
     flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
     for attempt in range(1, JOIN_ATTEMPTS + 1):
-        if urls and not battle_still_running(urls, bid):
+        if not battle_still_running(slot, bid):
             log("battle %s no longer running — not joining" % bid)
             return None
         # Old CONNECT / "Starting map" lines must not satisfy this attempt.
@@ -310,7 +288,6 @@ def main() -> int:
         STOP.unlink()
     slot = resolve_slot()
     cfg = load_launcher_server()
-    urls = status_urls(cfg)
     camp_key = SLOT_META[slot][0]
     log("battle bridge slot=%d (%s)" % (slot, camp_key))
     battle_proc: subprocess.Popen | None = None
@@ -335,7 +312,7 @@ def main() -> int:
             time.sleep(1.0)
             continue
 
-        st = fetch_status(urls) or {}
+        st = fetch_status(slot) or {}
         state = str(st.get("state") or "idle")
         # This client's own config wins: the controller always reports the
         # address as it sees itself (127.0.0.1), which a client on another PC
@@ -374,7 +351,7 @@ def main() -> int:
                 time.sleep(4.0)
             # The server says which side this player is on.
             team = int((st.get("teams") or {}).get(str(slot), slot))
-            battle_proc = launch_battle_client(slot, team, host, port, urls, bid)
+            battle_proc = launch_battle_client(slot, team, host, port, str(st.get("password") or ""), bid)
             if battle_proc is None:
                 failed_battle = bid
                 if camp_pid and pid_alive(camp_pid):

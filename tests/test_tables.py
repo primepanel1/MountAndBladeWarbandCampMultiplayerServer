@@ -2,9 +2,12 @@
 import random
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
 
 import pytest
-from conftest import HOST, LIT, load_module
+from conftest import HOST, LIT, free_port, load_module
 from fake_player import wait_for
 
 import link_server
@@ -20,8 +23,12 @@ def sidecar(server, tmp_path, monkeypatch):
     monkeypatch.setattr(nl, "LOG", tmp_path / "net_link.log")
     monkeypatch.setattr(nl, "lua_dirs", lambda slot: [lua])
     monkeypatch.setattr(nl, "read_pids", lambda: {})
-    monkeypatch.setattr(nl, "load_launcher_server", lambda: {
-        "controller_host": "127.0.0.1", "controller_port": server.link_port - 1})
+    sa = nl.server_access
+    monkeypatch.setattr(sa, "server_address", lambda: ("127.0.0.1", server.link_port))
+    monkeypatch.setattr(sa, "KNOWN_SERVERS", tmp_path / "known_servers.json")
+    door = ("127.0.0.1", free_port())
+    monkeypatch.setattr(sa, "local_address", lambda slot: door)
+    monkeypatch.setenv(sa.ENV_TOKEN, server.tokens[1])
     monkeypatch.setattr(sys, "argv", ["start_net_link.py", "1"])
     t = threading.Thread(target=nl.main, daemon=True)
     t.start()
@@ -33,7 +40,7 @@ def sidecar(server, tmp_path, monkeypatch):
                 return f[3]
         return None
 
-    table.lua = lua
+    table.lua, table.access = lua, sa
     yield table
     (tmp_path / "stop.txt").write_text("")
     t.join(5)
@@ -101,3 +108,33 @@ def test_sidecar_ignores_a_half_written_file(server, sidecar):
     assert not [s for s in b.got("O") if s.startswith("O|111|")]
     out.write_text("2\nST|111|222|5|9|0|0\nEND\n")
     b.wait_line("O", lambda s: s.startswith("O|111|222|5|"))
+
+
+def test_the_local_door_passes_the_games_requests_on(server, sidecar):
+    sa = sidecar.access
+    assert wait_for(lambda: sa.ask(1, "/warband/battle/status"), what="the net link's local door")
+    a = server.join(0, x=700, y=800, n=9)
+    a.wait_line("O")
+    # The number in the path does not matter: the login decided who this is.
+    got = wait_for(lambda: (t := sa.ask(1, "/warband/poll/0/1000001/1000001/5")) != "0" and t, what="player A's place")
+    assert got.split("|")[1:4] == ["700", "800", "9"]
+    assert sa.ask(1, "/warband/link/status") is None and sa.ask(1, "/warband/event/0/MSG/x") is None
+
+
+def test_no_web_page_gets_through_the_local_door(server, sidecar):
+    sa = sidecar.access
+    wait_for(lambda: sa.ask(1, "/warband/battle/status"), what="the net link's local door")
+    url = sa.local_url(1) + "/warband/battle/status"
+    for headers in ({"Origin": "http://evil.example"}, {"Host": "evil.example"}):
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=5)
+        assert err.value.code == 403
+
+
+def test_the_sidecar_stops_when_another_login_takes_over(server, sidecar):
+    first = wait_for(lambda: server.hub._conns.get(1), what="the sidecar")
+    b = server.join(1)
+    wait_for(lambda: not first._open, what="the sidecar to be closed")
+    b.wait_line("OWN")
+    time.sleep(3)                                      # longer than its reconnect pause
+    assert server.hub._conns[1].stream is not first.stream and b.got("BYE") == []

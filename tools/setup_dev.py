@@ -189,7 +189,11 @@ def make_runtimes() -> None:
         if not common.is_dir():
             shutil.copytree(GAME / "CommonRes", common)
         shutil.copy2(DIST / "CommonRes" / "core_physics_materials.brf", common)
-        shutil.copy2(phase / "Native.txt", phase / "runtime" / "Native.txt")
+        sys.path.append(str(P7))
+        from server_passwords import fill
+
+        (phase / "runtime" / "Native.txt").write_text(
+            fill((phase / "Native.txt").read_text(encoding="utf-8")), encoding="utf-8")
         link(phase / "runtime" / "Modules" / "Native", GAME / "Modules" / "Native")
     link(P10 / "runtime" / "CommonRes", P8 / "runtime" / "CommonRes")
     (P10 / "runtime" / "Modules").mkdir(exist_ok=True)

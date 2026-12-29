@@ -6,10 +6,17 @@ and bridges it to the game's Lua through two small files. Unlike the HTTP poll,
 the link stays up while the game sits in a menu, carries free-form payloads
 (events, later NPC snapshots) and lets the server push.
 
+The connection is TLS 1.3 (wor_tls.py). Nothing is answered or read before the
+first line has logged the client in; the server decides which player it is.
+
 Line protocol, UTF-8, fields split by "|":
 
   client -> server
-    HELLO|slot|proto
+    AUTH|{json}                   the first line, see Gate; answered with
+                                  WELCOME|{json} or DENIED|code|text
+    RQ|id|method|path|base64      a request the game used to make over HTTP
+                                  (poll, duel, stacks, battle status, towns);
+                                  answered with RS|id|status|base64
     HB|lua_age_ms|game_alive      sidecar heartbeat, once a second
     ST|x|y|n|hours|state|view     player state from the Lua tick (fixed ints)
     EV|id|type|data               event from this client; answered with ACK|id
@@ -31,19 +38,31 @@ Line protocol, UTF-8, fields split by "|":
     NQ|epoch|nid,tpl,...;...      its other map parties
     EV|id|type|data               event for this client, resent until EA|id
     ACK|id                        client event <id> was accepted
+    BYE|reason                    the server ends this connection: replaced (the
+                                  same account came in again), kicked, banned
 """
 from __future__ import annotations
 
+import base64
+import hmac
 import json
 import os
+import re
+import secrets
 import socket
+import ssl
 import threading
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+import audit
+import store as store_mod
+import wor_tls
+from store import Denied
+
 LINK_PORT_OFFSET = 1          # link port = HTTP port + 1
-PROTO = 1
+PROTO = 2
 PUSH_INTERVAL = 0.1
 EVENT_RESEND_SEC = 1.0
 EVENT_TTL_SEC = 600.0         # give up on an undeliverable event
@@ -64,6 +83,17 @@ NPC_SEED_SEC = 2.0            # a new owner gets the stored table this long
 # epoch change, on a new connection, on RESYNC|tag, or when most rows changed.
 NPC_DELTA = True
 NPC_FULL_SEC = 10.0
+
+# Limits for whoever connects.
+AUTH_SEC = 10.0               # TLS and login must be done by then
+AUTH_LINE_MAX = 4096
+LINE_MAX = 4 * 1024 * 1024    # the world host's tables are the big lines
+MAX_WAITING = 32              # connections that have not logged in yet
+MAX_LINES_PER_SEC = 1000
+MAX_REQUESTS = 8              # at the same time, per client
+TRY_SEC = 600.0               # wrong logins are counted this long:
+TRY_LIMITS = {"ip+name": 5, "ip": 20, "name": 50}
+SHUT_OUT_CHECK_SEC = 2.0      # how soon a kick or ban by the owner is noticed
 
 
 def _row_patch(old: str, new: str) -> str:
@@ -90,9 +120,10 @@ HOST_SLOT = 2
 PLAYER_SLOTS = (0, 1)
 ALL_SLOTS = PLAYER_SLOTS + (HOST_SLOT,)
 # Persistence (2026-12-12): the world (clock, lord and party tables) and each
-# player's state (position, gold, army) live on the server, in this file. On
-# a restart the world host seeds from the tables like any new owner, and a
-# player whose game starts gets PRESTORE with his saved state.
+# player's state (position, gold, army) live on the server, in its database
+# (store.py). On a restart the world host seeds from the tables like any new
+# owner, and a player whose game starts gets PRESTORE with his saved state.
+# STATE_FILE is the save from before the database: read once, then left alone.
 STATE_FILE = Path(__file__).resolve().parent.parent / "world_state.json"
 STATE_SAVE_SEC = 30.0
 
@@ -101,11 +132,96 @@ def _rows(table: str) -> int:
     return table.count(";") + 1 if table else 0
 
 
+class Gate:
+    """Lets clients in. AUTH json: mode "login" (name, password), "register"
+    (name, password, invite), "session" (token) or "host" (key: the world host,
+    only from this machine); purpose "game" stays connected, "login" only
+    checks and gets its answer. A login answers with a new session token."""
+
+    def __init__(self, store: store_mod.Store, host_key: str = "", log: Callable[[str], None] = print) -> None:
+        self.store = store
+        self.host_key = host_key or secrets.token_urlsafe(32)
+        self.log = log
+        self._lock = threading.Lock()
+        self._tries: Dict[tuple, List[float]] = {}
+
+    def _keys(self, ip: str, name: str) -> Dict[tuple, int]:
+        keys: Dict[tuple, int] = {("ip", ip): TRY_LIMITS["ip"]}
+        if name:
+            name = store_mod.name_key(name)
+            keys.update({("ip+name", ip, name): TRY_LIMITS["ip+name"], ("name", name): TRY_LIMITS["name"]})
+        return keys
+
+    def _count_try(self, ip: str, name: str) -> None:
+        """Counted before the check, so parallel guesses are counted too."""
+        now = time.time()
+        with self._lock:
+            self._tries = {k: t for k, v in self._tries.items() if (t := [x for x in v if now - x < TRY_SEC])}
+            keys = self._keys(ip, name)
+            for key, limit in keys.items():
+                old = self._tries.get(key, [])
+                if len(old) >= limit:
+                    raise Denied("wait", "too many tries, wait %d minutes" % (1 + (old[0] + TRY_SEC - now) // 60))
+            for key in keys:
+                self._tries.setdefault(key, []).append(now)
+
+    def _forget_try(self, ip: str, name: str) -> None:
+        with self._lock:
+            for key in self._keys(ip, name):
+                if self._tries.get(key):
+                    self._tries[key].pop()
+
+    def enter(self, line: str, ip: str) -> Dict[str, object]:
+        """Who this is: {"slot", "name", "account", "token", "purpose"}."""
+        tag, _, body = line.partition("|")
+        if tag != "AUTH":
+            raise Denied("old_client", "this client is too old for the server")
+        try:
+            req = json.loads(body)
+            mode, name = str(req.get("mode")), str(req.get("name", ""))[:64]
+        except (ValueError, AttributeError):
+            raise Denied("bad_request", "not a login") from None
+        if req.get("proto") != PROTO:
+            raise Denied("old_client", "client and server have different versions")
+        out = {"purpose": "game" if req.get("purpose") == "game" else "login", "token": ""}
+        if mode == "host":
+            if not ip.startswith("127.") or not hmac.compare_digest(
+                    str(req.get("key", "")).encode("utf-8"), self.host_key.encode("utf-8")):
+                raise Denied("wrong", "not the world host")
+            return dict(out, slot=HOST_SLOT, name="world host", account=None)
+        if mode == "session":
+            self._count_try(ip, "")
+            acc = self.store.check_session(str(req.get("token", "")))
+            self._forget_try(ip, "")
+        elif mode in ("login", "register"):
+            password = str(req.get("password", ""))
+            self._count_try(ip, name)
+            if mode == "register":
+                acc = self.store.register(name, password, str(req.get("invite", "")))
+                self.log("ACCOUNT %s made, player %d" % (acc["name"], acc["slot"]))
+            else:
+                acc = self.store.check_password(name, password)
+            self._forget_try(ip, name)
+            out["token"] = self.store.new_session(acc["id"], bool(req.get("remember")))
+        else:
+            raise Denied("bad_request", "not a login")
+        return dict(out, slot=int(acc["slot"]), name=str(acc["name"]), account=int(acc["id"]))
+
+
 class LinkHub:
     """Connection registry, heartbeat view and reliable event queues."""
 
-    def __init__(self, world, log_ok: Callable[[str], None], log_err: Callable[[str], None]) -> None:
+    def __init__(self, world, log_ok: Callable[[str], None], log_err: Callable[[str], None],
+                 store: Optional[store_mod.Store] = None, checks: Optional[audit.Audit] = None,
+                 players_simulate: bool = True) -> None:
         self.world = world
+        self.store = store or store_mod.Store()
+        self.audit = checks or audit.Audit()
+        # False where a world host is installed: a player's computer then never
+        # decides what happens in the world, not even while the host starts.
+        self.players_simulate = players_simulate
+        self.request_handler: Optional[Callable[[int, str, str, bytes], tuple]] = None  # controller.api_request
+        self._fixed_at: Dict[int, float] = {}
         self.log_ok = log_ok
         self.log_err = log_err
         self._lock = threading.Lock()
@@ -150,14 +266,21 @@ class LinkHub:
 
     # ---- persistence ----
     def _load_state(self) -> None:
-        try:
-            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            self.log_ok("STATE no %s - new world" % STATE_FILE.name)
-            return
-        except Exception as exc:  # noqa: BLE001
-            self.log_err("STATE %s unreadable (%s) - new world" % (STATE_FILE.name, exc))
-            return
+        world, players = self.store.load_world(), self.store.load_players()
+        if world or players:
+            data = dict(world, players=players, tables={tag: world.get("table_" + tag, "") for tag in NPC_TAGS})
+        else:
+            try:
+                data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+                for slot, state in data.get("players", {}).items():
+                    self.store.save_player(int(slot), str(state))
+                self.log_ok("STATE %s taken over into the database" % STATE_FILE.name)
+            except FileNotFoundError:
+                self.log_ok("STATE nothing saved - new world")
+                return
+            except Exception as exc:  # noqa: BLE001
+                self.log_err("STATE %s unreadable (%s) - new world" % (STATE_FILE.name, exc))
+                return
         self.world_hours = int(data.get("world_hours", 0))
         self.npc_epoch = int(data.get("npc_epoch", 0))
         now = time.time()
@@ -167,8 +290,8 @@ class LinkHub:
                 t = self.npc_tables[tag]
                 t["table"], t["version"], t["changed_at"] = table, 1, now
         self.player_state = {int(k): str(v) for k, v in data.get("players", {}).items()}
-        self.log_ok("STATE loaded %s: world hour %d, %d lords + %d other parties, players %s (saved %s)" % (
-            STATE_FILE.name, self.world_hours, _rows(self.npc_tables["NP"]["table"]),
+        self.log_ok("STATE loaded: world hour %d, %d lords + %d other parties, players %s (saved %s)" % (
+            self.world_hours, _rows(self.npc_tables["NP"]["table"]),
             _rows(self.npc_tables["NQ"]["table"]), sorted(self.player_state), data.get("saved", "?")))
 
     def save_state(self, force: bool = False) -> None:
@@ -181,15 +304,12 @@ class LinkHub:
                 "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "world_hours": self.world_hours,
                 "npc_epoch": self.npc_epoch,
-                "tables": {tag: self.npc_tables[tag]["table"] for tag in NPC_TAGS},
-                "players": {str(k): v for k, v in self.player_state.items()},
             }
-        if not data["world_hours"] and not data["players"]:
-            return  # nothing has run yet: keep the file as it is
+            data.update({"table_" + tag: self.npc_tables[tag]["table"] for tag in NPC_TAGS})
+        if not data["world_hours"]:
+            return  # nothing has run yet: keep what is saved
         try:
-            tmp = STATE_FILE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data), encoding="utf-8")
-            os.replace(tmp, STATE_FILE)
+            self.store.save_world(data)      # the players are saved as they report
             self.state_saves += 1
         except Exception as exc:  # noqa: BLE001
             self.log_err("STATE save failed: %s" % exc)
@@ -234,7 +354,9 @@ class LinkHub:
             elif cur >= 0 and self._slot_live(cur):
                 return
             else:
-                candidates = PLAYER_SLOTS
+                candidates = PLAYER_SLOTS if self.players_simulate else ()
+                if not self.players_simulate:
+                    self.npc_owner = -1   # the host starts from the saved tables when it is back
             for slot in candidates:
                 if slot != cur and self._slot_live(slot):
                     self.npc_owner = slot
@@ -285,7 +407,8 @@ class LinkHub:
             # 4th field: how many parties the server holds, so a new owner
             # knows whether a seed table is on its way.
             held = sum(_rows(str(t["table"])) for t in self.npc_tables.values())
-            lines = ["OWN|%d|%d|%d" % (self.npc_epoch, self.npc_owner, held)]
+            owner = self.npc_owner if self.npc_owner >= 0 or self.players_simulate else HOST_SLOT
+            lines = ["OWN|%d|%d|%d" % (self.npc_epoch, owner, held)]
             for tag in NPC_TAGS:
                 t = self.npc_tables[tag]
                 if not t["table"]:
@@ -386,11 +509,11 @@ class LinkHub:
             if fresh:
                 seen.append(eid)
                 del seen[:-SEEN_IDS_MAX]
-            if fresh and kind == "PSAVE" and slot in PLAYER_SLOTS:
-                # "x|y|gold|stacks" every few seconds: stored, not logged
-                self.player_state[slot] = data
-                return
         if not fresh:
+            return
+        if kind == "PSAVE":
+            if slot in PLAYER_SLOTS:
+                self._player_save(slot, data)   # every few seconds: not logged
             return
         self.log_ok("EVENT <- slot %s  %s %s %s" % (slot, eid, kind, data[:400]))
         if kind == "HELLO" and data == "lua" and slot in PLAYER_SLOTS:
@@ -405,6 +528,22 @@ class LinkHub:
             handler(slot, kind, data)
         except Exception as exc:  # noqa: BLE001
             self.log_err("event handler %s failed: %s" % (kind, exc))
+
+    def _player_save(self, slot: int, data: str) -> None:
+        """Keep what the player's game reports, unless it cannot be true."""
+        old = self.player_state.get(slot, "")
+        verdict, why = self.audit.check(slot, old, data)
+        if verdict != audit.OK:
+            self.log_err("CHECK slot %s %s: %s" % (slot, verdict, why))
+            self.store.note(slot, verdict, why)
+        if verdict == audit.REJECT:
+            # Put the game back to the last good state, once per correction.
+            if old and time.time() - self._fixed_at.get(slot, 0.0) > 30.0:
+                self._fixed_at[slot] = time.time()
+                self.send_event(slot, "PFIX", old)
+            return
+        self.player_state[slot] = data
+        self.store.save_player(slot, data)
 
     def _client_ack(self, slot: int, eid: str) -> None:
         with self._lock:
@@ -433,10 +572,8 @@ class LinkHub:
         """Player: "mode|kind|id" (mode 2 = send troops, kind L lord tid / Q
         party network id). Sent on to the world host with the player's army
         as the server last stored it (PSAVE), not as the request claims."""
-        if slot not in PLAYER_SLOTS:
-            return
         parts = data.split("|")
-        if len(parts) < 3:
+        if slot not in PLAYER_SLOTS or not re.fullmatch(r"[12]\|[LQ]\|\d{1,9}", "|".join(parts[:3]), re.ASCII):
             return
         with self._lock:
             saved = self.player_state.get(slot, "")
@@ -458,7 +595,7 @@ class LinkHub:
         """A player no longer holds a captured lord (ransom, release, defeat):
         the world host, which keeps the lord as that player's prisoner,
         checks it is so and lets him go."""
-        if slot in PLAYER_SLOTS and data.isdigit():
+        if slot in PLAYER_SLOTS and re.fullmatch(r"\d{1,9}", data, re.ASCII):
             self.send_event(HOST_SLOT, "PLX", "%d|%s" % (slot, data))
 
     def _pve_stacks(self, slot: int, kind: str, data: str) -> None:
@@ -499,8 +636,8 @@ class LinkHub:
             for ev in self._outbox[slot].values():
                 ev["sent"] = 0.0      # resend everything on a fresh connection
         if old is not None and old is not conn:
-            old.close()
-        self.log_ok("LINK slot %s connected from %s" % (slot, conn.peer))
+            old.close("replaced")
+        self.log_ok("LINK slot %s (%s) connected from %s" % (slot, conn.name, conn.peer))
 
     def detach(self, slot: int, conn: "LinkConn") -> None:
         with self._lock:
@@ -512,13 +649,21 @@ class LinkHub:
 
 
 class LinkConn:
-    def __init__(self, hub: LinkHub, sock: socket.socket, peer: str) -> None:
+    def __init__(self, hub: LinkHub, gate: Gate, stream: wor_tls.TlsStream, addr: tuple) -> None:
         self.hub = hub
-        self.sock = sock
-        self.peer = peer
+        self.gate = gate
+        self.stream = stream
+        self.ip = str(addr[0])
+        self.peer = "%s:%s" % addr[:2]
         self.slot: Optional[int] = None
-        self._send_lock = threading.Lock()
+        self.name = ""
+        self.account: Optional[int] = None
+        self.since = 0.0
+        self._checked_at = 0.0
+        self._buf = b""
+        self._requests = threading.BoundedSemaphore(MAX_REQUESTS)
         self._open = True
+        self._leaving = False
         self.npc_sent_version: Dict[str, int] = {}
         self.npc_sent_at: Dict[str, float] = {}
         self.npc_seed_epoch: Dict[str, int] = {}
@@ -529,39 +674,103 @@ class LinkConn:
         self.npc_full_at: Dict[str, float] = {}
         self.tx = {"bytes": 0, "full": 0, "delta": 0, "resync": 0}
 
-    def close(self) -> None:
+    def close(self, reason: str = "") -> None:
+        if reason and self._open:
+            self.send_lines(["BYE|" + reason])
+            if self._open:
+                self._open, self._leaving = False, True
+                threading.Thread(target=self._see_off, daemon=True).start()
         self._open = False
+        if not self._leaving:
+            self.stream.close()
+
+    def _see_off(self) -> None:
+        """Closing with something of the client's still unread resets the
+        connection, and the reset can overtake the BYE. So take in what is
+        left until the client has closed, but not for long."""
+        end = time.monotonic() + 2.0
         try:
-            self.sock.close()
+            self.stream.sock.shutdown(socket.SHUT_WR)
+            self.stream.sock.settimeout(0.5)
+            while time.monotonic() < end and self.stream.sock.recv(65536):
+                pass
         except OSError:
             pass
+        self.stream.close()
 
     def send_lines(self, lines: List[str]) -> bool:
         if not lines:
             return True
         data = ("\n".join(lines) + "\n").encode("utf-8", errors="replace")
         try:
-            with self._send_lock:
-                self.sock.sendall(data)
-                self.tx["bytes"] += len(data)
+            self.stream.sendall(data)
+            self.tx["bytes"] += len(data)
             return True
-        except OSError:
+        except (OSError, ValueError):
             self.close()
             return False
+
+    def _next_line(self, limit: int) -> Optional[str]:
+        """The next line, or None once the connection is over."""
+        while b"\n" not in self._buf:
+            if len(self._buf) > limit:
+                raise ValueError("line too long")
+            chunk = self.stream.recv() if self._open else b""
+            if chunk == b"":
+                return None
+            self._buf += chunk or b""
+        raw, self._buf = self._buf.split(b"\n", 1)
+        return raw.decode("utf-8", errors="replace").strip()
+
+    def login(self) -> bool:
+        """TLS and the first line. True when this connection stays."""
+        self.stream.handshake(AUTH_SEC)
+        # A slow sender must not hold the place longer than a silent one.
+        late = threading.Timer(AUTH_SEC, self.stream.close)
+        late.daemon = True
+        late.start()
+        try:
+            line = self._next_line(AUTH_LINE_MAX)
+        finally:
+            late.cancel()
+        if line is None:
+            return False
+        try:
+            who = self.gate.enter(line, self.ip)
+        except Denied as exc:
+            self.hub.log_err("LINK %s refused: %s" % (self.peer, exc))
+            self.send_lines(["DENIED|%s|%s" % (exc.code, exc)])
+            return False
+        self.send_lines(["WELCOME|" + json.dumps({k: who[k] for k in ("slot", "name", "token")})])
+        if who["purpose"] != "game":
+            return False
+        self.name, self.account, self.since = str(who["name"]), who["account"], time.time()
+        self.slot = int(who["slot"])
+        self.hub.attach(self.slot, self)
+        return True
+
+    def _request(self, rid: str, method: str, path: str, body: str) -> None:
+        def run() -> None:
+            try:
+                status, text = self.hub.request_handler(self.slot, method, path, base64.b64decode(body))
+            except Exception as exc:  # noqa: BLE001
+                self.hub.log_err("LINK request %s %s failed: %r" % (method, path[:120], exc))
+                status, text = 500, ""
+            finally:
+                self._requests.release()
+            self.send_lines(["RS|%s|%d|%s" % (rid, status, base64.b64encode(text.encode("utf-8")).decode("ascii"))])
+
+        if self.hub.request_handler is None or not self._requests.acquire(blocking=False):
+            self.send_lines(["RS|%s|503|" % rid])
+        elif "/location/" in path:      # may take a minute: a town server starts
+            threading.Thread(target=run, daemon=True).start()
+        else:
+            run()
 
     def _handle(self, line: str) -> None:
         parts = line.split("|")
         tag = parts[0]
         hub = self.hub
-        if tag == "HELLO" and len(parts) >= 2:
-            slot = int(parts[1])
-            if slot not in ALL_SLOTS:
-                raise ValueError("bad slot %r" % parts[1])
-            self.slot = slot
-            hub.attach(slot, self)
-            return
-        if self.slot is None:
-            return
         slot = self.slot
         if tag == "HB" and len(parts) >= 3:
             hub.note_hb(slot, int(parts[1]), int(parts[2]))
@@ -584,6 +793,8 @@ class LinkConn:
             hub._client_ack(slot, parts[1])
         elif tag in NPC_TAGS and len(parts) >= 4:
             hub.note_npc(tag, slot, int(parts[1]), int(parts[2]), parts[3])
+        elif tag == "RQ" and len(parts) == 5 and slot != HOST_SLOT:
+            self._request(*parts[1:])
         elif tag == "RESYNC" and len(parts) >= 2:
             # the sidecar's copy did not add up: next push is a full table
             self.npc_rows.pop(parts[1], None)
@@ -591,24 +802,26 @@ class LinkConn:
             hub.log_ok("LINK slot %s asked for a full %s table" % (slot, parts[1]))
 
     def reader(self) -> None:
-        buf = b""
+        second, lines = 0, 0
         try:
-            self.sock.settimeout(LINK_FRESH_SEC * 3)
+            self.stream.sock.settimeout(LINK_FRESH_SEC * 3)
             while self._open:
-                chunk = self.sock.recv(65536)
-                if not chunk:
+                line = self._next_line(LINE_MAX)
+                if line is None:
                     break
-                buf += chunk
-                while b"\n" in buf:
-                    raw, buf = buf.split(b"\n", 1)
-                    line = raw.decode("utf-8", errors="replace").strip()
-                    if not line:
-                        continue
-                    try:
-                        self._handle(line)
-                    except (ValueError, IndexError) as exc:
-                        self.hub.log_err("LINK bad line %r: %s" % (line[:80], exc))
-        except OSError:
+                if not line:
+                    continue
+                if int(time.time()) != second:
+                    second, lines = int(time.time()), 0
+                lines += 1
+                if lines > MAX_LINES_PER_SEC:
+                    self.hub.log_err("LINK slot %s sends too much: closed" % self.slot)
+                    break
+                try:
+                    self._handle(line)
+                except (ValueError, IndexError, OverflowError) as exc:
+                    self.hub.log_err("LINK bad line %r: %s" % (line[:80], exc))
+        except (OSError, ValueError):
             pass
         finally:
             self.close()
@@ -617,26 +830,72 @@ class LinkConn:
 
     def pusher(self) -> None:
         while self._open:
-            if self.slot is not None:
-                self.hub.npc_owner_tick()
-                self.hub.save_state()
-                lines = [] if self.slot == HOST_SLOT else [self.hub.world.link_other_line(self.slot)]
-                clk = self.hub.clock_line()
-                if clk:
-                    lines.append(clk)
-                lines.extend(self.hub.npc_lines(self.slot, self))
-                lines.extend(self.hub._due_events(self.slot))
-                if not self.send_lines(lines):
+            now = time.time()
+            if self.account is not None and now - self._checked_at >= SHUT_OUT_CHECK_SEC:
+                self._checked_at = now
+                why = self.hub.store.shut_out(self.account, self.since)
+                if why:
+                    self.hub.log_ok("LINK slot %s (%s) %s" % (self.slot, self.name, why))
+                    self.close(why)
                     break
+            self.hub.npc_owner_tick()
+            self.hub.save_state()
+            lines = [] if self.slot == HOST_SLOT else [self.hub.world.link_other_line(self.slot)]
+            clk = self.hub.clock_line()
+            if clk:
+                lines.append(clk)
+            lines.extend(self.hub.npc_lines(self.slot, self))
+            lines.extend(self.hub._due_events(self.slot))
+            if not self.send_lines(lines):
+                break
             time.sleep(PUSH_INTERVAL)
 
 
-def start_link_server(hub: LinkHub, port: int, stop_event: threading.Event) -> None:
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("0.0.0.0", port))
-    srv.listen(8)
+def listen(host: str, port: int, backlog: int, patience: float = 5.0) -> socket.socket:
+    """A listening socket. Windows can hold a port for a moment after its last
+    user closed it (a quick restart), so a taken port is tried again."""
+    end = time.monotonic() + patience
+    while True:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name == "nt":      # no second program may listen on our port
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            srv.bind((host, port))
+            srv.listen(backlog)
+            return srv
+        except OSError:
+            srv.close()
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.1)
+
+
+def start_link_server(hub: LinkHub, port: int, stop_event: threading.Event, tls: ssl.SSLContext,
+                      gate: Gate) -> None:
+    srv = listen("0.0.0.0", port, 16)
     srv.settimeout(0.5)
+
+    waiting = threading.BoundedSemaphore(MAX_WAITING)
+
+    def serve(client: socket.socket, addr: tuple) -> None:
+        conn = LinkConn(hub, gate, wor_tls.TlsStream(client, tls, server_side=True), addr)
+        try:
+            stays = conn.login()
+        except (OSError, ValueError) as exc:     # ssl errors are OSErrors
+            hub.log_err("LINK %s:%s no login: %s" % (addr[0], addr[1], str(exc)[:120]))
+            stays = False
+        except Exception as exc:  # noqa: BLE001
+            hub.log_err("LINK login failed: %r" % exc)
+            stays = False
+        finally:
+            waiting.release()
+        if not stays:
+            conn.close()
+            return
+        threading.Thread(target=conn.pusher, daemon=True).start()
+        conn.reader()
 
     def loop() -> None:
         while not stop_event.is_set():
@@ -646,10 +905,11 @@ def start_link_server(hub: LinkHub, port: int, stop_event: threading.Event) -> N
                 continue
             except OSError:
                 break
+            if not waiting.acquire(blocking=False):
+                client.close()
+                continue
             client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            conn = LinkConn(hub, client, "%s:%s" % addr)
-            threading.Thread(target=conn.reader, daemon=True).start()
-            threading.Thread(target=conn.pusher, daemon=True).start()
+            threading.Thread(target=serve, args=(client, addr), daemon=True).start()
         srv.close()
 
     threading.Thread(target=loop, daemon=True).start()

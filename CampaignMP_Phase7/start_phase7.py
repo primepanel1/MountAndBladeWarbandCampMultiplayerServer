@@ -100,7 +100,9 @@ def install_dedicated_config() -> Path:
         raise FileNotFoundError("Phase 7 Native.txt missing")
     dst = RT / "Native.txt"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dst)
+    from server_passwords import fill
+
+    dst.write_text(fill(src.read_text(encoding="utf-8")), encoding="utf-8")
     cfg = RT / "server_config.ini"
     if not cfg.is_file() and (P6_RT / "server_config.ini").is_file():
         shutil.copy2(P6_RT / "server_config.ini", cfg)
@@ -182,7 +184,7 @@ def _main(test: bool = False) -> int:
 
     print("Starting Phase 7 controller...")
     subprocess.Popen(
-        [sys.executable, str(CTRL)],
+        [sys.executable, str(CTRL), "--open-local"],
         cwd=str(CTRL.parent),
         creationflags=flags,
     )

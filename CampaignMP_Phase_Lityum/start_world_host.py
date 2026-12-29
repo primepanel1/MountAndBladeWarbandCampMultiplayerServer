@@ -92,6 +92,9 @@ def prepare() -> None:
             (LUA / name).unlink()
         except OSError:
             pass
+    from server_access import HOST_SLOT, local_url, patch_game_urls
+
+    patch_game_urls(RT / "Modules" / MODULE, local_url(HOST_SLOT))
     # Engine main menu: only a full-window, invisible Start New Game button.
     try:
         sys.path.insert(0, str(POC.parent))

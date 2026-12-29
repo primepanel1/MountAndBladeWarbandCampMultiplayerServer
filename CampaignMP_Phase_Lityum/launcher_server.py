@@ -30,6 +30,7 @@ DEFAULTS = {
     "location_port": 7250,
     "ipc_host": "127.0.0.1",
     "ipc_port": 8765,
+    "player_slot": 0,
 }
 
 

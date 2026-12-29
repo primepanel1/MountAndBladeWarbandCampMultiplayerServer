@@ -2,11 +2,8 @@
 """Upload local party_stacks.txt / terrain.txt to the server battle_cache."""
 from __future__ import annotations
 
-import json
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
@@ -15,6 +12,7 @@ P7 = WARBAND / "CampaignMP_Phase7"
 
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
+import server_access  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 from wor_layout import newest_lua_file  # noqa: E402
 
@@ -45,27 +43,6 @@ def log(msg: str) -> None:
         pass
 
 
-def controller_urls(cfg: dict) -> list[str]:
-    host = str(cfg.get("controller_host") or "127.0.0.1")
-    ports: list[int] = []
-    try:
-        ports.append(int(cfg.get("controller_port") or 27100))
-    except (TypeError, ValueError):
-        ports.append(27100)
-    for part in str(cfg.get("controller_alt_ports") or "").split(","):
-        part = part.strip()
-        if part.isdigit():
-            p = int(part)
-            if p not in ports:
-                ports.append(p)
-    urls: list[str] = []
-    for port in ports:
-        urls.append("http://%s:%d/warband/stacks" % (host, port))
-        if port == 80:
-            urls.insert(0, "http://%s/warband/stacks" % host)
-    return urls
-
-
 def read_upload_body(slot: int) -> str:
     stacks_path = newest_for_slot(slot, "party_stacks.txt")
     terrain_path = newest_for_slot(slot, "terrain.txt")
@@ -85,23 +62,6 @@ def read_upload_body(slot: int) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def post_stacks(url_base: str, slot: int, body: str) -> bool:
-    if not body.strip():
-        return False
-    url = "%s/%d" % (url_base.rstrip("/"), int(slot))
-    req = urllib.request.Request(
-        url,
-        data=body.encode("utf-8"),
-        method="POST",
-        headers={"Content-Type": "text/plain"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            return 200 <= resp.status < 300
-    except (urllib.error.URLError, OSError, TimeoutError):
-        return False
-
-
 def resolve_slot() -> int:
     if len(sys.argv) > 1 and sys.argv[1].isdigit():
         return 1 if int(sys.argv[1]) == 1 else 0
@@ -116,9 +76,7 @@ def main() -> int:
     if STOP.is_file():
         STOP.unlink()
     slot = resolve_slot()
-    cfg = load_launcher_server()
-    urls = controller_urls(cfg)
-    log("stack sync slot=%d mod=%s -> %s" % (slot, SLOT_MODULES[slot], urls[0] if urls else "?"))
+    log("stack sync slot=%d mod=%s" % (slot, SLOT_MODULES[slot]))
     last_body = ""
     while True:
         if STOP.is_file():
@@ -126,12 +84,7 @@ def main() -> int:
             return 0
         body = read_upload_body(slot)
         if body.strip() and body != last_body:
-            ok = False
-            for url in urls:
-                if post_stacks(url, slot, body):
-                    ok = True
-                    break
-            if ok:
+            if server_access.ask(slot, "/warband/stacks", body.encode("utf-8")) is not None:
                 log("uploaded %d bytes" % len(body))
                 last_body = body
         time.sleep(2.0)

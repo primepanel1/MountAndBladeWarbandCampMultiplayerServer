@@ -98,16 +98,11 @@ class SettingsPageView(QWidget):
         self._lbl_style = lbl_style
 
         self._add_section_title(inner, "OYUNCU KİMLİĞİ")
-        self._add_label(inner, "OYUNCU SLOT (aynı sunucuda her client farklı olmalı)")
-        self.player_slot_combo = QComboBox()
-        self.player_slot_combo.setStyleSheet(styles.settings_combo())
-        self.player_slot_combo.addItem("Player A — slot 0", 0)
-        self.player_slot_combo.addItem("Player B — slot 1", 1)
-        pslot = int(launcher.cfg.get("player_slot", 0))
-        pidx = self.player_slot_combo.findData(pslot)
-        if pidx >= 0:
-            self.player_slot_combo.setCurrentIndex(pidx)
-        inner.addWidget(self.player_slot_combo)
+        # Which character is played comes from the account, not from here.
+        logout = RefinedButton("Oturumu kapat", accent=False)
+        logout.setMinimumHeight(38)
+        logout.clicked.connect(launcher._log_out)
+        inner.addWidget(logout)
 
         self._add_label(inner, "OYUNCU ADI (karakter adı)")
         self.player_name = QLineEdit(str(launcher.cfg.get("player_name") or ""))
@@ -167,9 +162,7 @@ class SettingsPageView(QWidget):
 
         port_row1 = QHBoxLayout()
         self.controller_port = QLineEdit(str(launcher.cfg.get("controller_port", 27100)))
-        self.controller_alt_ports = QLineEdit(str(launcher.cfg.get("controller_alt_ports", "8080,80")))
         port_row1.addWidget(self._field_col("CONTROLLER PORT", self.controller_port))
-        port_row1.addWidget(self._field_col("ALT PORTLAR (virgülle)", self.controller_alt_ports))
         inner.addLayout(port_row1)
 
         port_row2 = QHBoxLayout()
@@ -185,13 +178,6 @@ class SettingsPageView(QWidget):
         port_row3.addWidget(self._field_col("LOCATION HOST", self.location_host))
         port_row3.addWidget(self._field_col("LOCATION PORT", self.location_port))
         inner.addLayout(port_row3)
-
-        port_row4 = QHBoxLayout()
-        self.ipc_host = QLineEdit(str(launcher.cfg.get("ipc_host", "127.0.0.1")))
-        self.ipc_port = QLineEdit(str(launcher.cfg.get("ipc_port", 8765)))
-        port_row4.addWidget(self._field_col("IPC HOST", self.ipc_host))
-        port_row4.addWidget(self._field_col("IPC PORT", self.ipc_port))
-        inner.addLayout(port_row4)
 
         inner.addWidget(DividerWidget())
         self._add_section_title(inner, "DİL VE SES")
@@ -282,7 +268,7 @@ class SettingsPageView(QWidget):
         host = self.server_ip.text().strip()
         if not host:
             return
-        for edit in (self.controller_host, self.battle_host, self.location_host, self.ipc_host):
+        for edit in (self.controller_host, self.battle_host, self.location_host):
             edit.setText(host)
 
     def _browse_exe(self) -> None:
@@ -311,20 +297,13 @@ class SettingsPageView(QWidget):
         self.path_edit.setText(str(cfg.get("game_executable") or ""))
         self.mod_edit.setText(str(cfg.get("warband_mod") or DEFAULT_WARBAND_MOD))
         self.wse_check.setChecked(bool(cfg.get("use_wse", False)))
-        pslot = int(cfg.get("player_slot", 0))
-        pidx = self.player_slot_combo.findData(pslot)
-        if pidx >= 0:
-            self.player_slot_combo.setCurrentIndex(pidx)
         self.player_name.setText(str(cfg.get("player_name") or ""))
         self.controller_host.setText(str(cfg.get("controller_host", "127.0.0.1")))
         self.controller_port.setText(str(cfg.get("controller_port", 27100)))
-        self.controller_alt_ports.setText(str(cfg.get("controller_alt_ports", "8080,80")))
         self.battle_host.setText(str(cfg.get("battle_host", "127.0.0.1")))
         self.battle_port.setText(str(cfg.get("battle_port", 7248)))
         self.location_host.setText(str(cfg.get("location_host", "127.0.0.1")))
         self.location_port.setText(str(cfg.get("location_port", 7250)))
-        self.ipc_host.setText(str(cfg.get("ipc_host", "127.0.0.1")))
-        self.ipc_port.setText(str(cfg.get("ipc_port", 8765)))
         lang = str(cfg.get("game_language") or "en").lower()
         lang_idx = self.lang_combo.findData(lang)
         if lang_idx >= 0:
@@ -339,7 +318,6 @@ class SettingsPageView(QWidget):
         cfg = dict(self._launcher.cfg)
         cfg["game_executable"] = self.path_edit.text().strip()
         cfg["game_name"] = APP_TITLE
-        cfg["player_slot"] = int(self.player_slot_combo.currentData() or 0)
         cfg["player_name"] = self.player_name.text().strip()
         cfg["warband_mod"] = self.mod_edit.text().strip() or DEFAULT_WARBAND_MOD
         cfg["use_wse"] = self.wse_check.isChecked()
@@ -349,13 +327,10 @@ class SettingsPageView(QWidget):
         cfg["game_language"] = str(lang or "en")
         cfg["controller_host"] = self.controller_host.text().strip() or "127.0.0.1"
         cfg["controller_port"] = int(self.controller_port.text().strip() or "27100")
-        cfg["controller_alt_ports"] = self.controller_alt_ports.text().strip() or "8080,80"
         cfg["battle_host"] = self.battle_host.text().strip() or "127.0.0.1"
         cfg["battle_port"] = int(self.battle_port.text().strip() or "7248")
         cfg["location_host"] = self.location_host.text().strip() or "127.0.0.1"
         cfg["location_port"] = int(self.location_port.text().strip() or "7250")
-        cfg["ipc_host"] = self.ipc_host.text().strip() or "127.0.0.1"
-        cfg["ipc_port"] = int(self.ipc_port.text().strip() or "8765")
         return cfg
 
     def set_language_code(self, code: str) -> None:

@@ -169,7 +169,8 @@ def main() -> int:
     # 5. the scripts that run it
     if bundle.resolve() != DEV.resolve():
         lit = bundle / "CampaignMP_Phase_Lityum"
-        for name in ("start_world_host.py", "start_net_link.py", "lua_dual.lua"):
+        for name in ("start_world_host.py", "start_net_link.py", "server_access.py", "launcher_server.py",
+                     "lua_dual.lua"):
             if (HERE / name).is_file():
                 put_file(HERE / name, lit / name)
     log("world host ready: %s --module %s" % (rt / HOST_EXE, HOST_MODULE))

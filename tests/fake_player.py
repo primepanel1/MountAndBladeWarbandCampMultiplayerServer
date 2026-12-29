@@ -1,13 +1,18 @@
-"""A player without the game: speaks the link protocol like start_net_link.py.
+"""A player without the game: speaks the link protocol like start_net_link.py,
+over the real encrypted link and with a real login.
 
 Sends its state ten times a second, acknowledges events and rebuilds nothing:
 the raw lines are kept in .lines for the tests to look at.
 """
 from __future__ import annotations
 
+import base64
+import json
 import socket
 import threading
 import time
+
+import wor_tls
 
 
 def wait_for(cond, timeout: float = 5.0, what: str = "condition"):
@@ -21,8 +26,40 @@ def wait_for(cond, timeout: float = 5.0, what: str = "condition"):
     raise AssertionError("timed out waiting for " + what)
 
 
+def open_link(port: int) -> wor_tls.TlsStream:
+    """An encrypted connection that has not logged in."""
+    sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+    stream = wor_tls.TlsStream(sock, wor_tls.client_context(), server_side=False)
+    stream.handshake(5)
+    return stream
+
+
+def read_line(stream, buf: bytes = b"") -> tuple:
+    """(next line, rest); ("", b"") when the server closed the connection."""
+    while b"\n" not in buf:
+        try:
+            chunk = stream.recv()
+        except ConnectionError:
+            chunk = b""
+        if chunk == b"":
+            return "", b""
+        buf += chunk or b""
+    raw, rest = buf.split(b"\n", 1)
+    return raw.decode(), rest
+
+
+def log_in(port: int, **auth) -> str:
+    """The server's answer to one login try."""
+    stream = open_link(port)
+    try:
+        stream.sendall(("AUTH|" + json.dumps(dict({"proto": 2, "purpose": "login"}, **auth)) + "\n").encode())
+        return read_line(stream)[0]
+    finally:
+        stream.close()
+
+
 class FakePlayer:
-    def __init__(self, port: int, slot: int, x: int = 0, y: int = 0, n: int = 10,
+    def __init__(self, port: int, slot: int, auth: dict, x: int = 0, y: int = 0, n: int = 10,
                  hours: int = 10, ack: bool = True, live: bool = True) -> None:
         self.slot, self.x, self.y, self.n, self.hours = slot, x, y, n, hours
         self.ack = ack
@@ -32,16 +69,18 @@ class FakePlayer:
         self._next = 1
         self._open = True
         self._lock = threading.Lock()
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-        self.sock.settimeout(0.2)
-        self.send("HELLO|%d|1" % slot)
+        self.stream = open_link(port)
+        self.send("AUTH|" + json.dumps(dict({"proto": 2, "purpose": "game"}, **auth)))
+        self.welcome, self._rest = read_line(self.stream)
+        assert self.welcome.startswith("WELCOME|"), self.welcome
+        self.stream.sock.settimeout(0.2)
         self.send("HB|50|1")
         for loop in (self._read, self._tick):
             threading.Thread(target=loop, daemon=True).start()
 
     def send(self, line: str) -> None:
         with self._lock:
-            self.sock.sendall((line + "\n").encode())
+            self.stream.sendall((line + "\n").encode())
 
     def event(self, kind: str, data: str = "", eid: str | None = None) -> str:
         if eid is None:
@@ -51,6 +90,13 @@ class FakePlayer:
 
     def table(self, tag: str, epoch: int, rows: str) -> None:
         self.send("%s|%d|0|%s" % (tag, epoch, rows))
+
+    def ask(self, path: str, body: bytes = b"", method: str = "GET") -> tuple:
+        """(status, text) of a game request over the link."""
+        rid, self._next = "q%d" % self._next, self._next + 1
+        self.send("RQ|%s|%s|%s|%s" % (rid, method, path, base64.b64encode(body).decode()))
+        f = self.wait_line("RS", lambda s: s.split("|")[1] == rid).split("|")
+        return int(f[2]), base64.b64decode(f[3]).decode()
 
     def got(self, tag: str) -> list[str]:
         return [ln for ln in list(self.lines) if ln.split("|", 1)[0] == tag]
@@ -80,17 +126,17 @@ class FakePlayer:
             time.sleep(0.1)
 
     def _read(self) -> None:
-        buf = b""
+        buf = self._rest
         while self._open:
             try:
-                chunk = self.sock.recv(65536)
+                chunk = self.stream.recv()
             except socket.timeout:
                 continue
             except OSError:
                 return
-            if not chunk:
+            if chunk == b"":
                 return
-            buf += chunk
+            buf += chunk or b""
             while b"\n" in buf:
                 raw, buf = buf.split(b"\n", 1)
                 line = raw.decode()
@@ -106,4 +152,4 @@ class FakePlayer:
 
     def close(self) -> None:
         self._open = False
-        self.sock.close()
+        self.stream.close()

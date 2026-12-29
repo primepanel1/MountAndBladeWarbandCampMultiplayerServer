@@ -97,8 +97,10 @@ class ManagerIpcServer:
             st = mgr.restart_location(req["key"])
             return {"ok": True, "location": st.to_dict()}
         if cmd == "ensure":
+            from ..backends.native_windows import join_password
+
             st = mgr.ensure_ready(req["mp_scene"], int(req.get("instance_id") or 1))
-            return {"ok": True, "location": st.to_dict()}
+            return {"ok": True, "location": dict(st.to_dict(), password=join_password(st.mp_scene))}
         if cmd == "start_category":
             return {"ok": True, "keys": mgr.start_category(req["category"])}
         if cmd == "stop_category":

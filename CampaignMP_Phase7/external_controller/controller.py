@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Phase 7 shared-world HTTP server (Python 3). Poll protocol identical to Phase 5.
+"""The game server: accounts, the encrypted client link, battles and world state.
 
-Two WSE2 campaign clients GET-poll this process. Challenge/accept uses /warband/duel/.
-After Accept, both clients are told 127.0.0.1:7240 via lua/connect_addr.txt.
+Players only reach the link (link_server.py), and only after logging in. The
+game still asks for its map polls and duels over HTTP, but it asks the player's
+own net link, which passes them on (api_request). The HTTP port here answers
+this machine only and is for the owner's tools: everything but /health needs
+the key in secrets/admin.key.
 
-  python controller.py           GET log window
-  python controller.py --server  same, HTTP only
+  python controller.py               the server
+  python controller.py --open-local  no key needed: the old one-PC test scripts
 
 Do not use getwch(). Do not point this at Phase 4/5 live modules or Phase 6 PoC.
 """
@@ -14,20 +17,24 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hmac
 import json
 import os
+import re
+import secrets
 import socket
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import audit
 import battle
 from protocol import (
     BATTLE_HOST,
@@ -58,6 +65,10 @@ MODULE_DIRS = (
     PHASE7_ROOT / "runtime" / "Modules" / "RemotePlayerPhase7B",
 )
 BATTLE_CACHE_DIR: Path | None = None
+SECRETS_DIR = PHASE7_ROOT / "secrets"   # certificate, admin and world host keys
+ADMIN_KEY = ""                          # set in run_server
+OPEN_LOCAL = False
+LOCATION_MANAGER = ("127.0.0.1", 8765)
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -173,8 +184,6 @@ class WorldState:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.players = {"player_a": _empty(), "player_b": _empty()}
-        self.lords: Dict[int, Dict[str, object]] = {}
-        self.lord_rr = 0
         self.poll_count = 0
         self.last_heartbeat_at = 0.0
         self.connected = False
@@ -267,16 +276,6 @@ class WorldState:
         send_duel_events(duel_events)
         if accepted:
             begin_battle(accepted)
-
-    def note_lord(self, slot: int, tid: int, x_fixed: int, y_fixed: int) -> None:
-        mx, my = fixed_to_map(x_fixed, y_fixed)
-        with self._lock:
-            self.lords[int(tid)] = {
-                "x": mx,
-                "y": my,
-                "updated": time.time(),
-                "slot": int(slot),
-            }
 
     def _world_hours_locked(self) -> int:
         """Latest campaign hour among clients that are still polling."""
@@ -454,7 +453,9 @@ def store_battle_stack(slot: int, body: bytes) -> None:
         terrain_path.write_text(terrain_val + "\n", encoding="utf-8")
 
 
-def battle_status_json() -> str:
+def battle_status_json(slot: int | None = None) -> str:
+    """slot: the player who asks. Only who fights gets the armies, the result
+    and the password of the battle server. None: the owner, who sees all."""
     cache = battle_cache_dir()
     state = "idle"
     state_path = cache / "state.txt"
@@ -502,6 +503,10 @@ def battle_status_json() -> str:
         "last_result_at": last_result_at,
         "campaign_state": campaign_state,
     }
+    if slot is None or slot in payload["participants"]:
+        payload["password"] = str(who.get("password") or "")
+    else:
+        payload.update(result="", last_result="", campaign_state="")
     return json.dumps(payload)
 
 
@@ -529,6 +534,81 @@ def _http_reply(client: socket.socket, body: str) -> None:
     client.sendall(header + payload)
 
 
+def game_request(slot: int, segs: list, body: bytes = b"") -> str | None:
+    """What a player's game may ask, for the player `slot`; None: no such thing."""
+    kind = segs[1] if len(segs) >= 2 and segs[0] == "warband" else ""
+    if kind == "battle" and segs[2:] == ["status"]:
+        return battle_status_json(slot)
+    if kind == "stacks":
+        store_battle_stack(slot, body)
+        return "ok"
+    try:
+        v = [int(s) for s in segs[3:]]
+    except ValueError:
+        return None
+    if any(abs(n) > 2 ** 31 for n in v):
+        return None
+    if kind == "poll" and len(v) >= 3:
+        v += [0, 0, -1][len(v) - 3:]     # hours, reported, sees
+        WORLD.note_poll(slot, v[0] - COORD_BIAS, v[1] - COORD_BIAS, v[2], v[3], v[4], v[5])
+        return WORLD.other_body(slot)
+    if kind == "duel" and len(v) >= 3:
+        WORLD.note_duel(slot, v[0] - COORD_BIAS, v[1] - COORD_BIAS)
+        return encode_warband_body([CMD_NONE])
+    if kind == "lord" and len(v) >= 3:
+        return encode_warband_body([CMD_NONE])      # the link carries the lords now
+    return None
+
+
+def ask_location_manager(msg: dict) -> dict:
+    with socket.create_connection(LOCATION_MANAGER, timeout=90.0) as sock:
+        sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
+        buf = b""
+        while b"\n" not in buf:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    return json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+
+
+def location_request(what: list) -> str | None:
+    """Towns: a player may ask for one to be open and which are, nothing else."""
+    if what == ["ping"] or what == ["snapshot"]:
+        msg = {"cmd": what[0]}
+    elif len(what) == 2 and what[0] == "ensure" and re.fullmatch(r"\w{1,64}", what[1], re.ASCII):
+        msg = {"cmd": "ensure", "mp_scene": what[1]}
+    else:
+        return None
+    try:
+        return json.dumps(ask_location_manager(msg))
+    except (OSError, ValueError) as exc:
+        return json.dumps({"ok": False, "error": "location manager: %s" % exc})
+
+
+def api_request(slot: int, method: str, path: str, body: bytes) -> tuple:
+    """A request of a logged-in player's game, over the link. The player number
+    in the path is ignored: it is always the one he logged in as."""
+    segs = [p for p in path.split("?", 1)[0].split("/") if p]
+    if segs[:2] == ["warband", "location"]:
+        text = location_request(segs[2:])
+    else:
+        text = game_request(slot, segs, body)
+    return (200, text) if text is not None else (403, "")
+
+
+def allowed_local(addr, headers: Dict[str, str], port: int) -> bool:
+    """The owner's tools on this machine. A web page open in a browser here
+    must not get through either: it cannot know the key, and it says so in
+    Host or Origin."""
+    if not str(addr[0]).startswith("127.") or "origin" in headers:
+        return False
+    if headers.get("host", "127.0.0.1").rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
+        return False
+    return OPEN_LOCAL or bool(ADMIN_KEY) and hmac.compare_digest(
+        headers.get("x-wor-key", "").encode("utf-8"), ADMIN_KEY.encode("utf-8"))
+
+
 def handle_http_client(client: socket.socket, addr, port: int) -> None:
     try:
         client.settimeout(3)
@@ -553,6 +633,10 @@ def handle_http_client(client: socket.socket, addr, port: int) -> None:
             method = parts[0].upper()
             path = parts[1].split("?", 1)[0]
         body_bytes = b""
+        headers: Dict[str, str] = {}
+        for hl in re.split(rb"\r?\n\r?\n", data, maxsplit=1)[0].split(b"\n")[1:]:
+            name, _, value = hl.decode("latin-1").partition(":")
+            headers[name.strip().lower()] = value.strip()
         sep = b"\r\n\r\n" if b"\r\n\r\n" in data else (b"\n\n" if b"\n\n" in data else None)
         if sep:
             head, body_bytes = data.split(sep, 1)
@@ -576,9 +660,6 @@ def handle_http_client(client: socket.socket, addr, port: int) -> None:
         if path.rstrip("/") == "/health":
             _http_reply(client, "ok")
             return
-        if path.rstrip("/") == "/battle":
-            _http_reply(client, WORLD.snapshot())
-            return
         segs = [p for p in path.split("/") if p]
         # The world host (slot 2) runs the same module, so it polls too. It is
         # not a player: never let it touch player state (unknown slots used to
@@ -587,19 +668,15 @@ def handle_http_client(client: socket.socket, addr, port: int) -> None:
                 and segs[1] in ("poll", "duel", "lord", "stacks", "battlestack")):
             _http_reply(client, encode_warband_body([CMD_NONE]))
             return
+        if not allowed_local(addr, headers, port):
+            log_err("HTTP %s %s refused: no key" % (addr[0], path[:80]))
+            client.sendall(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        if path.rstrip("/") == "/battle":
+            _http_reply(client, WORLD.snapshot())
+            return
         if len(segs) >= 3 and segs[0] == "warband" and segs[1] == "battle" and segs[2] == "status":
             _http_reply_json(client, battle_status_json())
-            return
-        if method == "POST" and len(segs) >= 3 and segs[0] == "warband" and segs[1] == "stacks":
-            try:
-                slot = int(segs[2])
-                if slot not in (SLOT_A, SLOT_B):
-                    slot = SLOT_A
-            except ValueError:
-                slot = SLOT_A
-            store_battle_stack(slot, body_bytes)
-            log_ok("stored battle stacks slot=%s bytes=%d" % (slot_name(slot), len(body_bytes)))
-            _http_reply(client, "ok")
             return
         if len(segs) >= 4 and segs[0] == "warband" and segs[1] == "event":
             # Test/admin: /warband/event/<slot|all>/<type>/<data...>
@@ -636,67 +713,11 @@ def handle_http_client(client: socket.socket, addr, port: int) -> None:
             else:
                 _http_reply(client, json.dumps(LINK.status()))
             return
-        x_fixed = y_fixed = n = slot = tid = 0
-        parsed = False
-        hours = 0
-        reported = 0
-        sees = -1
-        parsed_lord = False
-        parsed_duel = False
-        duel_action = 0
-        if len(segs) >= 2 and segs[0] == "warband" and segs[1] == "duel":
-            try:
-                if len(segs) >= 6:
-                    slot = int(segs[2])
-                    if slot not in (SLOT_A, SLOT_B):
-                        slot = SLOT_A
-                    duel_action = int(segs[3]) - COORD_BIAS
-                    n = int(segs[4]) - COORD_BIAS
-                    parsed_duel = True
-            except ValueError:
-                pass
-        elif len(segs) >= 2 and segs[0] == "warband" and segs[1] == "lord":
-            try:
-                if len(segs) >= 6:
-                    slot = int(segs[2])
-                    if slot not in (SLOT_A, SLOT_B):
-                        slot = SLOT_A
-                    tid = int(segs[3]) - COORD_BIAS
-                    x_fixed = int(segs[4]) - COORD_BIAS
-                    y_fixed = int(segs[5]) - COORD_BIAS
-                    parsed_lord = True
-            except ValueError:
-                pass
-        elif len(segs) >= 2 and segs[0] == "warband" and segs[1] == "poll":
-            try:
-                if len(segs) >= 6:
-                    slot = int(segs[2])
-                    if slot not in (SLOT_A, SLOT_B):
-                        slot = SLOT_A
-                    x_fixed = int(segs[3]) - COORD_BIAS
-                    y_fixed = int(segs[4]) - COORD_BIAS
-                    n = int(segs[5])
-                    if len(segs) >= 7:
-                        hours = int(segs[6])
-                    if len(segs) >= 8:
-                        reported = int(segs[7])
-                    if len(segs) >= 9:
-                        sees = int(segs[8])
-                    parsed = True
-            except ValueError:
-                pass
-        log_get(f":{port}  {addr[0]}  {first}  {slot_name(slot)}  200")
-        if parsed:
-            WORLD.note_poll(slot, x_fixed, y_fixed, n, hours, reported, sees)
-            _http_reply(client, WORLD.other_body(slot))
-        elif parsed_duel:
-            WORLD.note_duel(slot, duel_action, n)
-            _http_reply(client, encode_warband_body([CMD_NONE]))
-        elif parsed_lord:
-            WORLD.note_lord(slot, tid, x_fixed, y_fixed)
-            _http_reply(client, encode_warband_body([CMD_NONE]))
-        else:
-            _http_reply(client, encode_warband_body([CMD_NONE]))
+        # The one-PC test scripts let the games ask here directly.
+        slot = 1 if len(segs) >= 3 and segs[2] == "1" else 0
+        log_get(f":{port}  {addr[0]}  {first}  {slot_name(slot)}")
+        status, text = api_request(slot, method, path, body_bytes)
+        _http_reply(client, text if status == 200 else encode_warband_body([CMD_NONE]))
     except Exception as exc:
         log_err(f"HTTP :{port} handler error {addr}: {exc}")
     finally:
@@ -721,12 +742,11 @@ def serve_http_loop(sock: socket.socket, port: int, stop_event: threading.Event)
 
 
 def start_http(port: int, stop_event: threading.Event) -> threading.Thread:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("0.0.0.0", port))
-    sock.listen(32)
+    from link_server import listen
+
+    sock = listen("127.0.0.1", port, 32)
     sock.settimeout(0.5)
-    log(f"HTTP listen 0.0.0.0:{port}")
+    log(f"HTTP listen 127.0.0.1:{port} (this machine only)")
     thread = threading.Thread(
         target=serve_http_loop, args=(sock, port, stop_event), daemon=True
     )
@@ -734,34 +754,9 @@ def start_http(port: int, stop_event: threading.Event) -> threading.Thread:
     return thread
 
 
-def lan_ipv4() -> str:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
-    finally:
-        sock.close()
-
-
-def self_test_http(ports, lan_ip: str) -> None:
-    import urllib.request
-
-    for port in ports:
-        for host in ("127.0.0.1", lan_ip):
-            url = f"http://{host}:{port}/health"
-            try:
-                with urllib.request.urlopen(url, timeout=2) as resp:
-                    body = resp.read().decode("ascii", errors="replace")
-                log(f"Self-test OK {url} -> {body!r}")
-            except Exception as exc:
-                log(f"Self-test FAIL {url}: {exc}")
-
-
 def try_firewall(port: int) -> None:
     cmd = (
-        f'netsh advfirewall firewall add rule name="Warband Phase7 HTTP {port}" '
+        f'netsh advfirewall firewall add rule name="War Of Realms link {port}" '
         f'dir=in action=allow protocol=TCP localport={port}'
     )
     try:
@@ -770,21 +765,15 @@ def try_firewall(port: int) -> None:
         pass
 
 
-def patch_poll_urls(lan_ip: str) -> None:
-    mapping = {
-        "str_rp_poll_url": f"http://{lan_ip}/warband/poll{POLL_PATH_SUFFIX}",
-        "str_rp_poll_url_short": f"http://{lan_ip}/warband/poll",
-        "str_rp_poll_url_lan80": f"http://{lan_ip}/warband/poll{POLL_PATH_SUFFIX}",
-        "str_rp_poll_url_lan8080": f"http://{lan_ip}:8080/warband/poll{POLL_PATH_SUFFIX}",
-        "str_rp_poll_url_lan27100": f"http://{lan_ip}:27100/warband/poll{POLL_PATH_SUFFIX}",
-        "str_rp_poll_url_loopback": f"http://127.0.0.1:27100/warband/poll{POLL_PATH_SUFFIX}",
-        "str_rp_lord_url": f"http://{lan_ip}/warband/lord{POLL_PATH_SUFFIX}",
-        "str_rp_duel_url": f"http://{lan_ip}/warband/duel{POLL_PATH_SUFFIX}",
-        "str_rp_duel_url_short": f"http://{lan_ip}/warband/duel",
-        "str_rp_duel_url_lan80": f"http://{lan_ip}/warband/duel{POLL_PATH_SUFFIX}",
-        "str_rp_duel_url_lan8080": f"http://{lan_ip}:8080/warband/duel{POLL_PATH_SUFFIX}",
-        "str_rp_duel_url_loopback": f"http://127.0.0.1:27100/warband/duel{POLL_PATH_SUFFIX}",
-    }
+def patch_poll_urls() -> None:
+    """--open-local: the games on this PC ask the HTTP port directly."""
+    base = "http://127.0.0.1/warband/"      # Warband only connects to port 80
+    mapping = {}
+    for name in ("poll_url", "duel_url", "lord_url"):
+        url = base + name.split("_")[0]
+        for suffix in ("", "_lan80", "_lan8080", "_lan27100", "_loopback"):
+            mapping["str_rp_%s%s" % (name, suffix)] = url + POLL_PATH_SUFFIX
+        mapping["str_rp_%s_short" % name] = url
     skipped = 0
     for mod in MODULE_DIRS:
         path = mod / "strings.txt"
@@ -805,9 +794,9 @@ def patch_poll_urls(lan_ip: str) -> None:
             out.append(line)
         if changed:
             path.write_text("\n".join(out) + "\n", encoding="utf-8")
-            log(f"Patched poll URLs in {mod.name} to {lan_ip}")
+            log(f"Patched poll URLs in {mod.name}")
         else:
-            log(f"Poll URLs already use {lan_ip} in {mod.name}")
+            log(f"Poll URLs already right in {mod.name}")
     if skipped:
         log(f"Skipped {skipped} module(s) without strings.txt (headless server stubs OK)")
 
@@ -934,9 +923,16 @@ def attach_link(hub) -> None:
     LINK = hub
     hub.pve_battle_starter = start_pve_battle
     hub.on_event("HLPA", on_help_answer)
+    hub.request_handler = api_request
 
 
 def begin_battle(fight: dict) -> None:
+    fight["password"] = secrets.token_hex(8)     # only who fights is told
+    with WORLD._lock:
+        if WORLD.fight.get("battle_id") == fight["battle_id"]:
+            WORLD.fight["password"] = fight["password"]     # fight may be a copy
+    if LINK is not None:
+        fight["totals"] = {str(s): audit.soldiers(LINK.player_state.get(s, "")) for s in battle.players(fight)}
     battle.save(battle_cache_dir(), fight)
     npc = fight["npc"]
     log_ok("BATTLE %s starts: %s vs %s -> %s:%s" % (
@@ -945,6 +941,21 @@ def begin_battle(fight: dict) -> None:
         BATTLE_HOST, BATTLE_PORT))
     write_battle_connect_files(fight)
     schedule_battle_relaunch()
+
+
+def note_battle_losses() -> None:
+    """The dead of the battle that just ended, for the check of the armies."""
+    cache = battle_cache_dir()
+    fight = battle.load(cache)
+    path = cache / "battle_result.txt"
+    if LINK is None or not fight or not path.is_file():
+        return
+    if path.stat().st_mtime < (cache / battle.FILE_NAME).stat().st_mtime:
+        return      # an earlier battle's
+    armies = battle.parse_result(path.read_text(encoding="utf-8", errors="replace"))["armies"]
+    for slot in battle.players(fight):
+        LINK.audit.expect_losses(slot, int((fight.get("totals") or {}).get(str(slot), 0)),
+                                 sum(row[1] for row in armies.get(slot, {}).values()))
 
 
 def end_battle() -> None:
@@ -989,16 +1000,48 @@ def schedule_battle_relaunch() -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
+def new_key(name: str) -> str:
+    """A key other programs on this machine read from secrets/, new every start."""
+    from wor_tls import write_secret
+
+    key = secrets.token_urlsafe(32)
+    write_secret(SECRETS_DIR / name, key.encode("ascii"))
+    return key
+
+
+def server_setting(name: str, default):
+    """From config.json next to start_server.bat."""
+    try:
+        return json.loads((WARBAND_ROOT / "config.json").read_text(encoding="utf-8")).get(name, default)
+    except (OSError, ValueError, AttributeError):
+        return default
+
+
+def offer_invites(db, mark: str) -> None:
+    """A server nobody can log in to yet: write invite codes for the players."""
+    path = SECRETS_DIR / "INVITE_CODES.txt"
+    if db.accounts() or (db.open_invites() and path.is_file()):
+        return
+    codes = [db.new_invite(mark) for _ in (SLOT_A, SLOT_B)]
+    path.write_text("Invite codes, one per player. The first player to register gets character A,\n"
+                    "the second character B. More codes: accounts.bat invite\n\n%s\n" % "\n".join(codes),
+                    encoding="ascii")
+    log_ok("No accounts yet. Invite codes for the players: %s" % path)
+
+
 def run_server(args) -> int:
+    global ADMIN_KEY, OPEN_LOCAL
     enable_ansi()
-    set_title("Warband Phase7 GET log")
+    set_title("War Of Realms server")
     if os.name == "nt":
         os.system("color 0B")
-    print(f"{CYAN}{BOLD}Phase 7 GET{RESET}  {GRAY}campaign challenge -> WSE2 Native Battle connect{RESET}")
+    print(f"{CYAN}{BOLD}War Of Realms{RESET}  {GRAY}server{RESET}")
     os.chdir(HERE)
-    ip = lan_ipv4()
-    log(f"LAN IPv4 {ip}  (WinINet often cannot use 127.0.0.1)")
-    patch_poll_urls(ip)
+    OPEN_LOCAL = bool(args.open_local)
+    ADMIN_KEY = new_key("admin.key")
+    if OPEN_LOCAL:
+        log_err("--open-local: programs on this PC need no key. For tests only.")
+        patch_poll_urls()
 
     stop_event = threading.Event()
     threading.Thread(target=nopause_watchdog, args=(stop_event,), daemon=True).start()
@@ -1007,34 +1050,35 @@ def run_server(args) -> int:
     from phase7_clients import window_director_loop
 
     threading.Thread(target=window_director_loop, args=(stop_event,), daemon=True).start()
-    bound_ports = []
-    for port in (args.http_port, 8080, 80):
-        try_firewall(port)
-        try:
-            start_http(port, stop_event)
-            bound_ports.append(port)
-        except OSError as exc:
-            log_err(f"HTTP port {port} failed: {exc}")
-
-    if not bound_ports:
-        log_err("No HTTP port could bind. Aborting.")
+    try:
+        start_http(args.http_port, stop_event)
+        if OPEN_LOCAL:
+            start_http(80, stop_event)
+    except OSError as exc:
+        log_err(f"HTTP port {args.http_port} failed: {exc}. Is a server already running?")
         return 1
 
-    from link_server import LINK_PORT_OFFSET, LinkHub, start_link_server
+    import wor_tls
+    from link_server import LINK_PORT_OFFSET, Gate, LinkHub, start_link_server
+    from store import Store
 
     link_port = args.http_port + LINK_PORT_OFFSET
+    host_module = PHASE7_ROOT / "runtime" / "Modules" / "LitdumSrcW"
     try:
-        hub = LinkHub(WORLD, log_ok, log_err)
+        db = Store()
+        tls = wor_tls.server_context(SECRETS_DIR)
+        offer_invites(db, wor_tls.short_fingerprint(wor_tls.certificate_fingerprint(SECRETS_DIR)))
+        prices = audit.load_prices(host_module / "item_kinds1.txt")
+        hub = LinkHub(WORLD, log_ok, log_err, db, audit.Audit(str(server_setting("cheat_check", "block")), prices),
+                      players_simulate=not host_module.is_dir())
         attach_link(hub)
         try_firewall(link_port)
-        start_link_server(hub, link_port, stop_event)
-        log_ok("Persistent client link listening on TCP %d" % link_port)
-    except OSError as exc:
-        log_err("Link port %d failed: %s (HTTP poll still works)" % (link_port, exc))
-
-    self_test_http(bound_ports, ip)
-    log(f"Warband A/B should GET http://{ip}/warband/poll/{{slot}}/{{x}}/{{y}}/{{n}}")
-    log_ok("GET rain here. Launch Remote Player Phase7 A/B (WSE2).")
+        start_link_server(hub, link_port, stop_event, tls, Gate(db, new_key("world_host.key"), log_ok))
+    except Exception as exc:  # noqa: BLE001
+        log_err("The client link on port %d did not start: %r" % (link_port, exc))
+        return 1
+    log_ok("Players connect to TCP %d (encrypted). %d account(s), %d item prices, check: %s" % (
+        link_port, len(db.accounts()), len(prices), hub.audit.mode))
 
     try:
         while True:
@@ -1050,6 +1094,7 @@ def run_server(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Phase 7 campaign-to-battle controller")
     parser.add_argument("--server", action="store_true")
+    parser.add_argument("--open-local", action="store_true")
     parser.add_argument("--http-port", type=int, default=HTTP_PORT)
     parser.add_argument("--tcp-port", type=int, default=TCP_PORT)
     args = parser.parse_args()

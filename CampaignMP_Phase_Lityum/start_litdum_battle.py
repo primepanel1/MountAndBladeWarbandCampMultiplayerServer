@@ -6,6 +6,7 @@ Uses UDP 7248 and mutex-patched p8a/p8b so Litdum campaign A/B can stay up.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import socket
@@ -32,6 +33,9 @@ PORT = 7248
 
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
+if str(WARBAND / "CampaignMP_Phase7") not in sys.path:
+    sys.path.append(str(WARBAND / "CampaignMP_Phase7"))
+import server_passwords  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 
 _SRV_CFG = load_launcher_server()
@@ -154,8 +158,11 @@ def _litdum_battle_txt() -> Path:
     )
 
 
-def write_runtime_native_txt() -> str:
+def write_runtime_native_txt(join: str = "") -> str:
+    # The server only reads its password here, at its start (setting it from
+    # Lua has no effect: an empty server does not tick).
     src = _litdum_battle_txt().read_text(encoding="utf-8", errors="replace")
+    src = server_passwords.fill(src, join or server_passwords.new_password())
     terrain, map_name = map_from_campaign_state()
     if not map_name:
         (RT / CONFIG_NAME).write_text(src, encoding="utf-8")
@@ -172,7 +179,16 @@ def write_runtime_native_txt() -> str:
     return map_name
 
 
-def refresh_module() -> None:
+def battle_password() -> str:
+    """The join password of the battle the controller started last."""
+    try:
+        fight = json.loads((LIT / "runtime" / "battle_cache" / "battle.json").read_text(encoding="utf-8"))
+        return str(fight.get("password") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def refresh_module(join: str = "") -> None:
     from setup_litdum_battle import setup_litdum_battle
     from patch_litdum_battle import patch_all
     from join_battle import DEFAULT_A, DEFAULT_B, DEFAULT_MAP, write_campaign_state
@@ -181,7 +197,7 @@ def refresh_module() -> None:
     if not (LIT / "campaign_state.txt").is_file():
         write_campaign_state(DEFAULT_A, DEFAULT_B, 3, DEFAULT_MAP)
     patch_all(MOD)
-    write_runtime_native_txt()
+    write_runtime_native_txt(join)
 
 
 def kill_pid_tree(pid: int) -> None:
@@ -214,6 +230,11 @@ def kill_litdum_battle() -> None:
             )
         for pid in pids:
             kill_pid_tree(pid)
+    kill_dedicated()
+
+
+def kill_dedicated() -> None:
+    if os.name == "nt":
         subprocess.call(
             [
                 "powershell",
@@ -280,6 +301,8 @@ def write_team(team: int) -> None:
     (lua / "connect_addr.txt").write_text(
         "%s:%d\n" % (BATTLE_HOST, PORT), encoding="ascii"
     )
+    (lua / "connect_pass.txt").write_text(
+        server_passwords.join_password(RT / CONFIG_NAME) + "\n", encoding="ascii")
 
 
 def main() -> int:

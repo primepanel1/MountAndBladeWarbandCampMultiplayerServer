@@ -130,32 +130,20 @@ def _ensure_seamless(mod: Path) -> None:
         print("WARN seamless patch:", exc)
 
 
-def _wait_remote_ipc(timeout: float = 30.0) -> bool:
-    if str(P11) not in sys.path:
-        sys.path.insert(0, str(P11))
-    from location_manager.ipc import ManagerIpcClient
+def _check_login(slot: int) -> None:
+    """The server decides who we are. Without a login the game would only
+    show an empty world, so it does not start."""
+    import server_access
 
     try:
-        from launcher_server import load_launcher_server
-
-        ls = load_launcher_server()
-        ipc_host = str(ls.get("ipc_host", "127.0.0.1"))
-        ipc_port = int(ls.get("ipc_port", 8765))
-    except Exception:
-        ipc_host = "127.0.0.1"
-        ipc_port = 8765
-    ipc = ManagerIpcClient(ipc_host, ipc_port, timeout=5.0)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            if ipc.request({"cmd": "ping"}).get("ok"):
-                _print("Location Manager IPC OK (%s:%d)." % (ipc_host, ipc_port))
-                return True
-        except OSError:
-            pass
-        time.sleep(0.5)
-    _print("WARN: Location Manager IPC no response (%s:%d)" % (ipc_host, ipc_port))
-    return False
+        who = server_access.check_session()
+    except server_access.LoginError as exc:
+        raise RuntimeError("Sunucu girişi kabul etmedi: %s\nstart_client.bat ile yeniden giriş yap." % exc) from None
+    except OSError as exc:
+        raise RuntimeError("Sunucuya ulaşılamadı: %s" % exc) from None
+    if int(who["slot"]) != int(slot):
+        raise RuntimeError("Bu hesap %s karakterini oynuyor. Oyunu yeniden başlat." % "AB"[int(who["slot"])])
+    _print("Logged in as %s." % who["name"])
 
 
 def _slot_tag(slot: int) -> str:
@@ -371,6 +359,7 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
     )
 
     mod_name, exe_name, player_label = _resolve_slot(player_slot)
+    _check_login(player_slot)
     seed = "b" if player_label == "PlayerB" else "a"
     mod_src = RT / "Modules" / mod_name
 
@@ -381,15 +370,11 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
     except Exception:
         restore_escape_buttons = None  # type: ignore
 
-    # Poll URL'leri launcher ayarlarından patch et
-    try:
-        if str(WARBAND / "LAUNCHER_PRIME") not in sys.path:
-            sys.path.insert(0, str(WARBAND / "LAUNCHER_PRIME"))
-        from mount_launcher.services.server_sync import patch_client_poll_urls
+    # The game asks our own net link, which passes it on over the encrypted link.
+    from server_access import local_url, patch_game_urls
 
-        patch_client_poll_urls([mod_src, P7_RT / "Modules" / mod_name])
-    except Exception as exc:
-        print("WARN poll URL patch:", exc)
+    for mod in (mod_src, P7_RT / "Modules" / mod_name):
+        patch_game_urls(mod, local_url(player_slot))
 
     _ensure_seamless(mod_src)
     _install_lua(mod_src, player_label, seed)
@@ -417,9 +402,6 @@ def launch_litdum_client(player_slot: int = 0) -> subprocess.Popen | None:
         patch_location_ticks(mod_src)
     except Exception as exc:
         print("WARN location ticks:", exc)
-
-    _print("Checking server IPC...")
-    _wait_remote_ipc()
 
     _patch_wse2_icons()
     from install_boot_art import BOOT_ART, bake_boot_art

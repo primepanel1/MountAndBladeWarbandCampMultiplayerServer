@@ -1,5 +1,7 @@
 """The persistent link: connecting, events, who simulates the world."""
-from conftest import HOST
+import threading
+import pytest
+from conftest import HOST, free_port
 from fake_player import wait_for
 
 import link_server
@@ -10,15 +12,6 @@ def test_players_see_each_other(server):
     b = server.join(1, x=-7000, y=8000, n=7)
     assert b.wait_line("O", lambda s: s.startswith("O|1500|-2500|42|"))
     assert a.wait_line("O", lambda s: s.startswith("O|-7000|8000|7|"))
-
-
-def test_unknown_slot_is_not_attached(server):
-    p = server.join(9)
-    q = server.join(0)
-    wait_for(lambda: 0 in server.hub._conns, what="slot 0")
-    assert 9 not in server.hub._conns
-    assert not p.got("OWN")
-    assert q.wait_line("OWN")
 
 
 def test_bad_lines_do_not_drop_the_connection(server):
@@ -61,6 +54,7 @@ def test_a_second_connection_replaces_the_first(server):
     server.join(0)
     wait_for(lambda: server.hub._conns.get(0) not in (None, first), what="the new connection")
     wait_for(lambda: not first._open, what="the old connection to close")
+    server.players[0].wait_line("BYE", lambda s: s == "BYE|replaced")
 
 
 def test_world_host_takes_the_world_over(server):
@@ -102,6 +96,20 @@ def test_only_the_owner_can_write_the_world(server):
     assert server.hub.npc_tables["NP"]["table"] == "300,1,1,0"
 
 
+def test_with_a_world_host_installed_no_player_ever_owns_the_world(server):
+    server.hub.players_simulate = False
+    a = server.join(0)
+    a.wait_line("OWN")
+    host = server.join(HOST)
+    a.wait_owner(HOST)
+    host.close()
+    wait_for(lambda: HOST not in server.hub._conns, what="the world host to be gone")
+    server.hub.last_st[HOST] = 0
+    wait_for(lambda: server.hub.npc_owner == -1, what="a world without owner")
+    server.join(HOST).wait_owner(HOST)
+    assert {ln.split("|")[2] for ln in a.got("OWN")} == {str(HOST)}
+
+
 def test_world_host_alone_drives_the_clock(server):
     host = server.join(HOST, hours=100)
     a = server.join(0, hours=100)
@@ -110,3 +118,12 @@ def test_world_host_alone_drives_the_clock(server):
     host.hours = 101
     a.wait_line("CLK", lambda s: s == "CLK|101")
     assert "CLK|150" not in a.got("CLK")
+
+
+def test_a_port_still_held_for_a_moment_is_tried_again():
+    port = free_port()
+    old = link_server.listen("127.0.0.1", port, 1)
+    with pytest.raises(OSError):
+        link_server.listen("127.0.0.1", port, 1, patience=0.2)
+    threading.Timer(0.5, old.close).start()
+    link_server.listen("127.0.0.1", port, 1).close()

@@ -13,6 +13,9 @@ P10 = WARBAND / "CampaignMP_Phase10"
 RT = P10 / "runtime"
 MOD = RT / "Modules" / "LocationMP"
 TEMPLATE = P10 / "LocationMP.txt"
+if str(WARBAND / "CampaignMP_Phase7") not in sys.path:
+    sys.path.append(str(WARBAND / "CampaignMP_Phase7"))
+import server_passwords  # noqa: E402
 MODULE_NAME = "LocationMP"
 
 
@@ -49,8 +52,13 @@ def write_dedicated_config(mp_scene: str, port: int, out: Path | None = None) ->
             lines.append("set_server_name Loc_%s" % mp_scene[:24])
         else:
             lines.append(line)
-    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out.write_text(server_passwords.fill("\n".join(lines), server_passwords.new_password()), encoding="utf-8")
     return out
+
+
+def join_password(mp_scene: str) -> str:
+    """From the config this town server was started with."""
+    return server_passwords.join_password(RT / config_name_for(mp_scene))
 
 
 def write_active_location(mp_scene: str, spawn_profile: str, instance_key: str, location_id: str, kind: str) -> None:

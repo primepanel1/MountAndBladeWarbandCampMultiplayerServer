@@ -1,4 +1,4 @@
-set_pass_admin pocadmin
+set_pass_admin __ADMIN_PASS__
 set_server_name Litdum_Location_Generic
 set_welcome_message Phase10 generic location MP
 set_mission multiplayer_dm

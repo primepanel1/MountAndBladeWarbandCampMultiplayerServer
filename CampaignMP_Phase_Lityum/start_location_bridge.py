@@ -52,8 +52,6 @@ from location_coordinator import (  # noqa: E402
     read_camp_presences,
     write_active_location,
 )
-from location_manager.ipc import ManagerIpcClient  # noqa: E402
-from location_manager.manager import load_config as load_mgr_config  # noqa: E402
 from phase7_clients import pid_alive, read_pids, write_pids  # noqa: E402
 from start_location_test import (  # noqa: E402
     MOD,
@@ -63,20 +61,14 @@ from start_location_test import (  # noqa: E402
     write_mp_team,
 )
 from launcher_server import load_launcher_server  # noqa: E402
+from server_access import Towns  # noqa: E402
 from window_util import set_pid_visible  # noqa: E402
 from wor_layout import campaign_module_dirs  # noqa: E402
 
-_MGR_CFG = load_mgr_config()
-# launcher_server.json wins: it is the per-machine file the launcher writes, so a
-# client bundle can point at a remote manager while the manager keeps its own
-# local config.
 _SRV_CFG = load_launcher_server()
 LOCATION_HOST = str(_SRV_CFG.get("location_host") or "127.0.0.1")
-MGR = ManagerIpcClient(
-    str(_SRV_CFG.get("ipc_host") or _MGR_CFG.get("ipc_host", "127.0.0.1")),
-    int(_SRV_CFG.get("ipc_port") or _MGR_CFG.get("ipc_port", 8765)),
-    timeout=90.0,
-)
+SLOT = 1 if (sys.argv[1] if len(sys.argv) > 1 else str(_SRV_CFG.get("player_slot"))) == "1" else 0
+MGR = Towns(SLOT)
 
 
 def log(msg: str) -> None:
@@ -212,9 +204,9 @@ def battle_active() -> bool:
     if not active and (now - _BATTLE_HTTP_AT) >= 10.0:
         _BATTLE_HTTP_AT = now
         try:
-            from start_battle_bridge import fetch_status, status_urls
+            from start_battle_bridge import fetch_status
 
-            st_obj = fetch_status(status_urls(_SRV_CFG))
+            st_obj = fetch_status(SLOT)
             if st_obj:
                 st = str(st_obj.get("state") or "").strip().lower()
                 if st in ("accepted", "starting", "running"):
@@ -278,12 +270,14 @@ def clear_slot_request(slot: str) -> None:
                 pass
 
 
-def write_connect_addr(port: int) -> None:
+def write_connect_addr(port: int, password: str | None = None) -> None:
     lua = MOD / "lua"
     lua.mkdir(parents=True, exist_ok=True)
     (lua / "connect_addr.txt").write_text(
         "%s:%d\n" % (LOCATION_HOST, int(port)), encoding="ascii"
     )
+    if password is not None:
+        (lua / "connect_pass.txt").write_text(password + "\n", encoding="ascii")
     # Client lua only dials while join_now=1 — keep it armed for every attach.
     (lua / "join_now.txt").write_text("1\n", encoding="ascii")
 
@@ -580,7 +574,7 @@ def ensure_dedicated(mp_scene: str) -> bool:
     port = int(loc.get("port") or PORT)
     pid = int(loc.get("process_id") or 0)
     key = loc.get("instance_key") or ("%s:1" % mp_scene)
-    write_connect_addr(port)
+    write_connect_addr(port, str(loc.get("password") or ""))
     try:
         inst = _instance_for_scene(mp_scene)
         write_active_location(MOD / "lua", inst)

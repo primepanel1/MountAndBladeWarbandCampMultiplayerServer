@@ -44,7 +44,7 @@ def main() -> int:
     }
 
     cfg = load_config()
-    client = ManagerIpcClient(cfg.get("ipc_host", "127.0.0.1"), int(cfg.get("ipc_port", 8765)))
+    client = ManagerIpcClient("127.0.0.1", int(cfg.get("ipc_port", 8765)))
 
     class Win(QMainWindow):
         def __init__(self) -> None:

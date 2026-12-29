@@ -26,6 +26,26 @@ FILES = (
     (LIT + "/lua_battle.lua", LIT + "/lua_battle.lua"),
     (LIT + "/start_battle_bridge.py", LIT + "/start_battle_bridge.py"),
     (LIT + "/start_net_link.py", LIT + "/start_net_link.py"),
+    (LIT + "/server_access.py", LIT + "/server_access.py"),
+    (LIT + "/login_dialog.py", LIT + "/login_dialog.py"),
+    (LIT + "/launcher_server.py", LIT + "/launcher_server.py"),
+    (LIT + "/start_location_bridge.py", LIT + "/start_location_bridge.py"),
+    (LIT + "/start_battle_daemon.py", LIT + "/start_battle_daemon.py"),
+    (LIT + "/start_litdum_battle.py", LIT + "/start_litdum_battle.py"),
+    (LIT + "/LitdumBattle.txt", LIT + "/LitdumBattle.txt"),
+    ("CampaignMP_Phase10/LocationMP.txt", "CampaignMP_Phase10/LocationMP.txt"),
+    ("CampaignMP_Phase10/lua_location.lua", "CampaignMP_Phase10/lua_location.lua"),
+    ("CampaignMP_Phase10/lua_location.lua", "CampaignMP_Phase10/runtime/Modules/LocationMP/lua/main.lua"),
+    ("CampaignMP_Phase11/start_location_manager.py", "CampaignMP_Phase11/start_location_manager.py"),
+    ("CampaignMP_Phase11/start_server_manager_gui.py", "CampaignMP_Phase11/start_server_manager_gui.py"),
+    ("CampaignMP_Phase11/location_manager/ipc/__init__.py", "CampaignMP_Phase11/location_manager/ipc/__init__.py"),
+    ("CampaignMP_Phase11/location_manager/backends/native_windows.py",
+     "CampaignMP_Phase11/location_manager/backends/native_windows.py"),
+    ("CampaignMP_Phase7/server_passwords.py", "CampaignMP_Phase7/server_passwords.py"),
+    ("CampaignMP_Phase7/external_controller/wor_tls.py", "CampaignMP_Phase7/external_controller/wor_tls.py"),
+    ("CampaignMP_Phase7/external_controller/store.py", "CampaignMP_Phase7/external_controller/store.py"),
+    ("CampaignMP_Phase7/external_controller/audit.py", "CampaignMP_Phase7/external_controller/audit.py"),
+    ("CampaignMP_Phase7/external_controller/accounts.py", "CampaignMP_Phase7/external_controller/accounts.py"),
     (LIT + "/start_battle_stack_sync.py", LIT + "/start_battle_stack_sync.py"),
     (LIT + "/join_battle.py", LIT + "/join_battle.py"),
     (LIT + "/wor_console_hub.py", LIT + "/wor_console_hub.py"),
@@ -47,6 +67,9 @@ FILES = (
     ("CampaignMP_PausePoC/start_pause_poc.py", "CampaignMP_PausePoC/start_pause_poc.py"),
     ("LAUNCHER_PRIME/mount_launcher/services/server_sync.py",
      "LAUNCHER_PRIME/mount_launcher/services/server_sync.py"),
+    ("LAUNCHER_PRIME/mount_launcher/app.py", "LAUNCHER_PRIME/mount_launcher/app.py"),
+    ("LAUNCHER_PRIME/mount_launcher/views/settings_page.py",
+     "LAUNCHER_PRIME/mount_launcher/views/settings_page.py"),
 )
 
 MODULES = ("LitdumSrcA", "LitdumSrcB")
@@ -92,6 +115,8 @@ def main() -> int:
         print("==", bundle)
         for rel_src, rel_dst in FILES:
             total += copy(DEV / rel_src, broot / rel_dst, dry)
+        for entry in (DEV / "bundle_entry" / bundle.split("_")[0]).glob("*.*"):
+            total += copy(entry, broot / entry.name, dry)
         for src_py in (DEV / LIT / "litdum_src").glob("module_*.py"):
             total += copy(src_py, broot / LIT / "litdum_src" / src_py.name, dry)
         for mod in MODULES:

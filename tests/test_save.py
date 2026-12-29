@@ -1,10 +1,12 @@
-"""The server's save: a restart must bring the same world back."""
+"""The server's database: a restart must bring the same world back."""
 import json
 
 from conftest import HOST
 from fake_player import wait_for
 
 import link_server
+
+STATE = "10|20|500|11:5:0"
 
 
 def play(server):
@@ -13,7 +15,7 @@ def play(server):
     for tag in link_server.NPC_TAGS:
         host.table(tag, epoch, "1,%s" % tag)
     a = server.join(0)
-    a.event("PSAVE", "10|20|500|11:5:0|rest")
+    a.event("PSAVE", STATE)
     wait_for(lambda: server.hub.player_state.get(0), what="the player's state")
     wait_for(lambda: all(t["table"] for t in server.hub.npc_tables.values()), what="all tables")
     wait_for(lambda: server.hub.world_hours == 77, what="the clock")
@@ -29,7 +31,7 @@ def test_restart_restores_world_and_players(start_server):
     assert {k: t["table"] for k, t in s.hub.npc_tables.items()} == {k: "1," + k for k in link_server.NPC_TAGS}
     a = s.join(0)
     a.event("HELLO", "lua")
-    assert a.wait_event("PRESTORE") == "10|20|500|11:5:0|rest"
+    assert a.wait_event("PRESTORE") == STATE
 
 
 def test_new_player_gets_none(server):
@@ -45,15 +47,30 @@ def test_world_host_is_not_saved_as_a_player(server):
     assert server.hub.player_state == {}
 
 
-def test_broken_save_starts_a_new_world(start_server):
+def test_the_old_save_file_is_taken_over_once(start_server):
+    old = json.dumps({"world_hours": 5, "npc_epoch": 3, "players": {"0": STATE, "1": "1|2|3|"},
+                      "tables": {"NP": "300,1,1,0"}})
+    link_server.STATE_FILE.write_text(old, encoding="utf-8")
+    s = start_server()
+    assert s.hub.player_state == {0: STATE, 1: "1|2|3|"} and s.hub.world_hours == 5
+    assert s.hub.npc_tables["NP"]["table"] == "300,1,1,0"
+    # The accounts get the characters that were there before.
+    a = s.join(0, hours=5)
+    a.event("HELLO", "lua")
+    assert a.wait_event("PRESTORE") == STATE
+    s.hub.save_state(force=True)
+    assert link_server.STATE_FILE.read_text(encoding="utf-8") == old       # left alone
+    link_server.STATE_FILE.write_text(old.replace("5", "6"), encoding="utf-8")
+    assert start_server().hub.world_hours == 5
+
+
+def test_broken_old_save_starts_a_new_world(start_server):
     link_server.STATE_FILE.write_text("{ not json", encoding="utf-8")
     s = start_server()
     assert s.hub.world_hours == 0 and s.hub.player_state == {}
 
 
-def test_empty_server_does_not_overwrite_the_save(start_server):
-    old = json.dumps({"world_hours": 5, "players": {"0": "x"}})
-    s = start_server()
-    link_server.STATE_FILE.write_text(old, encoding="utf-8")
-    s.hub.save_state(force=True)
-    assert link_server.STATE_FILE.read_text(encoding="utf-8") == old
+def test_empty_server_does_not_overwrite_the_save(server):
+    server.db.save_world({"world_hours": 5})
+    server.hub.save_state(force=True)
+    assert server.db.load_world() == {"world_hours": "5"}

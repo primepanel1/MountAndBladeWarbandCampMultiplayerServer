@@ -37,7 +37,9 @@ from join_battle import (  # noqa: E402
 from start_litdum_battle import (  # noqa: E402
     BLOG as _,
     blog,
-    kill_litdum_battle,
+    battle_password,
+    kill_dedicated,
+    kill_pid_tree,
     port_listening,
     refresh_module,
     wait_battle_result,
@@ -92,10 +94,10 @@ def reset_round_lua() -> None:
     (lua / "join_now.txt").write_text("1\n", encoding="ascii")
 
 
-def prepare_default_state() -> None:
+def prepare_default_state(join: str = "") -> None:
     if not (LIT / "campaign_state.txt").is_file():
         write_campaign_state(DEFAULT_A, DEFAULT_B, 3, DEFAULT_MAP)
-    refresh_module()
+    refresh_module(join)
     reset_round_lua()
 
 
@@ -144,6 +146,22 @@ def start_dedicated() -> subprocess.Popen | None:
     return None
 
 
+def stop_dedicated() -> bool:
+    """Only the battle server: a player on this PC may have his own window."""
+    try:
+        kill_pid_tree(int(CONSOLE_PID.read_text(encoding="ascii").strip()))
+        CONSOLE_PID.unlink()
+    except (OSError, ValueError):
+        pass
+    for wait in range(20):
+        if not port_listening(PORT):
+            return True
+        if wait == 4:
+            kill_dedicated()       # one that an earlier daemon left behind
+        time.sleep(0.25)
+    return False
+
+
 def read_state() -> str:
     p = battle_cache_dir() / "state.txt"
     if not p.is_file():
@@ -152,8 +170,14 @@ def read_state() -> str:
 
 
 def run_round() -> bool:
-    blog("Round prep — reloading campaign_state")
-    prepare_default_state()
+    # A new server for every battle: with this battle's password and map.
+    blog("Round prep — restarting the battle server")
+    if not stop_dedicated():
+        blog("UDP %d is still taken by another program" % PORT)
+    prepare_default_state(battle_password())
+    if start_dedicated() is None:
+        write_battle_state("idle")
+        return False
     write_battle_state("running")
     blog("Round running — waiting for clients")
     found = wait_battle_result(20 * 60)
@@ -204,7 +228,7 @@ def main() -> int:
     write_battle_state("idle")
     prepare_default_state()
     write_team(0)
-    ded = start_dedicated()
+    start_dedicated()
     stop_tail = threading.Event()
     threading.Thread(target=tail_poc_status, args=(stop_tail,), daemon=True).start()
     blog("Battle logs -> Battle Server console ([battle] lines)")
@@ -218,12 +242,9 @@ def main() -> int:
             st = read_state()
             if st == "starting":
                 run_round()
-            elif ded and ded.poll() is not None and not port_listening(PORT):
-                blog("Battle Server died — reopening console")
-                ded = start_dedicated()
             elif not port_listening(PORT) and not battle_console_alive():
                 blog("Battle Server offline — reopening console")
-                ded = start_dedicated()
+                start_dedicated()
             time.sleep(0.5)
     finally:
         stop_tail.set()

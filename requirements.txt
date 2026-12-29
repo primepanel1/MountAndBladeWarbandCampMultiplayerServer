@@ -3,3 +3,4 @@ PySide6
 Pillow>=9.0
 numpy>=1.24
 bitstruct>=3.7.0
+cryptography>=42

@@ -158,6 +158,17 @@ local function read_addr()
   return line
 end
 
+-- Client: this battle's password, from the server over the link.
+local function read_pass()
+  local ok, f = pcall(io.open, "connect_pass.txt", "r")
+  if not ok or not f then
+    return ""
+  end
+  local line = f:read("*l") or ""
+  f:close()
+  return (line:gsub("%s+", ""))
+end
+
 local function load_state()
   if state then
     return state
@@ -222,7 +233,7 @@ local function try_connect(reason)
   status("CONNECT #" .. connect_count .. " via " .. tostring(reason) .. " addr=" .. addr)
   connecting_until = os.time() + CONNECT_WINDOW
   local ok, err = pcall(function()
-    return game.multiplayer_connect_to_server(addr, "")
+    return game.multiplayer_connect_to_server(addr, read_pass())
   end)
   status("CONNECT result ok=" .. tostring(ok) .. " err=" .. tostring(err))
 end
@@ -976,7 +987,7 @@ local function reconnect_now(code)
   status("RECONNECT after code=" .. tostring(code) .. " addr=" .. addr)
   connecting_until = os.time() + CONNECT_WINDOW
   local ok, err = pcall(function()
-    return game.multiplayer_connect_to_server(addr, "")
+    return game.multiplayer_connect_to_server(addr, read_pass())
   end)
   status("RECONNECT result ok=" .. tostring(ok) .. " err=" .. tostring(err))
   return true

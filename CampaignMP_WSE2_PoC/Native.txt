@@ -2,7 +2,7 @@ set_mission_template 2
 set_map 1
 set_server_name WSE2_PoC_Battle
 set_welcome_message WSE2 connect PoC. Not a campaign fight.
-set_pass_admin pocadmin
+set_pass_admin __ADMIN_PASS__
 set_port 7240
 set_max_players 8
 set_add_to_game_servers_list 0

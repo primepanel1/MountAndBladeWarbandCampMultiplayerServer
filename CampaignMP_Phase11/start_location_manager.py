@@ -51,12 +51,9 @@ def main() -> int:
     cfg = load_config(args.config)
     mgr = LocationManager(config_path=args.config)
     mgr.set_logger(log)
-    # ipc_host is where *clients dial*; the server writes its LAN IP there, and
-    # binding that address alone rejects loopback, so a client on this same PC
-    # (ipc_host=127.0.0.1) could never reach the manager. Listen on every
-    # interface unless a bind address is pinned explicitly.
-    bind_host = str(cfg.get("ipc_bind", "0.0.0.0"))
-    ipc = ManagerIpcServer(mgr, bind_host, int(cfg.get("ipc_port", 8765)))
+    # This machine only: players ask for towns over their link to the
+    # controller, which passes on nothing but ping, snapshot and ensure.
+    ipc = ManagerIpcServer(mgr, "127.0.0.1", int(cfg.get("ipc_port", 8765)))
     ipc.start()
     mgr.start_watchdog()
     if not args.no_prewarm:
