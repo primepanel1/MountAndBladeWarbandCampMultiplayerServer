@@ -4,6 +4,7 @@
     py -3 tools/smoke_test.py              needs server\\, client_a\\ and client_b\\
     py -3 tools/smoke_test.py --watch 60   watch the running game longer
     py -3 tools/smoke_test.py --battle     also a joint battle against bandits, then a duel (~8 min)
+    py -3 tools/smoke_test.py --lord       both beat a lord: one is captured, one escapes (~5 min)
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
@@ -28,6 +29,7 @@ LIT = "CampaignMP_Phase_Lityum"
 RT = "CampaignMP_Phase7/runtime"
 BATTLE_RT = "CampaignMP_Phase8/runtime"
 RECRUIT = 46      # Swadian recruit
+LORDS = range(261, 381)
 STATUS = "http://127.0.0.1:27100/warband/link/status"
 NO_WINDOW = 0x08000000
 SLOTS = {0: "client_a", 1: "client_b", 2: "server"}
@@ -94,7 +96,7 @@ def script_errors(since: float) -> list[str]:
 
 
 def lua_dir(slot: int, runtime: str = RT) -> Path:
-    return GAME / SLOTS[slot] / runtime / "Modules" / ("LitdumSrcA", "LitdumSrcB")[slot] / "lua"
+    return GAME / SLOTS[slot] / runtime / "Modules" / ("LitdumSrcA", "LitdumSrcB", "LitdumSrcW")[slot] / "lua"
 
 
 def cmd(folder: Path, line: str) -> str:
@@ -176,12 +178,26 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
         raise RuntimeError("armies %s, expected %s" % ({s: army(s) for s in want}, want)) from None
 
 
-def fight_together() -> None:
+def battle_helpers() -> None:
     lit = LIT + "/"
     for slot in (0, 1):
         spawn("stack sync %d" % slot, SLOTS[slot], lit + "start_battle_stack_sync.py", str(slot))
         spawn("battle bridge %d" % slot, SLOTS[slot], lit + "start_battle_bridge.py", str(slot))
-        cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % ((RECRUIT, 20), (RECRUIT, 15))[slot])
+
+
+def attack_together(party: str, drop: int | None = None) -> None:
+    before = {s: army(s) for s in (0, 1)}
+    cmd(lua_dir(0), "pve|%s|1" % party)
+    wait(lambda _st: battle_status()["fight_state"] == "gathering", 20, "player B is asked to help")
+    time.sleep(3)
+    say("player B joins: " + cmd(lua_dir(1), "help|1").splitlines()[0])
+    wait(lambda _st: battle_status()["participants"] == [0, 1], 15, "both are in the battle")
+    run_battle(before, drop=drop)
+
+
+def fight_together() -> None:
+    for slot, n in ((0, 20), (1, 15)):
+        cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % (RECRUIT, n))
     say("armies given, waiting for the server to store them")
     time.sleep(14)
     parties = [ln.split() for ln in cmd(lua_dir(0), "near").splitlines() if ln.startswith("Q")]
@@ -189,19 +205,63 @@ def fight_together() -> None:
     if not target:
         raise RuntimeError("no small party near player A: %s" % parties)
     say("player A attacks party %s with %s soldiers" % (target[2], target[6]))
-    before = {s: army(s) for s in (0, 1)}
-    cmd(lua_dir(0), "pve|%s|1" % target[2])
-    wait(lambda _st: battle_status()["fight_state"] == "gathering", 20, "player B is asked to help")
-    time.sleep(3)
-    say("player B joins: " + cmd(lua_dir(1), "help|1").splitlines()[0])
-    wait(lambda _st: battle_status()["participants"] == [0, 1], 15, "both are in the battle")
-    run_battle(before, drop=1)
+    attack_together(target[2], drop=1)
     for slot in (0, 1):
         log = (lua_dir(slot) / "poc_status.txt").read_text(encoding="utf-8", errors="replace").splitlines()
         text = next((ln for ln in reversed(log) if "pve battle:" in ln), None)
         if not text:
             raise RuntimeError(NAMES[slot] + " never got the battle's outcome")
         say("ok    %s: %s" % (NAMES[slot], text))
+
+
+def holds(slot: int, lord: int) -> int:
+    """How many times a player's own game has this lord as his prisoner."""
+    return int(cmd(lua_dir(slot), "prisoners|%d" % lord).split()[1])
+
+
+def lord_of(slot: int, lord: int) -> dict:
+    text = cmd(lua_dir(slot), "lordstate|%d" % lord).splitlines()[0]
+    return dict(re.findall(r"(\w+)=(-?\w+)", text))
+
+
+def capture_lord(escapes: bool, skip: set) -> None:
+    """Both players beat a lord. Player A attacked, so only he may end up
+    with him; a lord who escapes is nobody's prisoner. B brings more men."""
+    say("--- a lord who %s" % ("escapes" if escapes else "is captured"))
+    cmd(lua_dir(2), "capt|%d" % (100 if escapes else 0))
+    for slot, n in ((0, 15), (1, 30)):
+        cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % (RECRUIT, n))
+    for lord in LORDS:
+        here, there = lord_of(2, lord), lord_of(0, lord)
+        if lord not in skip and here["party"] != "nil" and there["party"] != "nil" and here["prisoner_of"] == "-1":
+            break
+    else:
+        raise RuntimeError("no free lord with a party")
+    skip.add(lord)
+    helper_sees = lord_of(1, lord)
+    # A small army, so that the players' recruits win.
+    for op in ("party_clear|%s", "party_add_leader|%s,{0}".format(lord), "party_add_members|%s,{0},6".format(RECRUIT)):
+        cmd(lua_dir(2), "op|" + op % here["party"])
+    time.sleep(15)
+    say("player A attacks lord %d (party %s)" % (lord, there["party"]))
+    attack_together(there["party"])
+    time.sleep(12)
+    state = {NAMES[s]: (lord_of(s, lord), holds(s, lord)) for s in (0, 1, 2)}
+    for name, (st, n) in state.items():
+        say("      %-10s holds him %d times, prisoner_of=%s party=%s" % (name, n, st["prisoner_of"], st["party"]))
+    want = [0, 0, 0] if escapes else [1, 0, 1]      # the world host keeps a captured lord for A
+    if [n for _st, n in state.values()] != want:
+        raise RuntimeError("lord %d is held %s times (A, B, world), expected %s" % (
+            lord, [n for _st, n in state.values()], want))
+    # (a new party of his has another id: the game raises one after a while)
+    for s, old in ((0, there["party"]), (1, helper_sees["party"])):
+        if state[NAMES[s]][0]["party"] == old:
+            raise RuntimeError("%s still has the beaten party %s on the map" % (NAMES[s], old))
+    say("ok    lord %d is where he belongs, his party is gone from both maps" % lord)
+    if not escapes:
+        cmd(lua_dir(0), "op|party_remove_prisoners|0,%d,1" % lord)
+        wait(lambda _st: lord_of(2, lord)["prisoner_of"] == "-1" and holds(2, lord) == 0, 25,
+             "player A lets him go and the world frees him")
 
 
 def duel() -> None:
@@ -222,7 +282,7 @@ def duel() -> None:
     run_battle(before, retreat=1)
 
 
-def play(watch: float, battle: bool) -> None:
+def play(watch: float, battle: bool, lord: bool) -> None:
     say("starting the server")
     spawn("controller", "server", LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -245,6 +305,12 @@ def play(watch: float, battle: bool) -> None:
             raise RuntimeError(NAMES[slot] + " stopped reporting")
     if last["npc"]["lords"]["rx"] <= first["npc"]["lords"]["rx"]:
         raise RuntimeError("the lord table stopped changing")
+    if battle or lord:
+        battle_helpers()
+    if lord:
+        used: set = set()
+        for escapes in (False, True):
+            capture_lord(escapes, used)
     if battle:
         fight_together()
         duel()
@@ -274,6 +340,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--watch", type=float, default=30)
     ap.add_argument("--battle", action="store_true")
+    ap.add_argument("--lord", action="store_true")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
     missing = [b for b in ("server", "client_a", "client_b") if not (GAME / b).is_dir()]
@@ -294,7 +361,7 @@ def main() -> int:
     began = time.time()
     error = ""
     try:
-        play(args.watch, args.battle)
+        play(args.watch, args.battle, args.lord)
     except (RuntimeError, KeyError) as exc:
         error = str(exc) or "failed"
     except KeyboardInterrupt:

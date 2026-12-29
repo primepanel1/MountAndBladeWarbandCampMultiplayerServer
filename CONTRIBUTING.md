@@ -40,6 +40,9 @@ Changed anything about battles? Add `--battle` (about 8 minutes). Both players t
 side, one of them drops out and comes back in the middle, and they fight a duel. After each battle the soldiers left
 in both games must match the server's result.
 
+`--lord` (about 5 minutes) lets both players beat two lords: one is captured, one escapes. Only the player who attacked
+may hold the captured one, and the beaten party must disappear from both maps.
+
 If you fix a bug in the server, add a test that fails without the fix.
 
 ## Rules

@@ -3260,6 +3260,15 @@ function pve.reward(killed, wounded)
     left_behind > 0 and (" (" .. left_behind .. " left behind, bags full)") or "", pris)
 end
 
+-- The game never forgets the last party met, and the cleanup of parties the
+-- world no longer has spares that one: a beaten party would stay on this map
+-- until the player met another. Called when it was routed.
+function pve.forget_target()
+  if pve.target and gv("g_encountered_party", -1) == pve.target then
+    sv("g_encountered_party", -1)
+  end
+end
+
 -- Player, after a battle-server fight against a world party: "won (1 yes, 0
 -- no, 2 undecided)|his share of the dead tid:n/...|enemy left standing|his
 -- share of the wounded|kind|id|all enemy dead|his share in percent".
@@ -3282,6 +3291,9 @@ link_on("PVM", function(data)
     end
     local ok, more = pcall(pve.reward, dead, wnd)
     text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
+  end
+  if won == "1" and left == "0" then
+    pve.forget_target()
   end
   pcall(game.display_message, text, won == "1" and 0xFF66FFCC or 0xFFFFAAAA)
   status("pve battle: " .. text)
@@ -3375,6 +3387,9 @@ link_on("PVR", function(data)
   if winner == "P" then
     local ok, more = pcall(pve.reward, f[10], f[11])
     text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
+  end
+  if winner == "P" and f[8] == "1" then
+    pve.forget_target()
   end
   pcall(game.display_message, text, winner == "P" and 0xFF66FFCC or 0xFFFFAAAA)
   status("pve result " .. tostring(f[1]) .. ": " .. text)
@@ -3804,6 +3819,9 @@ local function native_cmd_poll()
       return "lord " .. tostring(tid) .. " fac=" .. tostring(lhs("store_troop_faction", tid))
         .. " prisoner_of=" .. tostring(lhs("troop_get_slot", tid, 8)) .. " party=" .. tostring(_G.wor_npc_party(tid))
         .. " applied=" .. _G.wor_nl.applied .. " changes=" .. _G.wor_nl.changes
+    elseif cmd == "prisoners" then
+      -- prisoners|<troop id>: how many of them the main party holds
+      return "prisoners " .. tostring(lhs("party_count_prisoners_of_type", 0, tonumber(a)))
     elseif cmd == "pve" then
       -- pve|<party>|<mode>: what the encounter menu option sets (tests)
       sv("g_encountered_party", tonumber(a))
