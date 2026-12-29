@@ -36,6 +36,10 @@ This one needs the game, Steam running, and your change deployed to the bundles.
 host and both clients, checks that all three stay connected without script errors, and closes them again. Leave the
 mouse and keyboard alone while it runs.
 
+Changed anything about battles? Add `--battle` (about 8 minutes). Both players then fight a bandit party on the same
+side, one of them drops out and comes back in the middle, and they fight a duel. After each battle the soldiers left
+in both games must match the server's result.
+
 If you fix a bug in the server, add a test that fails without the fix.
 
 ## Rules

@@ -88,7 +88,8 @@ def test_new_owner_is_seeded_with_the_servers_table(server):
     a.table("NP", epoch, "300,5,6,0")
     wait_for(lambda: server.hub.npc_tables["NP"]["table"], what="the table")
     host = server.join(HOST)
-    assert host.wait_line("NP") == "NP|%d|0|300,5,6,0" % epoch
+    tag, ep, _age, rows = host.wait_line("NP").split("|", 3)
+    assert (tag, ep, rows) == ("NP", str(epoch), "300,5,6,0")
 
 
 def test_sidecar_ignores_a_half_written_file(server, sidecar):

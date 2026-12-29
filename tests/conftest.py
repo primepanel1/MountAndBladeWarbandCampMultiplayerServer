@@ -17,6 +17,8 @@ for p in (Path(__file__).resolve().parent, CTRL):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+sys.path.append(str(LIT))      # last: some of its scripts share a name with CTRL's
+
 import controller  # noqa: E402
 import link_server  # noqa: E402
 from fake_player import FakePlayer, wait_for  # noqa: E402
@@ -49,8 +51,7 @@ class Server:
         self.relaunches = 0
         self.world = controller.WORLD
         self.hub = link_server.LinkHub(self.world, controller.log_ok, controller.log_err)
-        self.hub.pve_battle_starter = controller.start_pve_battle
-        controller.LINK = self.hub
+        controller.attach_link(self.hub)
         controller.start_http(self.http_port, self.stop)
         link_server.start_link_server(self.hub, self.link_port, self.stop)
 

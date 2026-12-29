@@ -23,16 +23,17 @@ LOG = LIT / "battle_bridge.log"
 STOP = LIT / "battle_bridge_stop.txt"
 
 SLOT_META = {
-    0: ("campaign_a", "PlayerA", "p8a", "mb_warband_wse2_p8a.exe", 0, ("LitdumSrc", "LitdumSrcA")),
-    1: ("campaign_b", "PlayerB", "p8b", "mb_warband_wse2_p8b.exe", 1, ("LitdumSrcB",)),
+    0: ("campaign_a", "PlayerA", "p8a", "mb_warband_wse2_p8a.exe", ("LitdumSrc", "LitdumSrcA")),
+    1: ("campaign_b", "PlayerB", "p8b", "mb_warband_wse2_p8b.exe", ("LitdumSrcB",)),
 }
 
-if str(P7) not in sys.path:
-    sys.path.insert(0, str(P7))
-if str(LIT) not in sys.path:
-    sys.path.insert(0, str(LIT))
+# LIT must come first: Phase 7 has its own, older join_battle.py.
+for _p in (P7, LIT):
+    if str(_p) in sys.path:
+        sys.path.remove(str(_p))
+    sys.path.insert(0, str(_p))
 
-from join_battle import parse_result, write_apply  # noqa: E402
+from join_battle import dead_stacks, write_apply  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 from wor_layout import campaign_lua_dirs  # noqa: E402
 from phase7_clients import pid_alive, read_pids  # noqa: E402
@@ -236,11 +237,11 @@ def battle_still_running(urls: list[str], bid: int) -> bool:
 
 
 def launch_battle_client(
-    slot: int, host: str, port: int, urls: list[str] | None = None, bid: int = 0
+    slot: int, team: int, host: str, port: int, urls: list[str] | None = None, bid: int = 0
 ) -> subprocess.Popen | None:
     from start_litdum_battle import client_env, install_live_profile
 
-    camp_key, profile, app_slot, exe_name, team, _mods = SLOT_META[slot]
+    camp_key, profile, app_slot, exe_name, _mods = SLOT_META[slot]
     exe = RT / exe_name
     if not exe.is_file():
         log("missing battle exe %s" % exe)
@@ -296,14 +297,12 @@ def launch_battle_client(
 
 
 def apply_casualties(slot: int, result_text: str) -> None:
-    parsed = parse_result(result_text)
-    _, _, _, _, _, mod_names = SLOT_META[slot]
-    dead_key = "a_dead_stacks" if slot == 0 else "b_dead_stacks"
-    stacks = parsed.get(dead_key) or []
+    mod_names = SLOT_META[slot][4]
+    stacks = dead_stacks(result_text, slot)
     for mod in mod_names:
         for lua in campaign_lua_dirs(mod):
             write_apply(lua, stacks)
-    log("applied casualties %s winner=%s" % (stacks, parsed.get("winner")))
+    log("applied casualties %s" % stacks)
 
 
 def main() -> int:
@@ -373,7 +372,9 @@ def main() -> int:
             if slot == 1:
                 log("slot B — stagger 4s before connect")
                 time.sleep(4.0)
-            battle_proc = launch_battle_client(slot, host, port, urls, bid)
+            # The server says which side this player is on.
+            team = int((st.get("teams") or {}).get(str(slot), slot))
+            battle_proc = launch_battle_client(slot, team, host, port, urls, bid)
             if battle_proc is None:
                 failed_battle = bid
                 if camp_pid and pid_alive(camp_pid):

@@ -26,23 +26,24 @@ local frames = 0
 local connect_count = 0
 local spawn_tries = 0
 local gear_ticks = {}
+local kicked = {}
 local equipped_agents = {}
 local army_done = false
 -- 12.12.2026: armies back on (section 1). The dedicated server spawns them
 -- (add_visitors_to_current_scene) and counts the dead; the old note said they
 -- desynced across clients: native_cmd `agents` on each battle client checks it.
-local SPAWN_NPC_ARMIES = true
--- knocked out (wounded) per team in the last count, for the log and result
-local wounded_a, wounded_b = 0, 0
--- PvE battle (campaign_state pve=1): one human, the other army has none.
-local pve_mode = nil
-local function humans_needed()
-  return (pve_mode and pve_mode.pve == 1) and 1 or 2
-end
-local had_two_humans = false
+-- Who fights is the server's decision (campaign_state human= and army= rows,
+-- join_battle.py): st.humans[slot] = {slot, team, name, ...}, st.armies =
+-- {owner slot (-1: world party), team, troop, count}.
+local TEAM_NAME = { [0] = "A", [1] = "B" }
+local NPC_OWNER = -1
 -- dedicated_tick runs about once a second.
 local FORFEIT_GRACE_TICKS = 45
-local short_since = 0
+-- A player who has not loaded by then finds his army already fighting.
+local JOIN_WAIT_TICKS = 60
+local first_ready = 0
+local gone_since = {}
+local score_base = { [0] = 0, [1] = 0 }
 local state = nil
 local cached_team = nil
 local spawn_queue = {}
@@ -50,14 +51,7 @@ local spawn_index = 1
 local scene_ok = false
 local army_done_tick = 0
 local result_written = false
-local peak_a = 0
-local peak_b = 0
-local snap_a_alive = 0
-local snap_a_dead = 0
-local snap_b_alive = 0
-local snap_b_dead = 0
-local snap_a_killed_trp = {}
-local snap_b_killed_trp = {}
+local peak = { [0] = 0, [1] = 0 }   -- most standing at once, per team
 local client_quit_tried = false
 -- While our own connect is in flight the engine shows the server list and
 -- connects from that screen's frame, so the native frame must run then.
@@ -171,11 +165,10 @@ local function load_state()
   local ok, f = pcall(io.open, STATE_FILE, "r")
   if not ok or not f then
     status("campaign_state missing")
-    state = { a = { stacks = {} }, b = { stacks = {} } }
+    state = { a = {}, b = {}, humans = {}, armies = {} }
     return state
   end
-  local a = { stacks = {} }
-  local b = { stacks = {} }
+  local a, b, humans, armies = {}, {}, {}, {}
   for line in f:lines() do
     line = line:gsub("%s+", "")
     if line ~= "" and line:sub(1, 1) ~= "#" then
@@ -190,14 +183,15 @@ local function load_state()
           k = key:sub(3)
           who = b
         end
-        if key == "pve" or key == "pve_slot" then
-          -- PvE (12.12.2026): one human against a world party's army
-          pve_mode = pve_mode or {}
-          pve_mode[key] = tonumber(val)
-        elseif k == "stack" then
-          local tid, n = val:match("^(%d+),(%d+)$")
-          if tid then
-            who.stacks[#who.stacks + 1] = { troop = tonumber(tid), count = tonumber(n) }
+        if key == "human" then
+          local slot, team, name = val:match("^(%d+),(%d+),(.+)$")
+          if slot then
+            humans[tonumber(slot)] = { slot = tonumber(slot), team = tonumber(team), name = name }
+          end
+        elseif key == "army" then
+          local owner, team, troop, n = val:match("^(-?%d+),(%d+),(%d+),(%d+)$")
+          if owner then
+            armies[#armies + 1] = { owner = tonumber(owner), team = tonumber(team), troop = tonumber(troop), count = tonumber(n) }
           end
         else
           who[k] = tonumber(val)
@@ -206,9 +200,13 @@ local function load_state()
     end
   end
   f:close()
-  state = { a = a, b = b }
-  status("state loaded a_stacks=" .. tostring(#a.stacks) .. " b_stacks=" .. tostring(#b.stacks)
-    .. " armies=" .. tostring(SPAWN_NPC_ARMIES) .. " agent_is_wounded=" .. tostring(game.agent_is_wounded ~= nil))
+  state = { a = a, b = b, humans = humans, armies = armies }
+  local who = {}
+  for slot, h in pairs(humans) do
+    who[#who + 1] = slot .. ":" .. (TEAM_NAME[h.team] or "?")
+  end
+  status("state loaded humans=" .. table.concat(who, ",") .. " army rows=" .. #armies
+    .. " agent_is_wounded=" .. tostring(game.agent_is_wounded ~= nil))
   return state
 end
 
@@ -393,52 +391,71 @@ local function active_humans()
   return list
 end
 
-local function side_for_player(info, st)
-  if info.team == 1 then
-    return st.b
-  end
-  if info.team == 0 then
-    return st.a
-  end
-  return nil
+-- Which campaign player a connected player is, by the name his bridge set.
+local function player_name(id)
+  local ok, name = pcall(function()
+    game.str_store_player_username(1, id)
+    return game.sreg[1]
+  end)
+  return ok and name and tostring(name) or nil
 end
 
-local function enqueue_armies()
-  local st = load_state()
-  local function add_side(side, team, entry)
-    if not side or not side.stacks then
-      return
-    end
-    for _, stack in ipairs(side.stacks) do
-      local n = stack.count or 0
-      local troop = stack.troop
-      local i = 1
-      while i <= n do
-        spawn_queue[#spawn_queue + 1] = { entry = entry, troop = troop, n = 1, team = team }
-        i = i + 1
+local slot_of = {}      -- player id -> {name, slot}
+local pid_of = {}       -- slot -> player id, this tick
+local function identify(list, st)
+  pid_of = {}
+  local seen = {}
+  for _, info in ipairs(list) do
+    seen[info.id] = true
+    local name = player_name(info.id)
+    local known = slot_of[info.id]
+    if not known or known.name ~= name then
+      known = { name = name }
+      for slot, h in pairs(st.humans) do
+        if h.name == name then
+          known.slot = slot
+        end
       end
+      slot_of[info.id] = known
+      status("player " .. info.id .. " is " .. tostring(name) .. " slot=" .. tostring(known.slot))
+    end
+    info.slot = known.slot
+    if info.slot then
+      pid_of[info.slot] = info.id
     end
   end
-  add_side(st.a, 0, 0)
-  add_side(st.b, 1, 32)
+  for id in pairs(slot_of) do
+    if not seen[id] then
+      slot_of[id] = nil
+    end
+  end
+end
+
+-- Who commands an army: its owner while he lives, else a living player of
+-- the same team, else nobody (the soldiers fight on by themselves). In a
+-- multiplayer mission an agent obeys the player whose id is its group.
+local function commander_of(owner, team, list)
+  local other = -1
+  for _, info in ipairs(list) do
+    local up = info.slot and info.team == team
+      and (not info.agent or info.agent < 0 or cf("agent_is_alive", info.agent))
+    if up then
+      if info.slot == owner then
+        return info.id
+      end
+      other = info.id
+    end
+  end
+  return owner == NPC_OWNER and -1 or other
+end
+
+local function enqueue_armies(st)
+  for _, a in ipairs(st.armies) do
+    for _ = 1, a.count do
+      spawn_queue[#spawn_queue + 1] = { entry = a.team == 1 and 32 or 0, troop = a.troop, team = a.team, owner = a.owner }
+    end
+  end
   status("army queue " .. tostring(#spawn_queue))
-end
-
-local function stack_total(side)
-  local n = 0
-  if side and side.stacks then
-    for _, stack in ipairs(side.stacks) do
-      n = n + (stack.count or 0)
-    end
-  end
-  return n
-end
-
-local function bump(t, troop)
-  if not troop or troop <= 0 then
-    return
-  end
-  t[troop] = (t[troop] or 0) + 1
 end
 
 -- Fate of every counted agent by id (12.12.2026): the engine takes corpses
@@ -450,24 +467,37 @@ end
 -- reused.
 local fate = {}
 local vanished_n = 0
--- Wounded per troop and team (12.12.2026): world-party wounded become the
--- winner's prisoners.
-local wounded_trp = { [0] = {}, [1] = {} }
+-- Each agent belongs to one army row: the group it was spawned with names the
+-- owner; failing that, the first row of its team and troop with room left.
+local function claim(st, team, troop, group)
+  local free
+  for _, a in ipairs(st.armies) do
+    if a.team == team and a.troop == troop and (a.claimed or 0) < a.count then
+      if a.owner >= 0 and group >= 0 and pid_of[a.owner] == group then
+        free = a
+        break
+      end
+      free = free or a
+    end
+  end
+  if free then
+    free.claimed = (free.claimed or 0) + 1
+  end
+  return free
+end
 
-local function count_team_humans()
+local function count_team_humans(st)
   local seen = {}
   local function tally(agent)
-    if not cf("agent_is_human", agent) then
-      return
-    end
-    -- With NPC armies off, count player agents so 1v1 can end.
-    if SPAWN_NPC_ARMIES and not cf("agent_is_non_player", agent) then
+    if not cf("agent_is_human", agent) or not cf("agent_is_non_player", agent) then
       return
     end
     seen[agent] = true
     local f = fate[agent]
     if not f then
       f = { team = lhs("agent_get_team", agent), trp = lhs("agent_get_troop_id", agent), st = "alive" }
+      f.group = lhs("agent_get_group", agent) or -1
+      f.row = claim(st, f.team, f.trp, f.group)
       fate[agent] = f
     end
     if f.st == "alive" and not cf("agent_is_alive", agent) then
@@ -476,57 +506,57 @@ local function count_team_humans()
       f.st = cf("agent_is_wounded", agent) and "wounded" or "killed"
     end
   end
-  local it_ok = false
-  pcall(function()
+  local it_ok = pcall(function()
     for agent in game.agentsIt() do
-      it_ok = true
       tally(agent)
     end
   end)
   if not it_ok then
-    local i = 0
-    while i <= 500 do
+    for i = 0, 500 do
       if cf("agent_is_active", i) then
         tally(i)
       end
-      i = i + 1
     end
   end
-  local a_alive, a_dead, b_alive, b_dead = 0, 0, 0, 0
-  local a_alive_trp, a_dead_trp, b_alive_trp, b_dead_trp = {}, {}, {}, {}
-  local w_a, w_b = 0, 0
-  wounded_trp = { [0] = {}, [1] = {} }
+  local n = { [0] = { alive = 0, killed = 0, wounded = 0 }, [1] = { alive = 0, killed = 0, wounded = 0 } }
+  for _, a in ipairs(st.armies) do
+    a.killed, a.wounded = 0, 0
+  end
   for agent, f in pairs(fate) do
     if f.st == "alive" and not seen[agent] and it_ok then
       f.st = "killed"
       vanished_n = vanished_n + 1
     end
-    if f.team == 0 then
-      if f.st == "alive" then
-        a_alive = a_alive + 1
-        bump(a_alive_trp, f.trp)
-      elseif f.st == "killed" then
-        a_dead = a_dead + 1
-        bump(a_dead_trp, f.trp)
-      else
-        w_a = w_a + 1
-        bump(wounded_trp[0], f.trp)
-      end
-    elseif f.team == 1 then
-      if f.st == "alive" then
-        b_alive = b_alive + 1
-        bump(b_alive_trp, f.trp)
-      elseif f.st == "killed" then
-        b_dead = b_dead + 1
-        bump(b_dead_trp, f.trp)
-      else
-        w_b = w_b + 1
-        bump(wounded_trp[1], f.trp)
+    if n[f.team] then
+      n[f.team][f.st] = n[f.team][f.st] + 1
+    end
+    if f.row and f.st ~= "alive" then
+      f.row[f.st] = f.row[f.st] + 1
+    end
+  end
+  return n
+end
+
+-- Keep every living soldier under his commander: a player who died, left or
+-- came back (with a new player id) changes who that is.
+local function sync_commanders(list)
+  local by = {}
+  for agent, f in pairs(fate) do
+    if f.st == "alive" and f.row and f.row.owner ~= NPC_OWNER then
+      local key = f.row.owner .. ":" .. f.team
+      by[key] = by[key] or { id = commander_of(f.row.owner, f.team, list), n = 0 }
+      if f.group ~= by[key].id then
+        pcall(game.agent_set_group, agent, by[key].id)
+        f.group = by[key].id
+        by[key].n = by[key].n + 1
       end
     end
   end
-  wounded_a, wounded_b = w_a, w_b
-  return a_alive, a_dead, b_alive, b_dead, a_alive_trp, a_dead_trp, b_alive_trp, b_dead_trp
+  for key, c in pairs(by) do
+    if c.n > 0 then
+      status("army " .. key .. " (" .. c.n .. " soldiers) now obeys player " .. c.id)
+    end
+  end
 end
 
 local function round_ended_flag()
@@ -536,89 +566,70 @@ local function round_ended_flag()
   return ok and v and v ~= 0
 end
 
-local function stack_lines(prefix, side, killed_trp, wounded_of)
-  local lines = {}
-  local alive_sum, dead_sum, spawned_sum = 0, 0, 0
-  if side and side.stacks then
-    for _, stack in ipairs(side.stacks) do
-      local troop = stack.troop or 0
-      local spawned = stack.count or 0
-      local dead = 0
-      if killed_trp and troop then
-        dead = killed_trp[troop] or 0
-      end
-      if dead > spawned then
-        dead = spawned
-      end
-      local alive = spawned - dead
-      local wnd = math.min((wounded_of and wounded_of[troop]) or 0, alive)
-      spawned_sum = spawned_sum + spawned
-      alive_sum = alive_sum + alive
-      dead_sum = dead_sum + dead
-      lines[#lines + 1] = (
-        prefix .. "_stack=" .. tostring(troop) .. ","
-          .. tostring(spawned) .. "," .. tostring(alive) .. "," .. tostring(dead)
-          .. "," .. tostring(wnd)
-      )
-    end
-  end
-  return lines, spawned_sum, alive_sum, dead_sum
-end
-
-local function write_battle_result(winner, a_alive, a_dead, b_alive, b_dead, score_a, score_b, a_killed_trp, b_killed_trp)
+local function write_battle_result(winner, st)
   if result_written then
     return
   end
   result_written = true
-  local st = load_state()
-  local a_lines, a_spawned, a_al, a_de = stack_lines("a", st.a, a_killed_trp, wounded_trp[0])
-  local b_lines, b_spawned, b_al, b_de = stack_lines("b", st.b, b_killed_trp, wounded_trp[1])
-  if a_spawned > 0 then
-    a_alive = a_al
-    a_dead = a_de
+  local lines = { "winner=" .. winner, "vanished=" .. vanished_n }
+  for _, a in ipairs(st.armies) do
+    local killed = math.min(a.killed or 0, a.count)
+    local wounded = math.min(a.wounded or 0, a.count - killed)
+    lines[#lines + 1] = "army=" .. table.concat({ a.owner, a.team, a.troop, a.count, a.count - killed, killed, wounded }, ",")
   end
-  if b_spawned > 0 then
-    b_alive = b_al
-    b_dead = b_de
-  end
-  local lines = {
-    "winner=" .. winner,
-    "a_spawned=" .. tostring(a_spawned),
-    "a_alive=" .. tostring(a_alive),
-    "a_dead=" .. tostring(a_dead),
-    "b_spawned=" .. tostring(b_spawned),
-    "b_alive=" .. tostring(b_alive),
-    "b_dead=" .. tostring(b_dead),
-    "a_wounded=" .. tostring(wounded_a),
-    "b_wounded=" .. tostring(wounded_b),
-    "vanished=" .. tostring(vanished_n),
-    "score_a=" .. tostring(score_a),
-    "score_b=" .. tostring(score_b),
-  }
-  for i = 1, #a_lines do
-    lines[#lines + 1] = a_lines[i]
-  end
-  for i = 1, #b_lines do
-    lines[#lines + 1] = b_lines[i]
-  end
-  local text = table.concat(lines, "\n") .. "\n"
   local ok, f = pcall(io.open, RESULT_FILE, "w")
   if ok and f then
-    f:write(text)
+    f:write(table.concat(lines, "\n") .. "\n")
     f:close()
   end
-  status("BATTLE RESULT winner=" .. winner)
-  status("a_spawned=" .. tostring(a_spawned) .. " a_alive=" .. tostring(a_alive) .. " a_dead=" .. tostring(a_dead))
-  status("b_spawned=" .. tostring(b_spawned) .. " b_alive=" .. tostring(b_alive) .. " b_dead=" .. tostring(b_dead))
+  status("BATTLE RESULT " .. table.concat(lines, " "))
   local okq, q = pcall(io.open, QUIT_FILE, "w")
   if okq and q then
     q:write("1\n")
     q:close()
   end
-  status("ROUND END winner=" .. winner .. " A " .. a_alive .. "/" .. a_spawned .. " B " .. b_alive .. "/" .. b_spawned)
+  status("ROUND END winner=" .. winner)
 end
 
-local function maybe_finish_round()
+local function end_round(winner, st, list, why)
+  status("round over: " .. why)
+  write_battle_result(winner, st)
+  for _, info in ipairs(list) do
+    pcall(function()
+      return game.kick_player(info.id)
+    end)
+  end
+end
+
+-- Log line per army: soldiers standing and the middle of where they are (m),
+-- to see who follows whose orders.
+local function log_armies()
+  local by, keys = {}, {}
+  for agent, f in pairs(fate) do
+    if f.st == "alive" and f.row then
+      local key = f.row.owner .. ":" .. f.team
+      if not by[key] then
+        by[key] = { n = 0, x = 0, y = 0 }
+        keys[#keys + 1] = key
+      end
+      local a = by[key]
+      if pcall(game.agent_get_position, 11, agent) then
+        a.n = a.n + 1
+        a.x = a.x + (lhs("position_get_x", 11) or 0) / 100
+        a.y = a.y + (lhs("position_get_y", 11) or 0) / 100
+      end
+    end
+  end
+  table.sort(keys)
+  for i, key in ipairs(keys) do
+    local a = by[key]
+    keys[i] = string.format("%s n=%d at %.0f,%.0f", key, a.n, a.x / math.max(a.n, 1), a.y / math.max(a.n, 1))
+  end
+  status("armies " .. table.concat(keys, " | "))
+end
+
+-- A side is beaten when neither its soldiers nor its players stand.
+local function maybe_finish_round(st, list, n)
   if result_written or not army_done then
     return
   end
@@ -628,89 +639,33 @@ local function maybe_finish_round()
   if tick_n < army_done_tick + 10 then
     return
   end
-  local a_alive, a_dead, b_alive, b_dead, _a_alive_trp, a_killed_trp, _b_alive_trp, b_killed_trp = count_team_humans()
-  if a_dead >= snap_a_dead then
-    snap_a_killed_trp = a_killed_trp
+  local up = { [0] = n[0].alive, [1] = n[1].alive }
+  for _, info in ipairs(list) do
+    if up[info.team] and info.agent and info.agent >= 0 and cf("agent_is_alive", info.agent) then
+      up[info.team] = up[info.team] + 1
+    end
   end
-  if b_dead >= snap_b_dead then
-    snap_b_killed_trp = b_killed_trp
-  end
-  if a_alive > peak_a then
-    peak_a = a_alive
-  end
-  if b_alive > peak_b then
-    peak_b = b_alive
-  end
-  if a_alive + b_alive > 0 then
-    snap_a_alive = a_alive
-    snap_a_dead = a_dead
-    snap_b_alive = b_alive
-    snap_b_dead = b_dead
-  end
-  local score_a = lhs("team_get_score", 0) or 0
-  local score_b = lhs("team_get_score", 1) or 0
+  peak[0], peak[1] = math.max(peak[0], up[0]), math.max(peak[1], up[1])
+  -- The always-on server may still carry the score of its last battle.
+  local score_a = (lhs("team_get_score", 0) or 0) - score_base[0]
+  local score_b = (lhs("team_get_score", 1) or 0) - score_base[1]
   local ended = round_ended_flag()
   if tick_n % 10 == 0 then
-    status(
-      "living A=" .. a_alive .. "/" .. peak_a
-        .. " B=" .. b_alive .. "/" .. peak_b
-        .. " dead A=" .. a_dead .. " B=" .. b_dead
-        .. " wounded A=" .. wounded_a .. " B=" .. wounded_b .. " vanished=" .. vanished_n
-        .. " score=" .. tostring(score_a) .. "-" .. tostring(score_b)
-        .. " round_ended=" .. tostring(ended)
-    )
+    status(string.format("living A=%d/%d B=%d/%d dead A=%d B=%d wounded A=%d B=%d vanished=%d score=%s-%s round_ended=%s",
+      up[0], peak[0], up[1], peak[1], n[0].killed, n[1].killed, n[0].wounded, n[1].wounded, vanished_n,
+      tostring(score_a), tostring(score_b), tostring(ended)))
+    log_armies()
   end
-  local both_in = peak_a >= 1 and peak_b >= 1
-  local round_over = false
-  local winner = "draw"
-  if score_a > score_b then
-    round_over = true
-    winner = "A"
-  elseif score_b > score_a then
-    round_over = true
-    winner = "B"
-  elseif both_in and a_alive == 0 and b_alive > 0 then
-    round_over = true
-    winner = "B"
-  elseif both_in and b_alive == 0 and a_alive > 0 then
-    round_over = true
-    winner = "A"
-  elseif both_in and a_alive == 0 and b_alive == 0 then
-    if snap_a_alive == 0 and snap_b_alive > 0 then
-      round_over = true
-      winner = "B"
-    elseif snap_b_alive == 0 and snap_a_alive > 0 then
-      round_over = true
-      winner = "A"
-    elseif ended then
-      round_over = true
-      winner = "draw"
-    end
-  elseif ended and both_in then
-    round_over = true
-    if snap_b_alive > snap_a_alive then
-      winner = "B"
-    elseif snap_a_alive > snap_b_alive then
-      winner = "A"
-    else
-      winner = "draw"
-    end
+  local winner
+  if score_a ~= score_b then
+    winner = score_a > score_b and "A" or "B"
+  elseif peak[0] > 0 and peak[1] > 0 and (up[0] == 0 or up[1] == 0) then
+    winner = up[0] > 0 and "A" or (up[1] > 0 and "B" or "draw")
+  elseif ended and peak[0] > 0 and peak[1] > 0 then
+    winner = "draw"
   end
-  if not round_over then
-    return
-  end
-  if a_alive + b_alive == 0 and snap_a_alive + snap_b_alive > 0 then
-    a_alive = snap_a_alive
-    a_dead = snap_a_dead
-    b_alive = snap_b_alive
-    b_dead = snap_b_dead
-  end
-  write_battle_result(winner, a_alive, a_dead, b_alive, b_dead, score_a, score_b, snap_a_killed_trp, snap_b_killed_trp)
-  local humans = active_humans()
-  for _, info in ipairs(humans) do
-    pcall(function()
-      return game.kick_player(info.id)
-    end)
+  if winner then
+    end_round(winner, st, list, "score " .. score_a .. "-" .. score_b .. " standing " .. up[0] .. "-" .. up[1])
   end
 end
 
@@ -753,14 +708,14 @@ local function flush_visitors(limit)
         return game.modify_visitors_at_site(scene)
       end)
     end
+    local group = job.owner ~= NPC_OWNER and pid_of[job.owner] or -1
     local ok, err = pcall(function()
-      return game.add_visitors_to_current_scene(job.entry, job.troop, job.n, job.team, -1)
+      return game.add_visitors_to_current_scene(job.entry, job.troop, 1, job.team, group)
     end)
     status(
       "visitor e=" .. job.entry
         .. " trp=" .. job.troop
-        .. " n=" .. job.n
-        .. " team=" .. job.team
+        .. " team=" .. job.team .. " owner=" .. job.owner .. " group=" .. group
         .. " ok=" .. tostring(ok) .. " err=" .. tostring(err)
     )
     spawn_index = spawn_index + 1
@@ -805,24 +760,18 @@ local function check_reload()
     os.remove("reload_battle.txt")
   end)
   state = nil
-  pve_mode = nil
   army_done = false
-  had_two_humans = false
-  short_since = 0
+  first_ready, gone_since = 0, {}
+  slot_of, pid_of = {}, {}
   spawn_queue = {}
   spawn_index = 1
   scene_ok = false
   army_done_tick = 0
   result_written = false
-  peak_a = 0
-  peak_b = 0
-  snap_a_dead = 0
-  snap_b_dead = 0
-  snap_a_killed_trp = {}
-  snap_b_killed_trp = {}
+  peak = { [0] = 0, [1] = 0 }
   equipped_agents = {}
   gear_ticks = {}
-  wounded_a, wounded_b = 0, 0
+  kicked = {}
   fate, vanished_n = {}, 0
   status("battle reload — new campaign_state")
   load_state()
@@ -849,93 +798,95 @@ local function dedicated_tick()
     end
     status(table.concat(bits, " "))
   end
-  local agents = 0
-  local teams = {}
+  identify(humans, st)
+  -- Two friends on one side must not be "balanced" onto the other.
+  pcall(function()
+    game.gvar.g_multiplayer_auto_team_balance_limit = 1000
+  end)
   for _, info in ipairs(humans) do
-    local side = side_for_player(info, st)
-    if not side then
-      if info.id == humans[1].id then
-        side = st.a
-      else
-        side = st.b
+    local want = st.humans[info.slot or -1]
+    if want then
+      local side = want.team == 1 and st.b or st.a
+      if info.team ~= want.team then
+        pcall(function()
+          return game.player_set_team_no(info.id, want.team)
+        end)
+        pcall(function()
+          return game.player_set_troop_id(info.id, side.troop_mp or 968)
+        end)
+        status("team of player " .. info.id .. " (slot " .. want.slot .. ") " .. tostring(info.team) .. " -> " .. want.team)
+        info.team = want.team
       end
-    end
-    if info.team ~= 0 and info.team ~= 1 then
-      pcall(function()
-        return game.player_set_team_no(info.id, side.team or 0)
-      end)
-      pcall(function()
-        return game.player_set_troop_id(info.id, side.troop_mp or 968)
-      end)
-      status("force team/troop player=" .. info.id .. " want_team=" .. tostring(side.team))
-    end
-    gear_ticks[info.id] = (gear_ticks[info.id] or 0) + 1
-    if gear_ticks[info.id] <= 20 then
-      apply_gear(info.id, side)
-      if gear_ticks[info.id] == 1 then
-        status(
-          "gear player=" .. info.id
-            .. " team=" .. tostring(info.team)
-            .. " troop=" .. tostring(info.troop)
-        )
+      gear_ticks[info.id] = (gear_ticks[info.id] or 0) + 1
+      if gear_ticks[info.id] <= 20 then
+        apply_gear(info.id, side)
+        if gear_ticks[info.id] == 1 then
+          status("gear player=" .. info.id .. " team=" .. info.team .. " troop=" .. tostring(info.troop))
+        end
       end
-    end
-    if info.agent and info.agent >= 0 then
-      agents = agents + 1
-      equip_agent(info.agent, side)
-    end
-    if info.team == 0 or info.team == 1 then
-      teams[info.team] = true
-    end
-  end
-  if #humans >= humans_needed() then
-    had_two_humans = true
-  end
-  if not army_done and scene_ready() and #humans >= humans_needed() then
-    if SPAWN_NPC_ARMIES then
-      if #spawn_queue == 0 then
-        enqueue_armies()
+      if info.agent and info.agent >= 0 then
+        equip_agent(info.agent, side)
       end
-      flush_visitors(8)
-    else
-      army_done = true
-      status("NPC armies disabled — 1v1 humans only")
-    end
-  end
-  -- ESC/disconnect mid-fight: remaining player wins, both clients get quit_now.
-  -- Grace period first: the client bridge relaunches a dropped client, which
-  -- needs ~30 s to load and rejoin.
-  local short_handed = not result_written and army_done and had_two_humans and #humans < humans_needed()
-  if short_handed then
-    if short_since == 0 then
-      short_since = tick_n
-      status("player missing humans=" .. #humans .. " — forfeit in " .. FORFEIT_GRACE_TICKS .. " ticks unless they rejoin")
-    end
-  elseif short_since ~= 0 then
-    if #humans >= 2 then
-      status("player rejoined after " .. (tick_n - short_since) .. " ticks")
-    end
-    short_since = 0
-  end
-  if short_handed and tick_n - short_since >= FORFEIT_GRACE_TICKS then
-    local winner = "draw"
-    if #humans == 1 then
-      local t = humans[1].team
-      if t == 0 then
-        winner = "A"
-      elseif t == 1 then
-        winner = "B"
-      end
-    end
-    status("forfeit humans=" .. #humans .. " winner=" .. winner)
-    write_battle_result(winner, 0, 0, 0, 0, 0, 0, {}, {})
-    for _, info in ipairs(humans) do
+    elseif not result_written and next(st.humans) and not kicked[info.id] then
+      kicked[info.id] = true
+      status("player " .. info.id .. " is not part of this battle, kicked")
       pcall(function()
         return game.kick_player(info.id)
       end)
     end
   end
-  maybe_finish_round()
+  for id in pairs(gear_ticks) do
+    if not slot_of[id] then
+      gear_ticks[id] = nil      -- the next player with this id starts afresh
+    end
+  end
+  -- Per side: how many players it should have, and how many are here.
+  local want_n, here_n = { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }
+  for slot, h in pairs(st.humans) do
+    want_n[h.team] = want_n[h.team] + 1
+    if pid_of[slot] then
+      here_n[h.team] = here_n[h.team] + 1
+    end
+  end
+  if not army_done and scene_ready() and #st.armies > 0 then
+    local sides_in = (want_n[0] == 0 or here_n[0] > 0) and (want_n[1] == 0 or here_n[1] > 0) and here_n[0] + here_n[1] > 0
+    if sides_in and first_ready == 0 then
+      first_ready = tick_n
+    end
+    local all_in = here_n[0] == want_n[0] and here_n[1] == want_n[1]
+    if #spawn_queue > 0 or (sides_in and (all_in or tick_n - first_ready >= JOIN_WAIT_TICKS)) then
+      if #spawn_queue == 0 then
+        enqueue_armies(st)
+        score_base = { [0] = lhs("team_get_score", 0) or 0, [1] = lhs("team_get_score", 1) or 0 }
+      end
+      flush_visitors(8)
+    end
+  end
+  if #spawn_queue == 0 or result_written then
+    return
+  end
+  local n = count_team_humans(st)
+  sync_commanders(humans)
+  -- ESC/disconnect: a side whose players are all gone forfeits, but one
+  -- player left on it fights on. Grace first: the client bridge relaunches a
+  -- dropped client, which needs ~30 s to load and rejoin.
+  for team = 0, 1 do
+    if want_n[team] > 0 and here_n[team] == 0 and army_done then
+      if not gone_since[team] then
+        gone_since[team] = tick_n
+        status("side " .. TEAM_NAME[team] .. " has no player - forfeit in " .. FORFEIT_GRACE_TICKS .. " ticks unless one rejoins")
+      elseif tick_n - gone_since[team] >= FORFEIT_GRACE_TICKS then
+        local other = 1 - team
+        local both = want_n[other] > 0 and here_n[other] == 0
+        end_round(both and "draw" or TEAM_NAME[other], st, humans, "side " .. TEAM_NAME[team] .. " left")
+        return
+      end
+    elseif gone_since[team] then
+      status("side " .. TEAM_NAME[team] .. " is back after " .. (tick_n - gone_since[team]) .. " ticks")
+      gone_since[team] = nil
+    end
+  end
+  maybe_finish_round(st, humans, n)
 end
 
 function poc_connect()
@@ -1203,6 +1154,9 @@ local function native_cmd_poll()
         out[#out + 1] = string.format("team%d alive=%d down=%d [%s]", team, by[team].alive, by[team].down, table.concat(parts, " "))
       end
       return table.concat(out, " | ") .. " wounded_op=" .. tostring(game.agent_is_wounded ~= nil)
+    elseif cmd == "retreat" then
+      -- the escape menu's Quit
+      _G.wor_battle_quit()
     elseif cmd == "me" then
       -- me: this client's own player team / troop (as the server set them)
       local me = lhs("multiplayer_get_my_player")

@@ -14,7 +14,6 @@ local APPLY_FILE = "apply_casualties.txt"
 local CHAR_FILE = "character.txt"
 local armed = false
 local dump_n = 0
-local apply_done = false
 local link_err_logged = false
 
 local function want_launcher()
@@ -278,10 +277,9 @@ local function dump_stacks()
   end
 end
 
+-- The battle bridge writes one file per battle. It is emptied before the
+-- soldiers are taken off, so no battle counts twice.
 local function apply_casualties()
-  if apply_done then
-    return
-  end
   local ok, f = pcall(io.open, APPLY_FILE, "r")
   if not ok or not f then
     return
@@ -298,7 +296,11 @@ local function apply_casualties()
   if #removes == 0 then
     return
   end
-  apply_done = true
+  local okw, fw = pcall(io.open, APPLY_FILE, "w")
+  if not okw or not fw then
+    return -- the bridge still has it open: next time
+  end
+  fw:close()
   for i = 1, #removes do
     local tid, n = removes[i][1], removes[i][2]
     if tid > 0 and n > 0 then
@@ -2921,7 +2923,7 @@ function pve.tick()
   pve.target = p
   link_send_event("PVE", mode .. "|" .. kind .. "|" .. id)
   status("pve: request mode " .. mode .. " against " .. kind .. " " .. id .. " (party " .. p .. ")")
-  pcall(game.display_message, mode == 1 and "[WoR] Preparing the battle on the battle server..."
+  pcall(game.display_message, mode == 1 and "[WoR] Preparing the battle..."
     or "[WoR] Your troops attack. The world server decides the battle...", 0xFF66FFCC)
 end
 
@@ -3258,30 +3260,88 @@ function pve.reward(killed, wounded)
     left_behind > 0 and (" (" .. left_behind .. " left behind, bags full)") or "", pris)
 end
 
--- Player, after a battle-server fight against a world party:
--- "won|dead tid:n/...|enemy left standing|wounded tid:n/...".
+-- Player, after a battle-server fight against a world party: "won (1 yes, 0
+-- no, 2 undecided)|his share of the dead tid:n/...|enemy left standing|his
+-- share of the wounded|kind|id|all enemy dead|his share in percent".
 link_on("PVM", function(data)
-  local won, dead, left, wnd = tostring(data):match("^(%d)|([^|]*)|(%d+)|?([^|]*)")
-  local n = 0
-  for _, k in tostring(dead):gmatch("(%d+):(%d+)") do
-    n = n + tonumber(k)
+  local won, dead, left, wnd, kind, id, total, percent =
+    tostring(data):match("^(%d)|([^|]*)|(%d+)|([^|]*)|(%a)|(%d+)|(%d+)|(%d+)")
+  pve.waiting = nil
+  if not won then
+    status("pve battle: unreadable result " .. tostring(data))
+    return
   end
-  local text = string.format("[WoR] Battle %s. Enemy killed: %d%s.", won == "1" and "won" or "lost", n,
-    (won == "1" and left == "0") and ", the enemy was routed" or "")
+  -- A player who only came to help has not named the enemy himself.
+  id = tonumber(id)
+  pve.target = kind == "L" and npc_party(id) or nq.pid_of[id]
+  local text = string.format("[WoR] Battle %s. Enemy killed: %s%s.", won == "1" and "won" or (won == "0" and "lost" or "undecided"),
+    total, (won == "1" and left == "0") and ", the enemy was routed" or "")
   if won == "1" then
+    if percent ~= "100" then
+      text = text .. " Your share: " .. percent .. "%."
+    end
     local ok, more = pcall(pve.reward, dead, wnd)
     text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
   end
-  if won ~= "1" then
-    pcall(game.display_message, text, 0xFFFFAAAA)
-    pve.waiting = nil
-    status("pve battle: " .. text)
+  pcall(game.display_message, text, won == "1" and 0xFF66FFCC or 0xFFFFAAAA)
+  status("pve battle: " .. text)
+  if won == "0" then
     pcall(pve.captured)
+  end
+end)
+
+-- Joint battles: before a fight against a world party starts, the server asks
+-- a player close by to join it (menu remote_player_help_invite, opened by the
+-- module while $g_rp_help_open is 1; 2 = on screen).
+local help = { bid = nil }
+_G.wor_help_tick = function() help.tick() end
+
+function help.close()
+  local ui = gv("g_rp_help_open", 0)
+  sv("g_rp_help_open", 0)
+  help.bid = nil
+  if ui == 2 then
+    pcall(game.change_screen_return)
+  end
+end
+
+function help.tick()
+  local answer = gv("g_rp_help_answer", 0)   -- set by the menu: 1 join, 2 stay out
+  if answer == 0 then
     return
   end
-  pcall(game.display_message, text, won == "1" and 0xFF66FFCC or 0xFFFFAAAA)
-  pve.waiting = nil
-  status("pve battle: " .. text)
+  sv("g_rp_help_answer", 0)
+  if help.bid then
+    link_send_event("HLPA", help.bid .. "|" .. (answer == 1 and 1 or 0))
+    status("help: battle " .. help.bid .. " answer " .. answer)
+    help.bid = nil
+  end
+end
+
+link_on("HELP", function(data)
+  local f = {}
+  for v in (tostring(data) .. "|"):gmatch("([^|]*)|") do
+    f[#f + 1] = v
+  end
+  local what = f[1]
+  status("HELP " .. tostring(data))
+  if what == "ask" then                       -- ask|battle|who|enemies|seconds
+    help.bid = f[2]
+    sv("g_rp_help_enemies", tonumber(f[4]) or 0)
+    sv("g_rp_help_seconds", tonumber(f[5]) or 0)
+    sv("g_rp_help_answer", 0)
+    sv("g_rp_help_open", 1)
+  elseif what == "wait" then                  -- wait|battle|who|seconds
+    pcall(game.display_message, "[WoR] The other player is close. Asked to join your battle, waiting up to " .. tostring(f[4]) .. " seconds.", 0xFF66FFCC)
+  elseif what == "joined" then
+    help.close()
+    pcall(game.display_message, "[WoR] You fight this battle together. It is starting...", 0xFF66FFCC)
+  elseif what == "alone" then
+    pcall(game.display_message, "[WoR] Nobody joined. Your battle is starting...", 0xFFFFFFAA)
+  elseif what == "closed" and help.bid == f[2] then
+    help.close()
+    pcall(game.display_message, "[WoR] The battle started without you.", 0xFFFFFFAA)
+  end
 end)
 
 -- Player: "req|slot|winner|killed|wounded|enemy killed|enemy wounded|defeated|note".
@@ -3387,6 +3447,7 @@ function game.OnWorldTrigger(date)
     return -- no battles, casualties or stack dumps: the host has no player
   end
   local pv_ok, pv_err = pcall(pve.tick)
+  pcall(_G.wor_help_tick)
   pcall(lordcap.check)
   if not pv_ok and not pve.err_logged then
     pve.err_logged = true
@@ -3697,7 +3758,10 @@ local function native_cmd_poll()
       f:close()
       return "nqdump " .. n .. " at " .. now_ms()
     elseif cmd == "gv" then
-      -- gv|<global variable name without $>
+      -- gv|<global variable name without $>|<new value, optional>
+      if tonumber(b) then
+        sv(a, tonumber(b))
+      end
       return "gv " .. a .. " = " .. tostring(gv(a, nil))
     elseif cmd == "msgbox" then
       local text = (b or ""):gsub("\\n", "\n")
@@ -3746,6 +3810,15 @@ local function native_cmd_poll()
       sv("g_rp_pve_party", tonumber(a))
       sv("g_rp_pve_mode", tonumber(b) or 2)
       return "pve flag set for party " .. tostring(a)
+    elseif cmd == "help" then
+      -- help|1 or help|2: click Join / Stay out in the open help menu (tests)
+      local ui = gv("g_rp_help_open", 0)
+      sv("g_rp_help_open", 0)
+      sv("g_rp_help_answer", tonumber(a) or 2)
+      if ui == 2 then
+        game.change_screen_return()
+      end
+      return "help menu state was " .. tostring(ui)
     elseif cmd == "capt" then
       -- capt|<escape %>: a lord's escape chance after his defeat (tests; Native 70)
       local L = _G.wor_lordcap
@@ -3924,6 +3997,11 @@ link_on("DUEL", function(data)
   local d = tostring(data or "")
   local ui = gv("g_rp_fight_ui", 0)
   status("DUEL " .. d .. " fight_ui=" .. tostring(ui))
+  if d == "closed" and ui == 2 then
+    -- the battle is over: ready for the next one
+    sv("g_rp_fight_ui", 0)
+    sv("g_rp_lua_armed", 0)
+  end
   if ui ~= 1 then
     return
   end

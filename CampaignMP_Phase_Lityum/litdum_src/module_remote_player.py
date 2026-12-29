@@ -1261,6 +1261,11 @@ remote_player_simple_triggers = [
    [
      (eq, rp_enabled, 1),
      (call_script, "script_remote_player_keep_clock"),
+     (try_begin),
+       (eq, "$g_rp_help_open", 1),
+       (assign, "$g_rp_help_open", 2),
+       (jump_to_menu, "mnu_remote_player_help_invite"),
+     (try_end),
    ]),
 
   (1,
@@ -1498,6 +1503,36 @@ remote_player_menus = [
      ("rp_dbg_back", [], "Back to camp.",
       [
         (jump_to_menu, "mnu_camp"),
+      ]),
+   ]),
+
+  # Joint battle: the other player attacks a world party close by. The Lua
+  # sends the answer and closes this menu when the server's time is up.
+  ("remote_player_help_invite", 0,
+   "{s1} is attacking an enemy party of {reg1} soldiers close to you and asks for your help.^You would fight on the same side, each commanding your own troops, and share the loot by the soldiers you bring.^The battle starts in {reg2} seconds, with or without you.",
+   "none",
+   [
+     (try_begin),
+       (eq, "$g_rp_local_slot", 1),
+       (str_store_string, s1, "str_rp_challenger_a"),
+     (else_try),
+       (str_store_string, s1, "str_rp_challenger_b"),
+     (try_end),
+     (assign, reg1, "$g_rp_help_enemies"),
+     (assign, reg2, "$g_rp_help_seconds"),
+   ],
+   [
+     ("rp_help_join", [], "Join the battle.",
+      [
+        (assign, "$g_rp_help_open", 0),
+        (assign, "$g_rp_help_answer", 1),
+        (change_screen_return),
+      ]),
+     ("rp_help_stay", [], "Stay out of it.",
+      [
+        (assign, "$g_rp_help_open", 0),
+        (assign, "$g_rp_help_answer", 2),
+        (change_screen_return),
       ]),
    ]),
 ]

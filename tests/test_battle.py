@@ -5,6 +5,7 @@ import pytest
 from conftest import HOST, LIT, load_module
 from fake_player import wait_for
 
+import battle
 import controller
 from protocol import (CMD_APPLY_REMOTE, CMD_FIGHT_INVITE, CMD_FIGHT_READY, CMD_NONE,
                       DUEL_ACCEPT, DUEL_CHALLENGE, DUEL_DECLINE)
@@ -19,6 +20,15 @@ def status(server) -> dict:
 def both_on_map(server) -> None:
     server.poll(0, 100, 200, 25)
     server.poll(1, 300, 400, 30)
+
+
+def with_armies(server):
+    """Both players are linked and have an army stored on the server."""
+    a, b = server.join(0), server.join(1)
+    a.event("PSAVE", "0|0|100|" + STACKS)
+    b.event("PSAVE", "0|0|100|13:10:0")
+    wait_for(lambda: len(server.hub.player_state) == 2, what="the players' states")
+    return a, b
 
 
 def test_health(server):
@@ -38,6 +48,7 @@ def test_world_host_poll_does_not_touch_players(server):
 
 def test_duel_accept(server, tmp_path):
     both_on_map(server)
+    with_armies(server)
     server.duel(0, DUEL_CHALLENGE)
     assert server.poll(1)[0] == CMD_FIGHT_INVITE
     assert server.poll(0)[0] == CMD_APPLY_REMOTE
@@ -46,9 +57,24 @@ def test_duel_accept(server, tmp_path):
     server.duel(1, DUEL_ACCEPT)
     assert server.relaunches == 1
     assert server.poll(0)[0] == server.poll(1)[0] == CMD_FIGHT_READY
-    assert status(server)["participants"] == [0, 1]
+    st = status(server)
+    assert st["participants"] == [0, 1] and st["teams"] == {"0": 0, "1": 1}
+    server.duel(1, DUEL_CHALLENGE)                    # nobody can replace a running battle
+    server.duel(0, DUEL_DECLINE)
+    assert status(server)["battle_id"] == st["battle_id"]
     for mod in ("mod_a", "mod_b"):
         assert (tmp_path / mod / "lua" / "connect_addr.txt").read_text().strip().endswith(":7248")
+
+
+def test_duel_needs_an_army_on_both_sides(server):
+    both_on_map(server)
+    a = server.join(0)
+    a.event("PSAVE", "0|0|100|" + STACKS)
+    wait_for(lambda: server.hub.player_state.get(0), what="the player's state")
+    server.duel(0, DUEL_CHALLENGE)
+    server.duel(1, DUEL_ACCEPT)
+    assert a.wait_event("DUEL") == "closed"
+    assert server.relaunches == 0 and status(server)["fight_state"] == "idle"
 
 
 def test_duel_decline_closes_both_menus(server):
@@ -106,19 +132,105 @@ def test_attack_starts_one_battle_at_a_time(server):
     host.event("PVS", "%s|0|L|300|21:9/22:3" % req)
     wait_for(lambda: server.relaunches == 1, what="the battle")
     assert status(server)["participants"] == [0]
+    b = server.join(1)
+    b.event("PSAVE", "0|0|0|" + STACKS)
+    wait_for(lambda: server.hub.player_state.get(1), what="the second player's state")
     assert controller.start_pve_battle(1, "Q", "5", "21:4") == "another battle is running"
 
 
-@pytest.mark.parametrize("winner,won", [("A", "1"), ("B", "0")])
+def finish(monkeypatch, tmp_path, text):
+    """The battle server's result is in: hand out what it means."""
+    cache = tmp_path / "battle_cache"
+    (cache / "battle_result.txt").write_text(text)
+    lit = load_module("litdum_controller", LIT / "external_controller" / "controller.py")
+    # importing it points the shared module at the real folders: undo
+    monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", cache)
+    lit.pve_done()
+
+
+@pytest.mark.parametrize("winner,won", [("A", "1"), ("B", "0"), ("draw", "2")])
 def test_pve_result_reaches_the_world_host(server, monkeypatch, tmp_path, winner, won):
     host, a = ready_for_pve(server)
     assert controller.start_pve_battle(0, "L", "300", "21:9/22:3") == ""
-    (tmp_path / "battle_cache" / "battle_result.txt").write_text(
-        "winner=%s\na_stack=11,20,18,2,1\nb_stack=21,9,4,5,3\nb_stack=22,3,3,0,0\n" % winner)
-    lit = load_module("litdum_controller", LIT / "external_controller" / "controller.py")
-    # importing it points the shared module at the real folders: undo
-    monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", tmp_path / "battle_cache")
-    lit.pve_done()
+    finish(monkeypatch, tmp_path,
+           "winner=%s\narmy=0,0,11,20,18,2,1\narmy=-1,1,21,9,4,5,3\narmy=-1,1,22,3,3,0,0\n" % winner)
     # troop 21: 5 dead, 4 up of which 3 wounded; troop 22: 3 standing
     assert host.wait_event("PVA") == "L|300|21:5|%s|4|21:3|0" % won
-    assert a.wait_event("PVM") == "%s|21:5|4|21:3" % won
+    assert a.wait_event("PVM") == "%s|21:5|4|21:3|L|300|5|100" % won
+
+
+def joint(server, near=True):
+    """Player 0 attacks a bandit party with player 1 next to him (or not)."""
+    host = server.join(HOST)
+    host.wait_owner(HOST)
+    a, b = with_armies(server)
+    server.poll(0, 100000, 100000, 25)
+    server.poll(1, 105000 if near else 150000, 100000, 10)
+    assert controller.start_pve_battle(0, "Q", "77", "21:8/22:4") == ""
+    return host, a, b
+
+
+def test_a_player_close_by_joins_the_battle(server, monkeypatch, tmp_path):
+    host, a, b = joint(server)
+    bid = status(server)["battle_id"]
+    assert b.wait_event("HELP") == "ask|%d|0|12|20" % bid
+    assert a.wait_event("HELP") == "wait|%d|1|20" % bid
+    assert server.relaunches == 0 and status(server)["fight_state"] == "gathering"
+    a.event("HLPA", "%d|1" % bid)                     # only the invited one can answer
+    b.event("HLPA", "%d|1" % bid)
+    wait_for(lambda: server.relaunches == 1, what="the battle")
+    st = status(server)
+    assert st["participants"] == [0, 1] and st["teams"] == {"0": 0, "1": 0}
+    assert server.poll(0)[0] == server.poll(1)[0] == CMD_FIGHT_READY
+
+    # A brought 25-2=23 soldiers, B 10: the 12 dead and wounded split 8 and 4.
+    finish(monkeypatch, tmp_path, "winner=A\narmy=0,0,11,20,17,3,0\narmy=0,0,12,3,3,0,0\n"
+           "army=1,0,13,10,9,1,1\narmy=-1,1,21,8,2,6,2\narmy=-1,1,22,4,1,3,1\n")
+    assert host.wait_event("PVA") == "Q|77|21:6/22:3|1|0|21:2/22:1|0"
+    got = {0: a.wait_event("PVM").split("|"), 1: b.wait_event("PVM").split("|")}
+    assert [got[s][7] for s in (0, 1)] == ["70", "30"]
+    for field, want in ((1, {21: 6, 22: 3}), (3, {21: 2, 22: 1})):
+        total = {}
+        for s in got:
+            for troop, n in battle.parse_stacks(got[s][field]):
+                total[troop] = total.get(troop, 0) + n
+        assert total == want                          # nothing lost, nothing doubled
+    bridge = load_module("lit_join_battle", LIT / "join_battle.py")
+    text = (tmp_path / "battle_cache" / "battle_result.txt").read_text()
+    assert bridge.dead_stacks(text, 0) == [(11, 3)] and bridge.dead_stacks(text, 1) == [(13, 1)]
+
+
+def test_a_friend_who_stays_out(server):
+    _host, a, b = joint(server)
+    b.event("HLPA", "%d|0" % status(server)["battle_id"])
+    wait_for(lambda: server.relaunches == 1, what="the battle")
+    assert status(server)["participants"] == [0]
+    assert server.poll(1)[0] == CMD_APPLY_REMOTE      # his own map goes on
+
+
+def test_a_friend_who_does_not_answer(server, monkeypatch):
+    monkeypatch.setattr(controller, "HELP_SECONDS", 0.3)
+    _host, a, b = joint(server)
+    bid = status(server)["battle_id"]
+    wait_for(lambda: server.relaunches == 1, what="the battle")
+    b.event("HLPA", "%d|1" % bid)                     # too late
+    wait_for(lambda: ("HELP", "closed|%d" % bid) in [e[1:] for e in b.events], what="the closed notice")
+    assert status(server)["participants"] == [0] and server.relaunches == 1
+
+
+def test_a_friend_far_away_is_not_asked(server):
+    _host, a, b = joint(server, near=False)
+    assert server.relaunches == 1
+    assert not [e for e in b.events if e[1] == "HELP"]
+
+
+@pytest.mark.parametrize("weights", [{0: 23, 1: 10}, {0: 1, 1: 99}, {0: 5, 1: 5}, {0: 0, 1: 0}, {0: 7, 1: 2, 2: 40}])
+def test_split_hands_out_every_soldier_once(weights):
+    stacks = [(21, 17), (22, 1), (23, 6)]
+    parts = battle.split(stacks, weights)
+    for troop, n in stacks:
+        assert sum(dict(p).get(troop, 0) for p in parts.values()) == n
+    total = sum(weights.values())
+    for who, w in weights.items():
+        if total:
+            assert abs(battle.count(parts[who]) - 24 * w / total) <= 1

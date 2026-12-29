@@ -32,55 +32,35 @@ p7c.BATTLE_CACHE_DIR = LIT / "runtime" / "battle_cache"
 
 
 def pve_done() -> None:
-    """After a PvE battle: the world party's dead go to the world host (PVA),
-    which applies them to the real party; the player's own are applied by his
-    battle bridge as after a duel."""
+    """After a fight against a world party: its dead go to the world host
+    (PVA), which applies them to the real party; every player gets his share
+    of the enemy's dead and wounded, by the soldiers he brought (PVM). The
+    players' own dead are applied by their battle bridges as after a duel."""
     cache = p7c.battle_cache_dir()
-    pve_path = cache / p7c.PVE_FILE_NAME
-    if not pve_path.is_file():
+    fight = p7c.battle.load(cache)
+    if not fight or not fight.get("npc"):
         return
-    meta = {}
-    for ln in pve_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if "=" in ln and not ln.startswith("stack="):
-            k, v = ln.split("=", 1)
-            meta[k.strip()] = v.strip()
-    result_path = cache / "battle_result.txt"
-    text = ""
+    npc = fight["npc"]
     try:
-        if result_path.is_file() and result_path.stat().st_mtime >= pve_path.stat().st_mtime:
-            text = result_path.read_text(encoding="utf-8", errors="replace")
+        text = (cache / "battle_result.txt").read_text(encoding="utf-8", errors="replace")
+        if (cache / "battle_result.txt").stat().st_mtime < (cache / p7c.battle.FILE_NAME).stat().st_mtime:
+            text = ""  # an earlier battle's
     except OSError:
-        pass
-    slot = int(meta.get("slot", "0"))
-    npc_side = "b" if slot == p7c.SLOT_A else "a"
-    dead, wounded, alive = [], [], 0
-    winner = ""
-    for ln in text.splitlines():
-        ln = ln.strip()
-        if ln.startswith("winner="):
-            winner = ln[7:]
-        elif ln.startswith(npc_side + "_stack="):
-            parts = ln.split("=", 1)[1].split(",")
-            if len(parts) >= 4:
-                # field 5 (wounded, 12.12.2026): down but not dead; they are
-                # not "left standing" and go prisoner to a winning player.
-                wnd = int(parts[4]) if len(parts) >= 5 else 0
-                alive += int(parts[2]) - wnd
-                if int(parts[3]) > 0:
-                    dead.append("%s:%s" % (parts[0], parts[3]))
-                if wnd > 0:
-                    wounded.append("%s:%d" % (parts[0], wnd))
-    player_won = 1 if winner == ("A" if slot == p7c.SLOT_A else "B") else 0
+        text = ""
     if not text:
-        p7c.log_err("PvE battle ended without a result: nothing applied to %s %s" % (meta.get("kind"), meta.get("id")))
-    elif p7c.LINK is not None:
-        p7c.LINK.send_event(2, "PVA", "%s|%s|%s|%d|%d|%s|%d" % (
-            meta.get("kind", "?"), meta.get("id", "0"), "/".join(dead), player_won, alive, "/".join(wounded), slot))
-        p7c.LINK.send_event(slot, "PVM", "%d|%s|%d|%s" % (player_won, "/".join(dead), alive, "/".join(wounded)))
-    try:
-        pve_path.unlink()
-    except OSError:
-        pass
+        p7c.log_err("PvE battle ended without a result: nothing applied to %s %s" % (npc["kind"], npc["id"]))
+        return
+    if p7c.LINK is None:
+        return
+    fmt = p7c.battle.fmt
+    out = p7c.battle.pve_outcome(fight, text)
+    # A captured lord goes to the player who started the battle.
+    p7c.LINK.send_event(2, "PVA", "%s|%s|%s|%d|%d|%s|%d" % (
+        npc["kind"], npc["id"], fmt(out["dead"]), out["won"], out["left"], fmt(out["wounded"]), fight["sides"][0][0]))
+    for slot, share in out["shares"].items():
+        p7c.LINK.send_event(slot, "PVM", "%d|%s|%d|%s|%s|%s|%d|%d" % (
+            out["won"], fmt(share["dead"]), out["left"], fmt(share["wounded"]),
+            npc["kind"], npc["id"], p7c.battle.count(out["dead"]), share["percent"]))
 
 
 def schedule_battle_relaunch() -> None:
@@ -99,13 +79,12 @@ def schedule_battle_relaunch() -> None:
             p7c.log_err("join_battle.py exited %s" % rc)
         else:
             p7c.log_ok("LitdumBattle finished, campaign restored")
-        pve_done()
-        with p7c.WORLD._lock:
-            p7c.WORLD.fight = {"state": "idle", "attacker": -1, "defender": -1, "battle_id": 0}
-            p7c.WORLD.active_battle_id = 0
+        try:
+            pve_done()
+        except Exception as exc:  # the next battle must still be able to start
+            p7c.log_err("PvE result failed: %r" % exc)
         schedule_battle_relaunch._started = False  # type: ignore[attr-defined]
-        # Battle over: a still-open invite/wait menu is dead now (Lua closes it).
-        p7c.send_duel_events([(p7c.SLOT_A, "closed"), (p7c.SLOT_B, "closed")])
+        p7c.end_battle()
 
     threading.Thread(target=run, daemon=True).start()
 

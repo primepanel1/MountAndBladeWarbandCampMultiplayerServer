@@ -22,8 +22,10 @@ NAT_ITEMS = P7 / "Module_system 1.171" / "ID_items.py"
 
 from wor_layout import campaign_lua_dirs, newest_lua_file  # noqa: E402
 
-if str(P7) not in sys.path:
-    sys.path.insert(0, str(P7))
+for _p in (P7 / "external_controller", P7):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+import battle
 from phase7_clients import pid_alive, read_pids, show_battle_hide_campaign, show_campaign_hide_battle
 
 # Litdum MP classes: swadian_man_at_arms_multiplayer / vaegir_horseman_multiplayer
@@ -51,7 +53,6 @@ a_item1={a_item1}
 a_item2=-1
 a_item3=-1
 a_horse={a_horse}
-{a_stacks}
 b_team=1
 b_troop_mp={b_troop_mp}
 b_head={b_head}
@@ -63,7 +64,6 @@ b_item1={b_item1}
 b_item2=-1
 b_item3=-1
 b_horse={b_horse}
-{b_stacks}
 """
 
 DEFAULT_A = [(55, 10), (50, 20), (48, 30)]
@@ -123,11 +123,6 @@ def is_server_mode() -> bool:
     a = pid_alive(int(pids.get("campaign_a") or 0))
     b = pid_alive(int(pids.get("campaign_b") or 0))
     return not (a or b)
-
-
-def read_cached_stacks(slot_key: str) -> list[tuple[int, int]]:
-    path = BATTLE_CACHE / ("party_stacks_%s.txt" % slot_key)
-    return read_stacks(path)
 
 
 def read_cached_terrain(slot_key: str) -> int | None:
@@ -291,13 +286,8 @@ def read_stacks(path: Path) -> list[tuple[int, int]]:
     return out
 
 
-def fmt_stacks(stacks: list[tuple[int, int]], prefix: str) -> str:
-    if not stacks:
-        return ""
-    return "\n".join("%s_stack=%d,%d" % (prefix, tid, n) for tid, n in stacks)
-
-
-PVE_EXTRA = [""]
+# Name each player joins the battle server with (his profile, set by the bridge).
+PROFILE_NAMES = {0: "PlayerA", 1: "PlayerB"}
 
 
 def write_campaign_state(
@@ -306,10 +296,16 @@ def write_campaign_state(
     terrain: int,
     map_name: str,
 ) -> None:
-    if not stacks_a:
-        stacks_a = list(DEFAULT_A)
-    if not stacks_b:
-        stacks_b = list(DEFAULT_B)
+    """Player 0 against player 1 (local two-client run, and the idle lobby)."""
+    fight = battle.new(battle.ACCEPTED, 0, [0], [1])
+    fight["armies"] = {"0": stacks_a or list(DEFAULT_A), "1": stacks_b or list(DEFAULT_B)}
+    write_battle_file(fight, terrain, map_name)
+
+
+def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
+    """campaign_state.txt for lua_battle.lua: a kit per team (a_ = team 0,
+    b_ = team 1), human=slot,team,name and army=owner slot,team,troop,n
+    (owner -1: a world party)."""
     ka = kit_litdum(NAT_KIT_A)
     kb = kit_litdum(NAT_KIT_B)
     text = TEMPLATE.format(
@@ -331,15 +327,16 @@ def write_campaign_state(
         b_item0=kb.get("item0", -1),
         b_item1=kb.get("item1", -1),
         b_horse=kb.get("horse", -1),
-        a_stacks=fmt_stacks(stacks_a, "a"),
-        b_stacks=fmt_stacks(stacks_b, "b"),
     )
-    text = text.rstrip("\n") + "\n" + PVE_EXTRA[0]
+    for slot, team in battle.teams(fight).items():
+        text += "human=%s,%d,%s\n" % (slot, team, PROFILE_NAMES[int(slot)])
+    for row in battle.army_rows(fight):
+        text += "army=%d,%d,%d,%d\n" % row
     dst = LIT / "campaign_state.txt"
     dst.write_text(text, encoding="utf-8")
     battle_cache_dir()
     (BATTLE_CACHE / "campaign_state.txt").write_text(text, encoding="utf-8")
-    print("wrote", dst, "A", stacks_a, "B", stacks_b)
+    print("wrote", dst, "sides", fight["sides"], "armies", battle.army_rows(fight))
     print(
         "terrain",
         terrain,
@@ -349,35 +346,10 @@ def write_campaign_state(
     )
 
 
-def parse_result(text: str) -> dict:
-    data: dict = {"winner": "draw", "a_dead_stacks": [], "b_dead_stacks": []}
-    for line in text.splitlines():
-        line = line.strip()
-        if "=" not in line:
-            continue
-        key, val = line.split("=", 1)
-        if key in ("winner",):
-            data[key] = val
-        elif key in ("a_spawned", "a_alive", "a_dead", "b_spawned", "b_alive", "b_dead", "score_a", "score_b"):
-            try:
-                data[key] = int(val)
-            except ValueError:
-                data[key] = 0
-        elif key == "a_stack":
-            parts = val.split(",")
-            if len(parts) >= 4:
-                try:
-                    data["a_dead_stacks"].append((int(parts[0]), int(parts[3])))
-                except ValueError:
-                    pass
-        elif key == "b_stack":
-            parts = val.split(",")
-            if len(parts) >= 4:
-                try:
-                    data["b_dead_stacks"].append((int(parts[0]), int(parts[3])))
-                except ValueError:
-                    pass
-    return data
+def dead_stacks(result_text: str, slot: int) -> list[tuple[int, int]]:
+    """The dead of one player's army."""
+    army = battle.parse_result(result_text)["armies"].get(int(slot), {})
+    return [(troop, row[1]) for troop, row in army.items() if row[1] > 0]
 
 
 def write_apply(lua_dir: Path, dead_stacks: list[tuple[int, int]]) -> None:
@@ -408,27 +380,18 @@ def main() -> int:
                 except OSError:
                     pass
         write_battle_state("accepted")
-        # Give client stack-sync sidecars time to upload before Accept finishes.
+        # Give client stack-sync sidecars time to upload the terrain.
         time.sleep(3.0)
-        stacks_a = read_cached_stacks("a")
-        stacks_b = read_cached_stacks("b")
-        terrain_a = read_cached_terrain("a")
-        terrain_b = read_cached_terrain("b")
-        # PvE (12.12.2026): the other side is a world party; its army comes
-        # from the world host (pve.txt), not from the other player's upload.
-        pve_path = BATTLE_CACHE / "pve.txt"
-        if pve_path.is_file():
-            npc = read_stacks(pve_path)
-            pve_slot = 0
-            for ln in pve_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                if ln.startswith("slot="):
-                    pve_slot = int(ln[5:] or 0)
-            if pve_slot == 0:
-                stacks_b, terrain_b = npc, terrain_a
-            else:
-                stacks_a, terrain_a = npc, terrain_b
-            PVE_EXTRA[0] = "pve=1\npve_slot=%d\n" % pve_slot
-            print("PvE battle: player slot", pve_slot, "world party army", npc)
+        # Sides and armies are the server's own record of this battle.
+        fight = battle.load(BATTLE_CACHE)
+        if not fight:
+            print("no battle.json - nothing to fight")
+            write_battle_state("idle")
+            return 1
+        terrains = [read_cached_terrain(SLOT_KEYS[s]) for s in battle.players(fight)]
+        terrain = pick_terrain(*(terrains + [None, None])[:2])
+        map_name = map_for_terrain(terrain)
+        write_battle_file(fight, terrain, map_name)
     else:
 
         def campaign_file(mod: str, filename: str) -> Path:
@@ -452,11 +415,11 @@ def main() -> int:
         if terrain_b is None:
             terrain_b = read_terrain_from_mods(MOD_B_NAMES)
 
-    terrain = pick_terrain(terrain_a, terrain_b)
-    map_name = map_for_terrain(terrain)
-    print("campaign stacks A", stacks_a, "B", stacks_b)
-    print("campaign terrain A", terrain_a, "B", terrain_b, "picked", terrain)
-    write_campaign_state(stacks_a, stacks_b, terrain, map_name)
+        terrain = pick_terrain(terrain_a, terrain_b)
+        map_name = map_for_terrain(terrain)
+        print("campaign stacks A", stacks_a, "B", stacks_b)
+        print("campaign terrain A", terrain_a, "B", terrain_b, "picked", terrain)
+        write_campaign_state(stacks_a, stacks_b, terrain, map_name)
 
     if server_mode:
         write_battle_state("starting")
@@ -528,14 +491,12 @@ def main() -> int:
             (BATTLE_CACHE / "battle_result.txt").write_text(text, encoding="utf-8")
             write_battle_state("done")
         else:
-            parsed = parse_result(text)
             for mod in MOD_A_NAMES:
                 for lua in campaign_lua_dirs(mod):
-                    write_apply(lua, parsed.get("a_dead_stacks") or [])
+                    write_apply(lua, dead_stacks(text, 0))
             for mod in MOD_B_NAMES:
                 for lua in campaign_lua_dirs(mod):
-                    write_apply(lua, parsed.get("b_dead_stacks") or [])
-            print("winner", parsed.get("winner"))
+                    write_apply(lua, dead_stacks(text, 1))
     else:
         print("no battle_result.txt")
         if server_mode:

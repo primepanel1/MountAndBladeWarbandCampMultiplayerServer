@@ -1,0 +1,135 @@
+"""One battle: who fights on which side, with which army, and who gets what.
+
+Side 0 is team 0 on the battle server ("A" in its result), side 1 is team 1.
+A side has players and, against a world party, that party's army (owner -1).
+The controller keeps the running battle in WORLD.fight and writes it to
+battle.json, which join_battle.py, the status page and the battle end read.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+FILE_NAME = "battle.json"
+IDLE, CHALLENGED, GATHERING, ACCEPTED = "idle", "challenged", "gathering", "accepted"
+NPC_OWNER = -1
+Stacks = List[Tuple[int, int]]
+
+
+def idle() -> Dict[str, object]:
+    return {"state": IDLE, "battle_id": 0, "sides": [[], []], "npc": None, "armies": {}}
+
+
+def new(state: str, battle_id: int, side0: List[int], side1: List[int], npc: dict | None = None) -> Dict[str, object]:
+    """npc: {"kind", "id", "stacks"} of the world party on side 1, or None."""
+    return {"state": state, "battle_id": int(battle_id), "sides": [list(side0), list(side1)],
+            "npc": npc, "armies": {}}
+
+
+def players(fight: dict) -> List[int]:
+    return [int(s) for side in fight["sides"] for s in side]
+
+
+def teams(fight: dict) -> Dict[str, int]:
+    return {str(s): team for team, side in enumerate(fight["sides"]) for s in side}
+
+
+def parse_stacks(text: str) -> Stacks:
+    """"troop:n[:wounded]/..." -> healthy soldiers per troop."""
+    out: Stacks = []
+    for part in str(text).split("/"):
+        bits = part.split(":")
+        if len(bits) < 2 or not all(b.isdigit() for b in bits[:3]):
+            continue
+        n = int(bits[1]) - (int(bits[2]) if len(bits) > 2 else 0)
+        if int(bits[0]) > 0 and n > 0:
+            out.append((int(bits[0]), n))
+    return out
+
+
+def count(stacks) -> int:
+    return sum(int(n) for _t, n in stacks)
+
+
+def save(cache: Path, fight: dict) -> None:
+    tmp = cache / (FILE_NAME + ".tmp")
+    tmp.write_text(json.dumps(fight), encoding="utf-8")
+    tmp.replace(cache / FILE_NAME)
+
+
+def load(cache: Path) -> dict | None:
+    """The battle that runs now, or the last one."""
+    try:
+        return json.loads((cache / FILE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def army_rows(fight: dict) -> List[Tuple[int, int, int, int]]:
+    """(owner, team, troop, n) of every army in the battle."""
+    rows = [(s, team, int(t), int(n)) for team, side in enumerate(fight["sides"]) for s in side
+            for t, n in fight["armies"].get(str(s), [])]
+    if fight.get("npc"):
+        rows += [(NPC_OWNER, 1, int(t), int(n)) for t, n in fight["npc"]["stacks"]]
+    return rows
+
+
+def parse_result(text: str) -> dict:
+    """The battle server's result: {"winner", "armies": {owner: {troop:
+    [alive, dead, wounded]}}}; wounded are part of alive."""
+    out: dict = {"winner": "draw", "armies": {}}
+    for line in text.splitlines():
+        key, _, val = line.strip().partition("=")
+        if key == "winner":
+            out["winner"] = val
+        elif key == "army":  # owner,team,troop,spawned,alive,dead,wounded
+            try:
+                owner, _team, troop, _spawned, alive, dead, wounded = (int(v) for v in val.split(","))
+            except ValueError:
+                continue
+            row = out["armies"].setdefault(owner, {}).setdefault(troop, [0, 0, 0])
+            for i, v in enumerate((alive, dead, wounded)):
+                row[i] += v
+    return out
+
+
+def fmt(stacks: Stacks) -> str:
+    return "/".join("%d:%d" % s for s in stacks if s[1] > 0)
+
+
+def split(stacks: Stacks, weights: Dict[int, int]) -> Dict[int, Stacks]:
+    """Hand every soldier in stacks to one player, by weight. Nothing is lost
+    or doubled: each one goes to whoever is furthest below his share."""
+    total = sum(weights.values())
+    if total <= 0:
+        weights, total = {k: 1 for k in weights}, len(weights)
+    got = {k: 0 for k in weights}
+    out: Dict[int, Dict[int, int]] = {k: {} for k in weights}
+    given = 0
+    for troop, n in stacks:
+        for _ in range(n):
+            given += 1
+            who = max(weights, key=lambda k: (weights[k] * given / total - got[k], weights[k], -k))
+            got[who] += 1
+            out[who][troop] = out[who].get(troop, 0) + 1
+    return {k: list(v.items()) for k, v in out.items()}
+
+
+def pve_outcome(fight: dict, text: str) -> dict:
+    """What a finished fight against a world party means for everyone.
+    won: 1 the players won, 0 they lost, 2 undecided (time ran out)."""
+    res = parse_result(text)
+    npc = res["armies"].get(NPC_OWNER, {})
+    dead = [(t, r[1]) for t, r in npc.items() if r[1] > 0]
+    wounded = [(t, r[2]) for t, r in npc.items() if r[2] > 0]
+    weights = {int(s): count(fight["armies"].get(str(s), [])) for s in fight["sides"][0]}
+    total = sum(weights.values()) or 1
+    dead_of, wounded_of = split(dead, weights), split(wounded, weights)
+    return {
+        "won": {"A": 1, "B": 0}.get(res["winner"], 2),
+        "dead": dead, "wounded": wounded,
+        "left": sum(r[0] - r[2] for r in npc.values()),
+        "shares": {s: {"dead": dead_of[s], "wounded": wounded_of[s], "percent": round(100 * w / total)}
+                   for s, w in weights.items()},
+    }

@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import battle
 from protocol import (
     BATTLE_HOST,
     BATTLE_PORT,
@@ -44,9 +45,6 @@ from protocol import (
     POLL_PATH_SUFFIX,
     SLOT_A,
     SLOT_B,
-    STATUS_ACCEPTED,
-    STATUS_DECLINED,
-    STATUS_PENDING,
     TCP_PORT,
     encode_warband_body,
     fixed_to_map,
@@ -180,10 +178,8 @@ class WorldState:
         self.poll_count = 0
         self.last_heartbeat_at = 0.0
         self.connected = False
-        self.fight = {"state": "idle", "attacker": -1, "defender": -1, "battle_id": 0}
-        self.battle_requests: Dict[int, Dict[str, object]] = {}
+        self.fight = battle.idle()
         self._next_battle_id = 1
-        self.active_battle_id = 0
         self._last_served: Dict[int, int] = {}
         # Test only: /warband/presence/<slot>/<0..4 | -1 to clear>
         self.presence_override: Dict[str, int] = {}
@@ -223,82 +219,54 @@ class WorldState:
         for msg in msgs:
             log_ok(msg)
 
-    def _party_snapshot(self, slot: int) -> Dict[str, object]:
-        st = self.players[slot_name(slot)]
-        return {
-            "slot": int(slot),
-            "x": st["x"],
-            "y": st["y"],
-            "troops": int(st["troops"]),
-        }
+    def next_battle_id_locked(self) -> int:
+        self._next_battle_id += 1
+        return self._next_battle_id - 1
 
     def note_duel(self, slot: int, action: int, n: int) -> None:
-        other = SLOT_B if int(slot) == SLOT_A else SLOT_A
-        connect_req = None
+        slot = int(slot)
+        other = SLOT_B if slot == SLOT_A else SLOT_A
+        armies = {s: saved_army(s) for s in (SLOT_A, SLOT_B)}
+        accepted = None
         duel_events = []  # (slot, data): tells clients the invite is settled
         with self._lock:
+            fight = self.fight
+            state = fight["state"]
             if int(action) == DUEL_CHALLENGE:
-                bid = int(self._next_battle_id)
-                self._next_battle_id += 1
-                self.active_battle_id = bid
-                attacker = slot_name(slot)
-                defender = slot_name(other)
-                self.battle_requests[bid] = {
-                    "battle_id": bid,
-                    "attacker": attacker,
-                    "defender": defender,
-                    "status": STATUS_PENDING,
-                    "server_host": BATTLE_HOST,
-                    "server_port": BATTLE_PORT,
-                    "attacker_party": self._party_snapshot(int(slot)),
-                    "defender_party": self._party_snapshot(int(other)),
-                    "attacker_n": int(self.players[attacker]["troops"]),
-                    "defender_n": int(n) if int(slot) != int(other) else int(self.players[defender]["troops"]),
-                }
-                self.fight = {
-                    "state": "challenged",
-                    "attacker": int(slot),
-                    "defender": int(other),
-                    "battle_id": bid,
-                }
-                msg = (
-                    "BATTLE %s pending attacker=%s defender=%s n=%s host=%s:%s"
-                    % (bid, attacker, defender, int(n), BATTLE_HOST, BATTLE_PORT)
-                )
-            elif int(action) == DUEL_ACCEPT:
-                bid = int(self.active_battle_id)
-                req = self.battle_requests.get(bid)
-                if (
-                    self.fight["state"] == "challenged"
-                    and int(slot) == int(self.fight["defender"])
-                    and req
-                ):
-                    req["status"] = STATUS_ACCEPTED
-                    req["defender_party"] = self._party_snapshot(int(slot))
-                    self.fight["state"] = "accepted"
-                    connect_req = dict(req)
-                    duel_events.append((int(slot), "accepted"))
-                    msg = (
-                        "BATTLE %s accepted by %s -> %s:%s"
-                        % (bid, slot_name(slot), req["server_host"], req["server_port"])
-                    )
+                if state in (battle.GATHERING, battle.ACCEPTED):
+                    msg = "FIGHT challenge from %s ignored: battle %s is on" % (slot_name(slot), fight["battle_id"])
                 else:
+                    self.fight = battle.new(battle.CHALLENGED, self.next_battle_id_locked(), [slot], [other])
+                    msg = "BATTLE %s pending attacker=%s defender=%s n=%s host=%s:%s" % (
+                        self.fight["battle_id"], slot_name(slot), slot_name(other), int(n), BATTLE_HOST, BATTLE_PORT)
+            elif int(action) == DUEL_ACCEPT:
+                if state != battle.CHALLENGED or slot not in fight["sides"][1]:
                     msg = f"FIGHT accept ignored from {slot_name(slot)}"
+                elif not all(armies[s] for s in battle.players(fight)):
+                    # The armies are the server's own record of each player.
+                    self.fight = battle.idle()
+                    duel_events += [(SLOT_A, "closed"), (SLOT_B, "closed")]
+                    msg = "BATTLE %s cancelled: a player has no troops" % fight["battle_id"]
+                else:
+                    fight["armies"] = {str(s): armies[s] for s in battle.players(fight)}
+                    fight["state"] = battle.ACCEPTED
+                    accepted = dict(fight)
+                    duel_events.append((slot, "accepted"))
+                    msg = "BATTLE %s accepted by %s -> %s:%s" % (
+                        fight["battle_id"], slot_name(slot), BATTLE_HOST, BATTLE_PORT)
             elif int(action) == DUEL_DECLINE:
-                bid = int(self.active_battle_id)
-                if bid in self.battle_requests:
-                    self.battle_requests[bid]["status"] = STATUS_DECLINED
-                self.fight = {"state": "idle", "attacker": -1, "defender": -1, "battle_id": 0}
-                self.active_battle_id = 0
-                duel_events += [(SLOT_A, "closed"), (SLOT_B, "closed")]
-                msg = f"BATTLE declined by {slot_name(slot)}"
+                if state == battle.CHALLENGED and slot in battle.players(fight):
+                    self.fight = battle.idle()
+                    duel_events += [(SLOT_A, "closed"), (SLOT_B, "closed")]
+                    msg = f"BATTLE declined by {slot_name(slot)}"
+                else:
+                    msg = f"FIGHT decline ignored from {slot_name(slot)}"
             else:
                 msg = f"FIGHT unknown action={action} from {slot_name(slot)}"
         log_ok(msg)
         send_duel_events(duel_events)
-        if connect_req:
-            write_battle_connect_files(connect_req)
-            schedule_battle_relaunch()
+        if accepted:
+            begin_battle(accepted)
 
     def note_lord(self, slot: int, tid: int, x_fixed: int, y_fixed: int) -> None:
         mx, my = fixed_to_map(x_fixed, y_fixed)
@@ -328,9 +296,7 @@ class WorldState:
             return PRESENCE_OFFLINE
         age = time.time() - float(st["updated"])
         slot = SLOT_A if key == "player_a" else SLOT_B
-        if self.fight["state"] == "accepted" and slot in (
-            int(self.fight["attacker"]), int(self.fight["defender"])
-        ):
+        if self.fight["state"] == battle.ACCEPTED and slot in battle.players(self.fight):
             return PRESENCE_BATTLE
         if int(st.get("reported") or 0) == REPORTED_LOCATION:
             return PRESENCE_LOCATION if age < PRESENCE_LOCATION_OFFLINE_SEC else PRESENCE_OFFLINE
@@ -387,9 +353,9 @@ class WorldState:
                 y_fixed = int(round(float(st["y"]) * 1000))
                 n = int(st["troops"])
                 body_head = [CMD_APPLY_REMOTE, x_fixed, y_fixed, n]
-            if fight["state"] == "challenged" and int(slot) == int(fight["defender"]):
+            if fight["state"] == battle.CHALLENGED and int(slot) in fight["sides"][1]:
                 body_head = [CMD_FIGHT_INVITE, x_fixed, y_fixed, n]
-            elif fight["state"] == "accepted":
+            elif fight["state"] == battle.ACCEPTED and int(slot) in battle.players(fight):
                 # Same 4-int head as Phase 5 so slot-B lord registers stay aligned.
                 # host:port is written to lua/connect_addr.txt on accept.
                 body_head = [CMD_FIGHT_READY, x_fixed, y_fixed, n]
@@ -405,13 +371,12 @@ class WorldState:
             self._last_served[int(slot)] = served
         if changed and served in (CMD_FIGHT_INVITE, CMD_FIGHT_READY):
             log_ok(
-                "SERVE %s -> %s (fight=%s attacker=%s defender=%s)"
+                "SERVE %s -> %s (fight=%s sides=%s)"
                 % (
                     slot_name(slot),
                     CMD_NAMES.get(served, served),
                     fight["state"],
-                    fight["attacker"],
-                    fight["defender"],
+                    fight["sides"],
                 )
             )
         for msg in pres_msgs:
@@ -435,17 +400,8 @@ class WorldState:
     def snapshot(self) -> str:
         with self._lock:
             extra = ""
-            bid = int(self.active_battle_id)
-            if bid and bid in self.battle_requests:
-                req = self.battle_requests[bid]
-                extra = "  battle=%s %s->%s %s %s:%s" % (
-                    bid,
-                    req["attacker"],
-                    req["defender"],
-                    req["status"],
-                    req["server_host"],
-                    req["server_port"],
-                )
+            if self.fight["state"] != battle.IDLE:
+                extra = "  battle=%s %s %s" % (self.fight["battle_id"], self.fight["state"], self.fight["sides"])
             return f"polls={self.poll_count}  {self._fmt_locked()}{extra}"
 
 
@@ -506,8 +462,8 @@ def battle_status_json() -> str:
         state = state_path.read_text(encoding="ascii", errors="replace").strip() or "idle"
     with WORLD._lock:
         fight = dict(WORLD.fight)
-        bid = int(WORLD.active_battle_id)
-    if state == "idle" and fight.get("state") in ("challenged", "accepted"):
+    bid = int(fight["battle_id"])
+    if state == "idle" and fight["state"] != battle.IDLE:
         state = str(fight["state"])
     result = ""
     result_path = cache / "battle_result.txt"
@@ -530,21 +486,14 @@ def battle_status_json() -> str:
         cs = cache / "campaign_state.txt"
     if cs.is_file():
         campaign_state = cs.read_text(encoding="utf-8", errors="replace")
-    pve = fight.get("pve")
-    if not pve and (cache / PVE_FILE_NAME).is_file():
-        # The fight state is reset before the bridges read the result.
-        try:
-            for ln in (cache / PVE_FILE_NAME).read_text(encoding="utf-8").splitlines():
-                if ln.startswith("slot="):
-                    pve = {"slot": int(ln[5:])}
-        except (OSError, ValueError):
-            pve = None
+    # The fight is over before the last bridge has read its result.
+    who = fight if fight["state"] == battle.ACCEPTED else (battle.load(cache) or fight)
     payload = {
         "state": state,
-        # Who plays this battle: both players, or only the one fighting a
-        # world party (PvE).
-        "participants": [int(pve["slot"])] if pve else [SLOT_A, SLOT_B],
-        "fight_state": fight.get("state", "idle"),
+        # Who plays this battle, and on which team.
+        "participants": battle.players(who),
+        "teams": battle.teams(who),
+        "fight_state": fight["state"],
         "battle_id": bid,
         "host": BATTLE_HOST,
         "port": BATTLE_PORT,
@@ -886,50 +835,128 @@ def nopause_watchdog(stop_event: threading.Event) -> None:
 _battle_relaunch_started = False
 
 
-# PvE (12.12.2026): a player attacks a world party. The fight runs on the
-# battle server like a duel, with the party's army (from the world host) on
-# the other side and no second human. pve.txt in the battle cache carries the
-# player slot, the party and its army for join_battle.py and the battle end.
-PVE_FILE_NAME = "pve.txt"
+# PvE: a player attacks a world party. The fight runs on the battle server like
+# a duel, with the party's army (from the world host) on the other side. Before
+# it starts, a player close by is asked to help (HELP events): he has
+# HELP_SECONDS to join, then the battle starts with whoever is in.
+HELP_RANGE = 15.0      # map units between the two players
+HELP_SECONDS = 20.0
+
+
+def saved_army(slot: int) -> battle.Stacks:
+    """The player's healthy soldiers as the server last stored them."""
+    if LINK is None:
+        return []
+    fields = str(LINK.player_state.get(int(slot), "")).split("|")
+    return battle.parse_stacks(fields[3]) if len(fields) > 3 else []
+
+
+def send_help(slot: int, data: str) -> None:
+    if LINK is not None:
+        LINK.send_event(int(slot), "HELP", data)
+
+
+def helper_for(slot: int) -> int:
+    """A player who can be asked to join slot's battle, or -1."""
+    friend = SLOT_B if int(slot) == SLOT_A else SLOT_A
+    if LINK is None or not LINK.link_up(friend) or not saved_army(friend):
+        return -1
+    with WORLD._lock:
+        me, st = WORLD.players[slot_name(slot)], WORLD.players[slot_name(friend)]
+        if None in (me["x"], me["y"], st["x"], st["y"]):
+            return -1
+        if WORLD._presence_locked(slot_name(friend)) != PRESENCE_LIVE:
+            return -1
+        near = (me["x"] - st["x"]) ** 2 + (me["y"] - st["y"]) ** 2 <= HELP_RANGE ** 2
+    return friend if near else -1
 
 
 def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
-    """"" when started, else why not."""
-    stacks = []
-    for part in str(npc_stacks).split("/"):
-        bits = part.split(":")
-        if len(bits) >= 2 and bits[0].isdigit() and bits[1].isdigit() and int(bits[1]) > 0:
-            stacks.append((int(bits[0]), int(bits[1])))
+    """"" when started (or waiting for a helper), else why not."""
+    slot = int(slot)
+    stacks = battle.parse_stacks(npc_stacks)
     if not stacks:
         return "the enemy has no troops"
+    army = saved_army(slot)
+    if not army:
+        return "you have no troops"
+    friend = helper_for(slot)
     with WORLD._lock:
-        if WORLD.fight.get("state") != "idle":
+        if WORLD.fight["state"] != battle.IDLE:
             return "another battle is running"
-        bid = int(WORLD._next_battle_id)
-        WORLD._next_battle_id += 1
-        WORLD.active_battle_id = bid
-        req = {
-            "battle_id": bid, "attacker": slot_name(slot), "defender": "npc",
-            "status": STATUS_ACCEPTED, "server_host": BATTLE_HOST, "server_port": BATTLE_PORT,
-            "pve": {"slot": int(slot), "kind": kind, "id": pid},
-        }
-        WORLD.battle_requests[bid] = req
-        WORLD.fight = {"state": "accepted", "attacker": int(slot), "defender": -1,
-                       "battle_id": bid, "pve": {"slot": int(slot), "kind": kind, "id": pid}}
-    cache = battle_cache_dir()
-    lines = ["slot=%d" % int(slot), "kind=%s" % kind, "id=%s" % pid]
-    lines += ["stack=%d,%d" % s for s in stacks]
-    (cache / PVE_FILE_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    log_ok("BATTLE %s PvE %s vs %s %s (%d troops) -> %s:%s" % (
-        bid, slot_name(slot), kind, pid, sum(n for _, n in stacks), BATTLE_HOST, BATTLE_PORT))
-    write_battle_connect_files(req)
-    schedule_battle_relaunch()
+        fight = battle.new(battle.GATHERING if friend >= 0 else battle.ACCEPTED, WORLD.next_battle_id_locked(),
+                           [slot], [], {"kind": kind, "id": str(pid), "stacks": stacks})
+        fight["armies"][str(slot)] = army
+        fight["invited"] = friend
+        WORLD.fight = fight
+    if friend < 0:
+        begin_battle(fight)
+        return ""
+    bid = fight["battle_id"]
+    log_ok("BATTLE %s PvE %s vs %s %s: asking %s to join" % (bid, slot_name(slot), kind, pid, slot_name(friend)))
+    send_help(friend, "ask|%d|%d|%d|%d" % (bid, slot, battle.count(stacks), HELP_SECONDS))
+    send_help(slot, "wait|%d|%d|%d" % (bid, friend, HELP_SECONDS))
+    timer = threading.Timer(HELP_SECONDS, settle_help, (bid, False))
+    timer.daemon = True
+    timer.start()
     return ""
 
 
-def write_battle_connect_files(req: Dict[str, object]) -> None:
-    addr = "%s:%s\n" % (req.get("server_host") or BATTLE_HOST, req.get("server_port") or BATTLE_PORT)
-    bid = str(req.get("battle_id") or 0)
+def settle_help(bid: int, joined: bool) -> None:
+    """The invited player answered, or his time is up: start the battle."""
+    with WORLD._lock:
+        fight = WORLD.fight
+        if fight["state"] != battle.GATHERING or int(fight["battle_id"]) != int(bid):
+            return
+        friend = int(fight["invited"])
+        army = saved_army(friend)
+        joined = joined and bool(army)
+        if joined:
+            fight["sides"][0].append(friend)
+            fight["armies"][str(friend)] = army
+        fight["state"] = battle.ACCEPTED
+    send_help(friend, "joined|%d" % bid if joined else "closed|%d" % bid)
+    send_help(fight["sides"][0][0], ("joined|%d" if joined else "alone|%d") % bid)
+    begin_battle(fight)
+
+
+def on_help_answer(slot: int, kind: str, data: str) -> None:
+    """HLPA "battle id|1 join, 0 stay out" from the invited player."""
+    bid, _, answer = str(data).partition("|")
+    with WORLD._lock:
+        mine = WORLD.fight.get("invited") == int(slot)
+    if mine and bid.isdigit():
+        settle_help(int(bid), answer == "1")
+
+
+def attach_link(hub) -> None:
+    global LINK
+    LINK = hub
+    hub.pve_battle_starter = start_pve_battle
+    hub.on_event("HLPA", on_help_answer)
+
+
+def begin_battle(fight: dict) -> None:
+    battle.save(battle_cache_dir(), fight)
+    npc = fight["npc"]
+    log_ok("BATTLE %s starts: %s vs %s -> %s:%s" % (
+        fight["battle_id"], fight["sides"][0],
+        "%s %s (%d troops)" % (npc["kind"], npc["id"], battle.count(npc["stacks"])) if npc else fight["sides"][1],
+        BATTLE_HOST, BATTLE_PORT))
+    write_battle_connect_files(fight)
+    schedule_battle_relaunch()
+
+
+def end_battle() -> None:
+    with WORLD._lock:
+        WORLD.fight = battle.idle()
+    # Battle over: a still-open invite/wait menu is dead now (Lua closes it).
+    send_duel_events([(SLOT_A, "closed"), (SLOT_B, "closed")])
+
+
+def write_battle_connect_files(fight: Dict[str, object]) -> None:
+    addr = "%s:%s\n" % (BATTLE_HOST, BATTLE_PORT)
+    bid = str(fight["battle_id"])
     for mod in MODULE_DIRS:
         lua = mod / "lua"
         lua.mkdir(parents=True, exist_ok=True)
@@ -956,11 +983,8 @@ def schedule_battle_relaunch() -> None:
             log_err("join_battle.py exited %s" % rc)
         else:
             log_ok("Phase 8 finished, campaign restored")
-        with WORLD._lock:
-            WORLD.fight = {"state": "idle", "attacker": -1, "defender": -1, "battle_id": 0}
-            WORLD.active_battle_id = 0
         _battle_relaunch_started = False
-        send_duel_events([(SLOT_A, "closed"), (SLOT_B, "closed")])
+        end_battle()
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -996,16 +1020,14 @@ def run_server(args) -> int:
         log_err("No HTTP port could bind. Aborting.")
         return 1
 
-    global LINK
     from link_server import LINK_PORT_OFFSET, LinkHub, start_link_server
 
     link_port = args.http_port + LINK_PORT_OFFSET
     try:
         hub = LinkHub(WORLD, log_ok, log_err)
-        hub.pve_battle_starter = start_pve_battle
+        attach_link(hub)
         try_firewall(link_port)
         start_link_server(hub, link_port, stop_event)
-        LINK = hub
         log_ok("Persistent client link listening on TCP %d" % link_port)
     except OSError as exc:
         log_err("Link port %d failed: %s (HTTP poll still works)" % (link_port, exc))

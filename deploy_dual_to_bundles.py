@@ -39,6 +39,8 @@ FILES = (
      "CampaignMP_Phase7/external_controller/controller.py"),
     # Lityum wrapper (battle end -> DUEL closed); the hub runs this one.
     (LIT + "/external_controller/controller.py", LIT + "/external_controller/controller.py"),
+    ("CampaignMP_Phase7/external_controller/battle.py",
+     "CampaignMP_Phase7/external_controller/battle.py"),
     ("CampaignMP_Phase7/external_controller/protocol.py",
      "CampaignMP_Phase7/external_controller/protocol.py"),
     # Engine-menu clicker (waits for menu_ready.txt, 60 s since 12.12.2026)
