@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Always-on LitdumBattle dedicated. Started with the server bundle.
+
+Watches battle_cache/state.txt:
+  starting -> reload campaign_state into MOD/lua, expose running
+  running  -> wait for battle_result.txt
+  done     -> publish result, return to idle lobby
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+import threading
+from pathlib import Path
+
+LIT = Path(__file__).resolve().parent
+WARBAND = LIT.parent
+P8 = WARBAND / "CampaignMP_Phase8"
+RT = P8 / "runtime"
+MOD = RT / "Modules" / "LitdumBattle"
+BLOG = LIT / "litdum_battle.log"
+STOP = LIT / "battle_daemon_stop.txt"
+
+if str(LIT) not in sys.path:
+    sys.path.insert(0, str(LIT))
+
+from join_battle import (  # noqa: E402
+    DEFAULT_A,
+    DEFAULT_B,
+    DEFAULT_MAP,
+    battle_cache_dir,
+    write_battle_state,
+    write_campaign_state,
+)
+from start_litdum_battle import (  # noqa: E402
+    BLOG as _,
+    blog,
+    kill_litdum_battle,
+    port_listening,
+    refresh_module,
+    wait_battle_result,
+    write_team,
+    PORT,
+    MODULE_NAME,
+    CONFIG_NAME,
+    RT as RT2,
+    PIDS,
+)
+
+POC = MOD / "lua" / "poc_status.txt"
+RESULT_MOD = MOD / "lua" / "battle_result.txt"
+CONSOLE_PID = LIT / "battle_console.pid"
+CONSOLE_SCRIPT = LIT / "run_battle_dedicated_console.py"
+
+
+def tail_poc_status(stop: threading.Event) -> None:
+    """Deprecated: live logs go to run_battle_dedicated_console.py."""
+    stop.wait()
+
+
+def battle_console_alive() -> bool:
+    if not CONSOLE_PID.is_file():
+        return False
+    try:
+        pid = int(CONSOLE_PID.read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        from phase7_clients import pid_alive
+
+        return pid_alive(pid)
+    except Exception:
+        return False
+
+
+def reset_round_lua() -> None:
+    lua = MOD / "lua"
+    lua.mkdir(parents=True, exist_ok=True)
+    (lua / "poc_status.txt").write_text("reset\n", encoding="ascii")
+    for name in ("battle_result.txt", "quit_now.txt"):
+        p = lua / name
+        if p.is_file():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    (lua / "reload_battle.txt").write_text("1\n", encoding="ascii")
+    (lua / "join_now.txt").write_text("1\n", encoding="ascii")
+
+
+def prepare_default_state() -> None:
+    if not (LIT / "campaign_state.txt").is_file():
+        write_campaign_state(DEFAULT_A, DEFAULT_B, 3, DEFAULT_MAP)
+    refresh_module()
+    reset_round_lua()
+
+
+def start_dedicated() -> subprocess.Popen | None:
+    if not CONSOLE_SCRIPT.is_file():
+        blog("run_battle_dedicated_console.py missing")
+        return None
+    if battle_console_alive() or port_listening(PORT):
+        if port_listening(PORT):
+            blog("Battle console / UDP %d already up" % PORT)
+        return None
+    from wor_embed import embedded
+
+    blog("Opening Battle Server (embedded=%s)..." % embedded())
+    # Under Console Hub: no new Python window — stdout flows into hub Battle tab.
+    if embedded():
+        from wor_embed import popen_flags_no_window
+
+        flags = popen_flags_no_window()
+    else:
+        flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
+    proc = subprocess.Popen(
+        [sys.executable, str(CONSOLE_SCRIPT)],
+        cwd=str(LIT),
+        creationflags=flags,
+        # Inherit stdout/stderr so QProcess (hub) sees [battle] lines.
+        stdout=None,
+        stderr=None,
+    )
+    for _ in range(60):
+        time.sleep(0.5)
+        if port_listening(PORT):
+            blog("Battle Server ready (console pid %s)" % proc.pid)
+            PIDS.write_text("console=%s\n" % proc.pid, encoding="ascii")
+            try:
+                from console_tile import register
+
+                register("server", int(proc.pid), "battle-console")
+            except Exception:
+                pass
+            return proc
+        if proc.poll() is not None:
+            blog("Battle console exited early", proc.returncode)
+            return None
+    blog("Battle Server failed to bind UDP", PORT)
+    return None
+
+
+def read_state() -> str:
+    p = battle_cache_dir() / "state.txt"
+    if not p.is_file():
+        return "idle"
+    return p.read_text(encoding="ascii", errors="replace").strip() or "idle"
+
+
+def run_round() -> bool:
+    blog("Round prep — reloading campaign_state")
+    prepare_default_state()
+    write_battle_state("running")
+    blog("Round running — waiting for clients")
+    found = wait_battle_result(20 * 60)
+    if found is None:
+        blog("Round timeout (no battle_result.txt)")
+        write_battle_state("idle")
+        return False
+    text = found.read_text(encoding="utf-8", errors="replace")
+    cache = battle_cache_dir()
+    (cache / "battle_result.txt").write_text(text, encoding="utf-8")
+    (LIT / "battle_result.txt").write_text(text, encoding="utf-8")
+    blog("Round done — full result in Battle Server console")
+    write_battle_state("done")
+    time.sleep(2.0)
+    reset_round_lua()
+    write_battle_state("idle")
+    return True
+
+
+def main() -> int:
+    from wor_embed import embedded
+
+    _launcher = WARBAND / "LAUNCHER_PRIME"
+    if str(_launcher) not in sys.path:
+        sys.path.insert(0, str(_launcher))
+    if not embedded():
+        try:
+            from console_banner import print_banner
+
+            print_banner("battle", title="LitdumBattle Daemon")
+        except Exception:
+            pass
+    else:
+        blog("embedded mode — daemon console suppressed")
+
+    if STOP.is_file():
+        STOP.unlink()
+    try:
+        BLOG.write_text("", encoding="utf-8")
+    except OSError:
+        pass
+    blog("=== LitdumBattle daemon start ===")
+    # A round left "running"/"starting" by a killed server would make every
+    # client bridge join a battle nobody accepted. A fresh daemon has no round.
+    stale = read_state()
+    if stale != "idle":
+        blog("Stale battle state %r from last run — reset to idle" % stale)
+    write_battle_state("idle")
+    prepare_default_state()
+    write_team(0)
+    ded = start_dedicated()
+    stop_tail = threading.Event()
+    threading.Thread(target=tail_poc_status, args=(stop_tail,), daemon=True).start()
+    blog("Battle logs -> Battle Server console ([battle] lines)")
+    blog("Daemon idle — Accept in game starts a round")
+
+    try:
+        while True:
+            if STOP.is_file():
+                blog("stop requested")
+                break
+            st = read_state()
+            if st == "starting":
+                run_round()
+            elif ded and ded.poll() is not None and not port_listening(PORT):
+                blog("Battle Server died — reopening console")
+                ded = start_dedicated()
+            elif not port_listening(PORT) and not battle_console_alive():
+                blog("Battle Server offline — reopening console")
+                ded = start_dedicated()
+            time.sleep(0.5)
+    finally:
+        stop_tail.set()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

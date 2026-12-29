@@ -1,0 +1,358 @@
+-- wor_native.lua : WoR yerel katman (FFI'li lua51.dll gerekir)
+-- Exe adresleri Ghidra'daki VA ile verilir (taban 0x400000); ASLR icin calisma
+-- anindaki tabana tasinir.  Kancalar: hedefin ilk N baytini (adres icermeyen,
+-- tam komut sinirinda) trambolin'e kopyalar, basina JMP rel32 yazar.
+
+local ok, ffi = pcall(require, "ffi")
+if not ok then
+  return { available = false, err = tostring(ffi) }
+end
+
+ffi.cdef [[
+  void* GetModuleHandleA(const char*);
+  int VirtualProtect(void*, size_t, unsigned long, unsigned long*);
+  void* VirtualAlloc(void*, size_t, unsigned long, unsigned long);
+  void* GetCurrentProcess(void);
+  int FlushInstructionCache(void*, const void*, size_t);
+]]
+
+local C = ffi.C
+local M = { available = true, ffi = ffi, hooks = {} }
+local IMAGE_BASE = 0x400000
+M.base = tonumber(ffi.cast("uintptr_t", C.GetModuleHandleA(nil)))
+
+function M.addr(va) return M.base + (va - IMAGE_BASE) end
+function M.ptr(va, ct) return ffi.cast(ct or "uint8_t*", M.addr(va)) end
+
+function M.u32(p, off) return ffi.cast("uint32_t*", ffi.cast("uint8_t*", p) + (off or 0))[0] end
+function M.i32(p, off) return ffi.cast("int32_t*", ffi.cast("uint8_t*", p) + (off or 0))[0] end
+function M.set_i32(p, off, v) ffi.cast("int32_t*", ffi.cast("uint8_t*", p) + (off or 0))[0] = v end
+function M.cstr(p) return ffi.string(ffi.cast("const char*", p)) end
+
+local PAGE_EXECUTE_READWRITE = 0x40
+local old = ffi.new("unsigned long[1]")
+
+local function write_code(dst, bytes, n)
+  assert(C.VirtualProtect(dst, n, PAGE_EXECUTE_READWRITE, old) ~= 0, "VirtualProtect")
+  ffi.copy(dst, bytes, n)
+  local tmp = ffi.new("unsigned long[1]")
+  C.VirtualProtect(dst, n, old[0], tmp)
+  C.FlushInstructionCache(C.GetCurrentProcess(), dst, n)
+end
+
+local function jmp_bytes(from, to)
+  local b = ffi.new("uint8_t[5]")
+  b[0] = 0xE9
+  ffi.cast("int32_t*", b + 1)[0] = ffi.cast("int32_t", to - (from + 5))
+  return b
+end
+
+local function nojit_cb(f)
+  if jit and jit.off then jit.off(f, true) end
+  return f
+end
+
+-- hook(name, va, nbytes, expect_hex, ctype, fn)
+--   ctype : "void(__thiscall*)(void*)" gibi; fn(orig, ...) cagirilir,
+--   orig(...) cagrilirsa asil fonksiyon calisir.
+-- expect_hex: hedefin ilk nbytes'i (surum kontrolu; uyusmazsa kanca atilmaz).
+function M.hook(name, va, nbytes, expect_hex, ctype, fn)
+  if M.hooks[name] then return M.hooks[name] end
+  local target = M.ptr(va)
+  local have = {}
+  for i = 0, nbytes - 1 do have[#have + 1] = string.format("%02x", target[i]) end
+  have = table.concat(have)
+  if have ~= expect_hex then
+    return nil, ("%s: prologue mismatch %s ~= %s"):format(name, have, expect_hex)
+  end
+  -- trambolin: kopyalanan baytlar + JMP geri
+  local tramp = ffi.cast("uint8_t*", C.VirtualAlloc(nil, 64, 0x3000, PAGE_EXECUTE_READWRITE))
+  assert(tramp ~= nil, "VirtualAlloc")
+  ffi.copy(tramp, target, nbytes)
+  local back = jmp_bytes(tonumber(ffi.cast("uintptr_t", tramp + nbytes)), M.addr(va) + nbytes)
+  ffi.copy(tramp + nbytes, back, 5)
+  local orig = ffi.cast(ctype, tramp)
+  local cb = ffi.cast(ctype, nojit_cb(function(...)
+    local okc, r = pcall(fn, orig, ...)
+    if not okc then
+      M.last_error = tostring(r)
+      if M.log then M.log(name .. " hook error: " .. M.last_error) end
+      return orig(...)
+    end
+    return r
+  end))
+  local cbaddr = tonumber(ffi.cast("uintptr_t", cb))
+  local patch = ffi.new("uint8_t[?]", nbytes)
+  ffi.fill(patch, nbytes, 0x90)
+  ffi.copy(patch, jmp_bytes(M.addr(va), cbaddr), 5)
+  write_code(target, patch, nbytes)
+  local h = { name = name, va = va, orig = orig, cb = cb, tramp = tramp, saved = have }
+  M.hooks[name] = h
+  return h
+end
+
+-- ============ WoR kancalari ============
+
+-- 0x54efb0: ag hata kutusu (thiscall, this+0x78 = kod).  Kodlar:
+-- 1 auth, 2 full, 3 full non-private, 4 password, 5 authorization key, 6 serial,
+-- 7 username taken, 8/10 unable to connect, 9 connection lost, 11 banned,
+-- 12 kicked, 13 username/password, 14 data mismatch, 15 bind socket, 16 sync error
+M.NET_ERROR_VA = 0x54efb0
+M.NET_ERROR_PROLOGUE = "558bec64a100000000"
+
+-- handler(code, this) donusu:
+--   true   -> yerel kutu gosterilmez, kod 0'a cekilir
+--   sayi n -> kutu gosterilmez, kod n'e cekilir.  Profil ekrani (0x53a450) ve
+--             sunucu listesi (0x51dfa0) kod sifir olmadikca bu fonksiyonu HER
+--             karede cagirir; aralik disi bir kod (M.NET_TICK_CODE) birakmak
+--             kancayi kare tikine cevirir (bekle / yeniden dene icin).
+--   diger  -> asil fonksiyon calisir (yerel kutu).
+M.NET_TICK_CODE = 0x7701  -- 1..16 disinda: asil fonksiyon bunu yalnizca sifirlar
+function M.hook_net_error(handler)
+  return M.hook("net_error", M.NET_ERROR_VA, 9, M.NET_ERROR_PROLOGUE,
+    "void(__thiscall*)(void*)",
+    function(orig, this)
+      local code = M.i32(this, 0x78)
+      if code ~= 0 then
+        local r = handler(code, this)
+        if r == true then
+          M.set_i32(this, 0x78, 0)
+          return
+        elseif type(r) == "number" then
+          M.set_i32(this, 0x78, r)
+          return
+        end
+      end
+      return orig(this)
+    end)
+end
+
+-- ============ Ekran yoneticisi ============
+-- 0xac35b8: ekran nesneleri dizisi (38 adet, indeks -> nesne).  0xac3650/54:
+-- etkin ekran yigini (int indeks vektoru, begin/end).  Ana dongu (0x479ce0) her
+-- karede ustteki ekranin vtable[+0x14]'unu cagirir: thiscall(this, float dt).
+-- vtable: +4 kapanis, +8 ustune ekran gelince, +0xc acilis, +0x10 geri donus,
+-- +0x14 kare, +0x24 "yigini temizle?", +0x28 imlec gorunur mu.
+M.SCREENS_VA     = 0xac35b8
+M.SCREEN_COUNT   = 38
+M.STACK_BEGIN_VA = 0xac3650
+M.STACK_END_VA   = 0xac3654
+M.SCREEN_PUSH_VA = 0x4cbce0  -- stdcall(int): ekrani yigina iter
+M.SCREEN_SET_VA  = 0x4cbc50  -- stdcall(int): gerekirse yigini bosaltip iter
+M.SCREEN_POP_VA  = 0x4cbde0  -- void: ustteki ekrani kapatir
+M.SCREEN_PUSH_PROLOGUE = "558bec8b4d0856"
+M.FRAME_SLOT     = 5         -- vtable[+0x14]
+M.MSGBOX_SET_VA  = 0x5f1db0  -- thiscall(screens[0], rgl_str* baslik, rgl_str* metin)
+M.NET_STATE_VA   = 0xaff310  -- ag durum nesnesi (hata kodu +0x78)
+
+-- vtable VA -> ad (bilinenler; digerleri dump ile cikarilir)
+M.VT_NAMES = {
+  [0x9eaca0] = "server_list",
+  [0x9ef5d8] = "profile",
+  [0x9f2a78] = "message_box",  -- ekran 0
+  [0x9f23b4] = "mission",      -- ekran 10 (savas/gorev)
+  [0x9ed184] = "map",          -- ekran 6 (dunya haritasi)
+  -- 2026-12-12: kampanyada tek tek acilip ekran goruntusuyle tanindi
+  [0x9ef610] = "popup",        -- ekran 1 (bos acilir pencere)
+  [0x9eaf38] = "splash",       -- ekran 2 (ilk acilis)
+  [0x9eaf0c] = "loading",      -- ekran 3 (yukleme)
+  [0x9ebf44] = "main_menu",    -- ekran 4 (ana menu)
+  [0x9eaee0] = "esc_menu",     -- ekran 5 (oyun ici Esc: Options/Save/Save As/Save & Exit)
+  [0x9eaeb4] = "inventory",    -- ekran 7 (envanter/ganimet/ticaret)
+  [0x9eae88] = "party",        -- ekran 8 (parti/asker degis-tokus)
+  [0x9eae5c] = "window",       -- ekran 9, 23, 24 (tam ekran cerceveli pencere)
+  [0x9e3310] = "character",    -- ekran 11 (karakter)
+  [0x9ead50] = "game_menu",    -- ekran 18 (oyun menusu, acilista da)
+  [0x9eacf8] = "notes",        -- ekran 21 (notlar/ansiklopedi)
+  [0x9eaccc] = "presentation", -- ekran 22 (start_presentation tasiyicisi; WoR paneli)
+}
+
+-- Baglamsiz itilince guvenli olduklari denenmis ekranlar. Digerleri veri
+-- bekliyor (ornek: 12 bos itilince cokme, 12.12.2026 15:50).
+M.SAFE_PUSH = { [0] = true, [1] = true, [5] = true, [6] = true, [9] = true, [11] = true, [21] = true }
+
+local u32p = function(va) return ffi.cast("uint32_t*", M.addr(va)) end
+
+function M.to_va(rt) return rt - M.base + IMAGE_BASE end
+
+function M.screen(i)
+  if i < 0 or i >= M.SCREEN_COUNT then return nil end
+  local p = u32p(M.SCREENS_VA)[i]
+  if p == 0 then return nil end
+  return ffi.cast("void*", p)
+end
+
+function M.screen_vt(i)
+  local s = M.screen(i)
+  if not s then return nil end
+  return M.to_va(M.u32(s, 0))
+end
+
+function M.screen_name(i)
+  local vt = M.screen_vt(i)
+  return vt and M.VT_NAMES[vt] or nil
+end
+
+function M.find_screen(name_or_vt)
+  for i = 0, M.SCREEN_COUNT - 1 do
+    local vt = M.screen_vt(i)
+    if vt and (vt == name_or_vt or M.VT_NAMES[vt] == name_or_vt) then return i end
+  end
+  return nil
+end
+
+function M.screen_stack()
+  local b, e = u32p(M.STACK_BEGIN_VA)[0], u32p(M.STACK_END_VA)[0]
+  local out = {}
+  if b == 0 or e <= b then return out end
+  local p = ffi.cast("int32_t*", b)
+  for k = 0, (e - b) / 4 - 1 do out[#out + 1] = p[k] end
+  return out
+end
+
+function M.top_screen()
+  local st = M.screen_stack()
+  return st[#st]
+end
+
+function M.push_screen(i)
+  ffi.cast("void(__stdcall*)(int)", M.addr(M.SCREEN_PUSH_VA))(i)
+end
+
+function M.set_screen(i)
+  ffi.cast("void(__stdcall*)(int)", M.addr(M.SCREEN_SET_VA))(i)
+end
+
+-- Yigin tek ekransa reddeder (bos yigin = ana dongu cop okur, cokme).
+function M.pop_screen()
+  if #M.screen_stack() <= 1 then return false end
+  ffi.cast("void(*)(void)", M.addr(M.SCREEN_POP_VA))()
+  return true
+end
+
+local function stack_sig()
+  return tostring(u32p(M.STACK_END_VA)[0]) .. ":" .. tostring(M.top_screen())
+end
+
+-- Butun ekranlarin dokumu (yeni ekranlari adlandirmak icin)
+function M.dump_screens()
+  local lines = {}
+  for i = 0, M.SCREEN_COUNT - 1 do
+    local s = M.screen(i)
+    if s then
+      local vt = M.u32(s, 0)
+      local h = M.frame_hooks[vt]
+      local frame = h and h.origp or ffi.cast("uint32_t*", vt)[M.FRAME_SLOT]
+      lines[#lines + 1] = ("%2d obj=%08x vt=%06x frame=%06x %s"):format(
+        i, tonumber(ffi.cast("uintptr_t", s)), M.to_va(vt), M.to_va(frame),
+        M.VT_NAMES[M.to_va(vt)] or "")
+    end
+  end
+  lines[#lines + 1] = "stack=" .. table.concat(M.screen_stack(), ",")
+  return table.concat(lines, "\n")
+end
+
+-- ---- motor dizesi (rgl string: {int, char*, kapasite, uzunluk, ic tampon[48]}) ----
+ffi.cdef [[
+  typedef struct { int32_t tag; char* p; int32_t cap; int32_t len; char buf[48]; } wor_rglstr;
+]]
+local function rgl(s)
+  s = tostring(s)
+  local st = ffi.new("wor_rglstr")
+  local b = ffi.new("char[?]", #s + 1)
+  ffi.copy(b, s, #s)
+  st.p, st.cap, st.len = b, #s + 1, #s
+  return st, b  -- b canli tutulmali (cagri bitene kadar)
+end
+M.rgl = rgl
+
+-- Motorun kendi mesaj kutusu, kendi baslik/metnimizle (yerellestirme yok).
+-- 0x54efb0 ile ayni sira: 5f1db0(screens[0], baslik, metin) + ekran 0'i it.
+function M.msgbox(title, text)
+  local s0 = M.screen(0)
+  if not s0 then return nil, "screen0 yok" end
+  local t, tb = rgl(title)
+  local m, mb = rgl(text)
+  ffi.cast("void(__thiscall*)(void*, void*, void*)", M.addr(M.MSGBOX_SET_VA))(s0, t, m)
+  M.push_screen(0)
+  local _ = tb, mb
+  return true
+end
+
+function M.net_error_code() return M.i32(M.ptr(M.NET_STATE_VA), 0x78) end
+
+-- Ag hata kutusunu (kancali) motorun yaptigi gibi cagir: kendi ciziminde
+-- yerel kareyi atlayan ekranlar icin.
+function M.pump_net_error()
+  ffi.cast("void(__thiscall*)(void*)", M.addr(M.NET_ERROR_VA))(M.ptr(M.NET_STATE_VA))
+end
+
+-- handler(index) -> nil (devam) | sayi (baska ekrana yonlendir)
+function M.hook_screen_push(handler)
+  return M.hook("screen_push", M.SCREEN_PUSH_VA, 7, M.SCREEN_PUSH_PROLOGUE,
+    "void(__stdcall*)(int)",
+    function(orig, i)
+      local r = handler(i)
+      if type(r) == "number" then i = r end
+      return orig(i)
+    end)
+end
+
+-- Her ekranin kare slotunu (vtable[+0x14]) degistirir.
+-- handler(index, this, dt) -> true ise yerel kare atlanir (ekrani biz yonetiriz).
+M.frame_hooks = {}
+local function patch_u32(p, v)
+  assert(C.VirtualProtect(p, 4, PAGE_EXECUTE_READWRITE, old) ~= 0, "VirtualProtect")
+  ffi.cast("uint32_t*", p)[0] = v
+  local tmp = ffi.new("unsigned long[1]")
+  C.VirtualProtect(p, 4, old[0], tmp)
+end
+
+function M.hook_frames(handler)
+  local by_obj = {}
+  for i = 0, M.SCREEN_COUNT - 1 do
+    local s = M.screen(i)
+    if s then by_obj[tonumber(ffi.cast("uintptr_t", s))] = i end
+  end
+  local n = 0
+  for i = 0, M.SCREEN_COUNT - 1 do
+    local s = M.screen(i)
+    if s then
+      local vt = M.u32(s, 0)
+      if not M.frame_hooks[vt] then
+        local slot = ffi.cast("uint32_t*", vt) + M.FRAME_SLOT
+        local origp = slot[0]
+        local orig = ffi.cast("void(__thiscall*)(void*, float)", origp)
+        local cb = ffi.cast("void(__thiscall*)(void*, float)", nojit_cb(function(this, dt)
+          local idx = by_obj[tonumber(ffi.cast("uintptr_t", this))] or -1
+          local before = stack_sig()
+          local okc, skip = pcall(handler, idx, this, dt)
+          -- Kanca yigini degistirdiyse bu ekranin yerel karesi calismaz:
+          -- ornegin kapatilmis mesaj kutusunun karesi kendini bir daha kapatir.
+          if stack_sig() ~= before then skip = true end
+          if not okc then
+            M.last_error = tostring(skip)
+            if M.log then M.log("frame hook error: " .. M.last_error) end
+            skip = false
+          end
+          if skip ~= true then orig(this, dt) end
+        end))
+        patch_u32(slot, tonumber(ffi.cast("uintptr_t", cb)))
+        M.frame_hooks[vt] = { slot = slot, origp = origp, orig = orig, cb = cb }
+        n = n + 1
+      end
+    end
+  end
+  return n
+end
+
+-- JIT kapali (global).  Derlenmis koddan yapilan bir C cagrisi (FFI ya da
+-- trace stitching ile game.* gibi klasik C fonksiyonlari) bizim geri
+-- cagrimizi tetiklerse LuaJIT "bad callback" ile cokuyor; game.* cagrilari
+-- ekran degistirip kancalarimizi tetikleyebildigi icin hedefli kapatma
+-- yetmiyor.  Yorumlayici yeterince hizli (canli olculdu).
+local function nojit(f) if jit and jit.off then jit.off(f, true) end return f end
+M.nojit = nojit
+if jit and jit.off then jit.off() end
+
+return M

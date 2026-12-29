@@ -1,0 +1,786 @@
+#!/usr/bin/env python3
+"""Launch one WSE2 client with PausePoC Wait. Does not start Phase 7 A/B."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import struct
+import ctypes
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+P7_RT = Path(__file__).resolve().parent.parent / "CampaignMP_Phase7" / "runtime"
+POC_RT = Path(__file__).resolve().parent / "runtime"
+MOD = "PausePoCWait"
+HERE = Path(__file__).resolve().parent
+WARBAND = HERE.parent
+READY_NAME = "menu_ready.txt"
+QUIT_NAME = "quit_to_launcher.txt"
+CLICK_LOG = HERE / "menu_click.log"
+BOOT_BACKUP_DIR = HERE / "runtime" / "_shared_tex_backup"
+BOOT_MANIFEST = BOOT_BACKUP_DIR / "manifest.json"
+SHARED_LOAD_NAMES = ("loadscreen.dds", "loadscreen2.dds")
+SHARED_LOGO_NAMES = ("warrider_logo.dds",)
+BOOT_LOGO_SIZE = (1024, 256)
+
+_OFFSCREEN_BUTTONS = (
+    "tutorial",
+    "resume_game",
+    "multiplayer",
+    "custom_battle",
+    "options",
+    "credits",
+    "quit",
+)
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+
+class RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+def _apply_game_icon(hwnd) -> None:
+    try:
+        launch = WARBAND / "LAUNCHER_PRIME"
+        if str(launch) not in sys.path:
+            sys.path.insert(0, str(launch))
+        from mount_launcher.services.app_icon import apply_hwnd_icon
+
+        apply_hwnd_icon(hwnd)
+    except Exception as exc:
+        _log("window icon skip: %s" % exc)
+
+
+def _patch_wse2_icons() -> None:
+    try:
+        launch = WARBAND / "LAUNCHER_PRIME"
+        if str(launch) not in sys.path:
+            sys.path.insert(0, str(launch))
+        from mount_launcher.services.app_icon import patch_wse2_exes
+
+        n = patch_wse2_exes(P7_RT)
+        p8 = WARBAND / "CampaignMP_Phase8" / "runtime"
+        if p8.is_dir():
+            n += patch_wse2_exes(p8)
+        if n:
+            _log("patched WSE2 exe icon x%s" % n)
+    except Exception as exc:
+        _log("exe icon skip: %s" % exc)
+
+
+def _dpi_aware() -> None:
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def _log(msg: str) -> None:
+    line = msg + "\n"
+    try:
+        with CLICK_LOG.open("a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        pass
+    print(msg)
+
+
+def _set_var(text: str, key: str, value: str) -> str:
+    pat = re.compile(r"^(" + re.escape(key) + r")\s*=\s*.*$", re.M)
+    repl = r"\1 = " + value
+    if pat.search(text):
+        return pat.sub(repl, text, count=1)
+    return text + "\n%s = %s\n" % (key, value)
+
+
+def quit_flag_path() -> Path:
+    return P7_RT / "Modules" / MOD / "lua" / QUIT_NAME
+
+
+def _esc_bg_sources() -> list[Path]:
+    warband = HERE.parent
+    prime = warband / "LAUNCHER_PRIME"
+    ordered: list[Path] = []
+    cfg = prime / "config.json"
+    if cfg.is_file():
+        try:
+            last = json.loads(cfg.read_text(encoding="utf-8")).get("last_background") or ""
+            if last:
+                ordered.append(prime / str(last))
+        except (OSError, ValueError, TypeError):
+            pass
+    ordered.extend(
+        [
+            prime / "bacground-3.jpeg",
+            prime / "bacground-1.jpeg",
+            prime / "bacground-2.jpeg",
+            prime / "warband_calradia_landscape.png",
+            prime / "warband_nord_siege.png",
+        ]
+    )
+    seen = set()
+    unique: list[Path] = []
+    for path in ordered:
+        key = str(path).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(path)
+    return unique
+
+
+def _launcher_logo_png() -> Path | None:
+    prime = WARBAND / "LAUNCHER_PRIME"
+    for name in (
+        "Mount_&_Blade_Warband_logo.png",
+        "mount_&_blade_warband_logo.png",
+    ):
+        path = prime / name
+        if path.is_file():
+            return path
+    return None
+
+
+def _cover_resize(im, tw: int, th: int):
+    from PIL import Image
+
+    im = im.convert("RGBA")
+    w, h = im.size
+    scale = max(tw / float(w), th / float(h))
+    nw = max(1, int(round(w * scale)))
+    nh = max(1, int(round(h * scale)))
+    im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+    left = max(0, (nw - tw) // 2)
+    top = max(0, (nh - th) // 2)
+    return im.crop((left, top, left + tw, top + th))
+
+
+def _rgb565(r, g, b):
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+
+
+def _dxt1_header(width, height):
+    linear = (width * height) // 2
+    return struct.pack(
+        "<4sI6I11I8I5I",
+        b"DDS ",
+        124,
+        0x81007,
+        height,
+        width,
+        linear,
+        0,
+        0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        32,
+        0x4,
+        int.from_bytes(b"DXT1", "little"),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0x1000,
+        0,
+        0,
+        0,
+        0,
+    )
+
+
+def encode_dxt1_opaque(im) -> bytes:
+    import numpy as np
+
+    im = im.convert("RGB")
+    w, h = im.size
+    w = w - (w % 4)
+    h = h - (h % 4)
+    if im.size != (w, h):
+        im = im.crop((0, 0, w, h))
+    rgb = np.frombuffer(im.tobytes(), dtype=np.uint8).reshape(h, w, 3)
+    blocks = bytearray()
+    for y in range(0, h, 4):
+        row = rgb[y : y + 4]
+        for x in range(0, w, 4):
+            pix = row[:, x : x + 4].reshape(16, 3).astype(np.int32)
+            lum = pix[:, 0] * 2 + pix[:, 1] * 3 + pix[:, 2]
+            c0 = pix[int(lum.argmax())]
+            c1 = pix[int(lum.argmin())]
+            p0 = _rgb565(int(c0[0]), int(c0[1]), int(c0[2]))
+            p1 = _rgb565(int(c1[0]), int(c1[1]), int(c1[2]))
+            if p0 == p1:
+                blocks += struct.pack("<HHI", p0, p0, 0)
+                continue
+            if p0 < p1:
+                p0, p1 = p1, p0
+                c0, c1 = c1.copy(), c0.copy()
+            r0, g0, b0 = int(c0[0]), int(c0[1]), int(c0[2])
+            r1, g1, b1 = int(c1[0]), int(c1[1]), int(c1[2])
+            palette = np.array(
+                (
+                    (r0, g0, b0),
+                    (r1, g1, b1),
+                    ((2 * r0 + r1) // 3, (2 * g0 + g1) // 3, (2 * b0 + b1) // 3),
+                    ((r0 + 2 * r1) // 3, (g0 + 2 * g1) // 3, (b0 + 2 * b1) // 3),
+                ),
+                dtype=np.int32,
+            )
+            diff = pix[:, None, :] - palette[None, :, :]
+            idx = (diff * diff).sum(axis=2).argmin(axis=1)
+            bits = 0
+            for i, v in enumerate(idx):
+                bits |= int(v) << (i * 2)
+            blocks += struct.pack("<HHI", p0, p1, bits)
+    return bytes(blocks)
+
+
+def write_dxt1_dds(path: Path, im, size=None) -> None:
+    if size:
+        im = _cover_resize(im, size[0], size[1])
+    else:
+        im = im.convert("RGB")
+    w, h = im.size
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_dxt1_header(w, h) + encode_dxt1_opaque(im))
+
+
+def write_dxt1_transparent(path: Path, width: int, height: int) -> None:
+    block = struct.pack("<HHI", 0, 0, 0xFFFFFFFF)
+    body = block * ((width // 4) * (height // 4))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_dxt1_header(width, height) + body)
+
+
+def _dxt5_header(width, height):
+    linear = width * height
+    return struct.pack(
+        "<4sI6I11I8I5I",
+        b"DDS ",
+        124,
+        0x81007,
+        height,
+        width,
+        linear,
+        0,
+        0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        32,
+        0x4,
+        int.from_bytes(b"DXT5", "little"),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0x1000,
+        0,
+        0,
+        0,
+        0,
+    )
+
+
+def encode_dxt5_rgba(im) -> bytes:
+    import numpy as np
+
+    im = im.convert("RGBA")
+    w, h = im.size
+    w = w - (w % 4)
+    h = h - (h % 4)
+    if im.size != (w, h):
+        im = im.crop((0, 0, w, h))
+    rgba = np.frombuffer(im.tobytes(), dtype=np.uint8).reshape(h, w, 4)
+    blocks = bytearray()
+    for y in range(0, h, 4):
+        row = rgba[y : y + 4]
+        for x in range(0, w, 4):
+            pix = row[:, x : x + 4].reshape(16, 4).astype(np.int32)
+            a = pix[:, 3]
+            a0 = int(a.max())
+            a1 = int(a.min())
+            if a0 > a1:
+                palette_a = [
+                    a0,
+                    a1,
+                    (6 * a0 + a1) // 7,
+                    (5 * a0 + 2 * a1) // 7,
+                    (4 * a0 + 3 * a1) // 7,
+                    (3 * a0 + 4 * a1) // 7,
+                    (2 * a0 + 5 * a1) // 7,
+                    (a0 + 6 * a1) // 7,
+                ]
+            else:
+                palette_a = [a0, a0, a0, a0, a0, a0, a0, a0]
+            abits = 0
+            pal_a = np.array(palette_a, dtype=np.int32)
+            adiff = np.abs(a[:, None] - pal_a[None, :])
+            aidx = adiff.argmin(axis=1)
+            for i, v in enumerate(aidx):
+                abits |= int(v) << (i * 3)
+            rgb = pix[:, :3]
+            lum = rgb[:, 0] * 2 + rgb[:, 1] * 3 + rgb[:, 2]
+            c0 = rgb[int(lum.argmax())]
+            c1 = rgb[int(lum.argmin())]
+            p0 = _rgb565(int(c0[0]), int(c0[1]), int(c0[2]))
+            p1 = _rgb565(int(c1[0]), int(c1[1]), int(c1[2]))
+            if p0 == p1:
+                color = struct.pack("<HHI", p0, p0, 0)
+            else:
+                if p0 < p1:
+                    p0, p1 = p1, p0
+                    c0, c1 = c1.copy(), c0.copy()
+                r0, g0, b0 = int(c0[0]), int(c0[1]), int(c0[2])
+                r1, g1, b1 = int(c1[0]), int(c1[1]), int(c1[2])
+                palette = np.array(
+                    (
+                        (r0, g0, b0),
+                        (r1, g1, b1),
+                        ((2 * r0 + r1) // 3, (2 * g0 + g1) // 3, (2 * b0 + b1) // 3),
+                        ((r0 + 2 * r1) // 3, (g0 + 2 * g1) // 3, (b0 + 2 * b1) // 3),
+                    ),
+                    dtype=np.int32,
+                )
+                diff = rgb[:, None, :] - palette[None, :, :]
+                idx = (diff * diff).sum(axis=2).argmin(axis=1)
+                bits = 0
+                for i, v in enumerate(idx):
+                    bits |= int(v) << (i * 2)
+                color = struct.pack("<HHI", p0, p1, bits)
+            blocks += struct.pack("<BB", a0, a1) + abits.to_bytes(6, "little") + color
+    return bytes(blocks)
+
+
+def write_dxt5_dds(path: Path, im) -> None:
+    im = im.convert("RGBA")
+    w, h = im.size
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_dxt5_header(w, h) + encode_dxt5_rgba(im))
+
+
+def compose_boot_logo(src: Path, size=BOOT_LOGO_SIZE):
+    from PIL import Image
+
+    tw, th = size
+    canvas = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+    im = Image.open(src).convert("RGBA")
+    bbox = im.getbbox()
+    if bbox:
+        im = im.crop(bbox)
+    pad = 10
+    fw, fh = max(1, tw - pad * 2), max(1, th - pad * 2)
+    scale = min(fw / float(im.width), fh / float(im.height))
+    nw = max(1, int(round(im.width * scale)))
+    nh = max(1, int(round(im.height * scale)))
+    im = im.resize((nw, nh), Image.Resampling.LANCZOS)
+    canvas.paste(im, ((tw - nw) // 2, (th - nh) // 2), im)
+    # Transparent pixels keep nearby gold RGB so DXT5 does not fringe black.
+    import numpy as np
+
+    arr = np.array(canvas)
+    opaque = arr[:, :, 3] > 16
+    if opaque.any():
+        mean = arr[opaque][:, :3].mean(axis=0).astype(np.uint8)
+        arr[~opaque, :3] = mean
+        canvas = Image.fromarray(arr, "RGBA")
+    return canvas
+
+
+def build_boot_logo_dds() -> Path | None:
+    png = _launcher_logo_png()
+    if png is None:
+        print("Boot logo skip: launcher PNG missing")
+        return None
+    out = HERE / "runtime" / "warrider_logo.dds"
+    write_dxt5_dds(out, compose_boot_logo(png))
+    print("Boot logo:", png.name, "->", out)
+    return out
+
+
+def install_esc_background(mod: Path) -> None:
+    """Install launcher jpeg art for ESC, loading screen, and hide the engine parchment."""
+    from PIL import Image
+
+    src = next((p for p in _esc_bg_sources() if p.is_file()), None)
+    if src is None:
+        print("ESC background skipped: no launcher art found")
+        return
+    tex = mod / "Textures"
+    tex.mkdir(parents=True, exist_ok=True)
+    im = Image.open(src)
+    wide = _cover_resize(im, 2048, 1024)
+    write_dxt1_dds(tex / "main_menu_nord.dds", wide)
+    write_dxt1_transparent(tex / "escape_menu.dds", 1024, 512)
+    for name in ("loadscreen.dds", "loadscreen2.dds", "load_screen_2.dds"):
+        write_dxt1_dds(tex / name, wide)
+    meshes = mod / "meshes.txt"
+    if meshes.is_file():
+        text = meshes.read_text(encoding="utf-8", errors="replace")
+        restored = text.replace(
+            "mesh_main_menu_background 0 poc_esc_bg ",
+            "mesh_main_menu_background 0 main_menu_nord ",
+        )
+        if restored != text:
+            meshes.write_text(restored, encoding="utf-8")
+    print("ESC/load background:", src.name, "->", tex / "main_menu_nord.dds")
+
+
+def _shared_tex_folders() -> list[Path]:
+    return [
+        WARBAND / "TexturesHD",
+        WARBAND / "Textures",
+        P7_RT / "TexturesHD",
+        P7_RT / "Textures",
+    ]
+
+
+def _shared_tex_targets(names: tuple[str, ...]) -> list[Path]:
+    out: list[Path] = []
+    seen = set()
+    for folder in _shared_tex_folders():
+        for name in names:
+            path = folder / name
+            key = str(path).lower()
+            if key in seen or not path.is_file():
+                continue
+            seen.add(key)
+            out.append(path)
+    return out
+
+
+def _backup_name(target: Path) -> str:
+    parent = target.parent.name
+    root = target.parent.parent.name
+    return "%s_%s_%s" % (root, parent, target.name)
+
+
+def restore_shared_boot_art() -> None:
+    """Put Native/A/B loadscreen files back after PausePoC exits."""
+    if not BOOT_MANIFEST.is_file():
+        return
+    try:
+        items = json.loads(BOOT_MANIFEST.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return
+    for item in items:
+        backup = Path(item.get("backup") or "")
+        target = Path(item.get("target") or "")
+        if backup.is_file() and target.parent.is_dir():
+            try:
+                shutil.copy2(backup, target)
+            except OSError as exc:
+                print("restore loadscreen failed:", target, exc)
+        try:
+            if backup.is_file():
+                backup.unlink()
+        except OSError:
+            pass
+    try:
+        BOOT_MANIFEST.unlink()
+    except OSError:
+        pass
+    print("Shared loadscreen restored")
+
+
+def apply_shared_boot_art(src_dds: Path) -> None:
+    """Swap first-boot splash + Warband logo for this PausePoC session only."""
+    restore_shared_boot_art()
+    BOOT_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    pairs: list[tuple[Path, Path]] = []
+    if src_dds.is_file():
+        for target in _shared_tex_targets(SHARED_LOAD_NAMES):
+            pairs.append((target, src_dds))
+    else:
+        print("Shared loadscreen skip: missing", src_dds)
+    logo_dds = build_boot_logo_dds()
+    if logo_dds is not None and logo_dds.is_file():
+        for target in _shared_tex_targets(SHARED_LOGO_NAMES):
+            pairs.append((target, logo_dds))
+    manifest = []
+    for target, src in pairs:
+        bak = BOOT_BACKUP_DIR / _backup_name(target)
+        try:
+            shutil.copy2(target, bak)
+            shutil.copy2(src, target)
+        except OSError as exc:
+            print("Shared boot art write failed:", target, exc)
+            continue
+        manifest.append({"target": str(target), "backup": str(bak)})
+    if manifest:
+        BOOT_MANIFEST.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        print("Shared boot art swapped:", len(manifest), "files")
+
+
+def hide_engine_menu(path: Path) -> None:
+    """Engine main menu cannot be removed. Hide its buttons; Start New Game is a full-window click target."""
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for name in _OFFSCREEN_BUTTONS:
+        prefix = "initial_%s_button" % name
+        text = _set_var(text, prefix + "_position_x", "-5")
+        text = _set_var(text, prefix + "_position_y", "-5")
+        text = _set_var(text, prefix + "_size_x", "0.001")
+        text = _set_var(text, prefix + "_size_y", "0.001")
+    text = _set_var(text, "initial_start_new_game_button_position_x", "0")
+    text = _set_var(text, "initial_start_new_game_button_position_y", "0")
+    text = _set_var(text, "initial_start_new_game_button_size_x", "1")
+    text = _set_var(text, "initial_start_new_game_button_size_y", "1")
+    text = _set_var(text, "initial_start_new_game_button_text_color", "0x00000000")
+    text = _set_var(text, "initial_start_new_game_button_highlight_text_color", "0x00000000")
+    text = _set_var(text, "initial_game_logo_position_x", "-5")
+    # Keep SP escape menu usable (Return / Options / Quit). Do not hide escape_* here.
+    path.write_text(text, encoding="utf-8")
+
+
+def _window_title(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, buf, 512)
+    return buf.value
+
+
+def _find_game_hwnd(pid: int):
+    best = None
+    best_area = 0
+    WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd, _lparam):
+        nonlocal best, best_area
+        proc = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(proc))
+        if proc.value != pid or not user32.IsWindowVisible(hwnd):
+            return True
+        if user32.GetWindow(hwnd, 4):
+            return True
+        title = _window_title(hwnd).lower()
+        if not any(tok in title for tok in ("warband", "wse2", "realms", "mount and blade")):
+            return True
+        rc = RECT()
+        user32.GetClientRect(hwnd, ctypes.byref(rc))
+        area = max(0, rc.right) * max(0, rc.bottom)
+        if rc.right < 640 or rc.bottom < 400:
+            return True
+        if area > best_area:
+            best = hwnd
+            best_area = area
+        return True
+
+    cb = WNDENUMPROC(_cb)
+    user32.EnumWindows(cb, 0)
+    return best
+
+
+def _cursor_pos() -> tuple[int, int]:
+    pt = POINT()
+    user32.GetCursorPos(ctypes.byref(pt))
+    return int(pt.x), int(pt.y)
+
+
+def _bring_on_screen(hwnd) -> None:
+    """The click is a real mouse click at the window's center: a window that
+    hangs off the screen (12.12.2026: world host at y 721-1548 on a 1080 high
+    screen) never gets it. Move it so its center is on the primary screen."""
+    rc = RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rc))
+    sw, sh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    cx, cy = (rc.left + rc.right) // 2, (rc.top + rc.bottom) // 2
+    if 0 <= cx < sw and 0 <= cy < sh:
+        return
+    w, h = rc.right - rc.left, rc.bottom - rc.top
+    x = max(0, min(rc.left, sw - w)) if w < sw else 0
+    y = max(0, min(rc.top, sh - h)) if h < sh else 0
+    user32.SetWindowPos(hwnd, 0, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE NOZORDER NOACTIVATE
+    _log("window moved on screen: %d,%d -> %d,%d" % (rc.left, rc.top, x, y))
+    time.sleep(0.2)
+
+
+def _click_client_center(hwnd) -> None:
+    _bring_on_screen(hwnd)
+    rc = RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rc))
+    pt = POINT(rc.right // 2, rc.bottom // 2)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    time.sleep(0.04)
+    user32.SetCursorPos(pt.x, pt.y)
+    time.sleep(0.04)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    time.sleep(0.03)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def click_engine_menu(pid: int, ready: Path) -> int:
+    """Hit the hidden fullscreen Start New Game once, then leave the mouse alone.
+
+    Extra clicks after the map loads land on Praven (screen center) and steal
+    the cursor. Lua already skips the skill wizard.
+    """
+    _dpi_aware()
+    try:
+        CLICK_LOG.write_text("clicker start pid=%s ready=%s\n" % (pid, ready), encoding="utf-8")
+    except OSError:
+        pass
+    deadline = time.time() + 90.0
+    while time.time() < deadline:
+        if not _pid_alive(pid):
+            _log("game pid died before menu")
+            return 1
+        hwnd = _find_game_hwnd(pid)
+        if hwnd:
+            _apply_game_icon(hwnd)
+            waited = time.time()
+            while time.time() - waited < 60.0 and not ready.is_file():
+                if not _pid_alive(pid):
+                    return 1
+                time.sleep(0.15)
+            if not ready.is_file():
+                _log("menu_ready missing; skip clicks so the map is not hit")
+                return 0
+            saved = _cursor_pos()
+            hwnd = _find_game_hwnd(pid) or hwnd
+            _log("clicking WSE2 hwnd=%s title=%s ready=%s" % (
+                int(hwnd), _window_title(hwnd), ready.is_file()
+            ))
+            _foreground(hwnd)
+            _click_client_center(hwnd)
+            time.sleep(0.2)
+            if _pid_alive(pid):
+                hwnd = _find_game_hwnd(pid) or hwnd
+                _click_client_center(hwnd)
+            user32.SetCursorPos(saved[0], saved[1])
+            _log("clicked Start New Game x2, cursor restored")
+            return 0
+        time.sleep(0.2)
+    _log("Engine menu skip timed out")
+    return 1
+
+
+def _foreground(hwnd) -> None:
+    user32.ShowWindow(hwnd, 9)
+    dummy = wintypes.DWORD()
+    fg = user32.GetForegroundWindow()
+    fg_tid = user32.GetWindowThreadProcessId(fg, ctypes.byref(dummy))
+    cur_tid = kernel32.GetCurrentThreadId()
+    user32.AttachThreadInput(cur_tid, fg_tid, True)
+    user32.BringWindowToTop(hwnd)
+    user32.SetForegroundWindow(hwnd)
+    user32.AttachThreadInput(cur_tid, fg_tid, False)
+
+
+def _pid_alive(pid: int) -> bool:
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return False
+    kernel32.CloseHandle(handle)
+    return True
+
+
+def _spawn_menu_clicker(pid: int, ready: Path) -> None:
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(
+        [sys.executable, str(HERE / "start_pause_poc.py"), "--click-menu", str(pid), str(ready)],
+        cwd=str(HERE),
+        creationflags=flags,
+    )
+
+
+def launch_pause_poc() -> int:
+    from character import load, write_txt
+
+    exe = P7_RT / "mb_warband_wse2.exe"
+    if not exe.is_file():
+        exe = P7_RT / "mb_warband_wse2_a.exe"
+    mod = POC_RT / "Modules" / MOD
+    if not exe.is_file():
+        print("WSE2 exe missing at", exe)
+        return None
+    if not (mod / "simple_triggers.txt").is_file():
+        print("Compile first: py -3 build_pause_poc.py")
+        return None
+    lua_src = HERE / "lua_main.lua"
+    lua_dst = mod / "lua" / "main.lua"
+    if lua_src.is_file():
+        lua_dst.parent.mkdir(parents=True, exist_ok=True)
+        lua_dst.write_bytes(lua_src.read_bytes())
+    data = load()
+    write_txt(mod / "lua", data)
+    install_esc_background(mod)
+    hide_engine_menu(mod / "game_variables.txt")
+    dest = P7_RT / "Modules" / MOD
+    print("Copying", MOD, "into Phase 7 runtime Modules (A/B untouched)...")
+    subprocess.call(
+        [
+            "robocopy",
+            str(mod),
+            str(dest),
+            "/E",
+            "/NFL",
+            "/NDL",
+            "/NJH",
+            "/NJS",
+            "/nc",
+            "/ns",
+            "/np",
+        ]
+    )
+    write_txt(dest / "lua", data)
+    hide_engine_menu(mod / "game_variables.txt")
+    hide_engine_menu(dest / "game_variables.txt")
+    for folder in (mod / "lua", dest / "lua"):
+        for name in (READY_NAME, QUIT_NAME):
+            try:
+                (folder / name).unlink()
+            except OSError:
+                pass
+    print("Starting WSE2, module", MOD, "character", data["name"])
+    _patch_wse2_icons()
+    load_art = dest / "Textures" / "loadscreen.dds"
+    if not load_art.is_file():
+        load_art = mod / "Textures" / "loadscreen.dds"
+    apply_shared_boot_art(load_art)
+    try:
+        proc = subprocess.Popen(
+            [str(exe), "--module", MOD, "--no-intro"],
+            cwd=str(P7_RT),
+        )
+    except OSError:
+        restore_shared_boot_art()
+        raise
+    _spawn_menu_clicker(proc.pid, dest / "lua" / READY_NAME)
+    return proc
+
+
+def main() -> int:
+    proc = launch_pause_poc()
+    if proc is None:
+        return 1
+    try:
+        proc.wait()
+    finally:
+        restore_shared_boot_art()
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 4 and sys.argv[1] == "--click-menu":
+        raise SystemExit(click_engine_menu(int(sys.argv[2]), Path(sys.argv[3])))
+    raise SystemExit(main())

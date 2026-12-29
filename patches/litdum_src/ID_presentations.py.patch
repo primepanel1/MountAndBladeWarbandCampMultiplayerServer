@@ -1,0 +1,10 @@
+diff --git a/ID_presentations.py b/ID_presentations.py
+index e0e86a0..5a58c33 100644
+--- a/ID_presentations.py
++++ b/ID_presentations.py
+@@ -70,3 +70,5 @@ prsnt_prebattle_custom_divisions = 68
+ prsnt_litdum_preferences = 69
+ prsnt_litdum_banner_charge_positioning = 70
+ prsnt_litdum_set_spouse_title = 71
++prsnt_game_start = 72
++prsnt_litdum_character_sheet = 73

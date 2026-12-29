@@ -1,0 +1,9 @@
+diff --git a/ID_troops.py b/ID_troops.py
+index 5d515e9..f51cf46 100644
+--- a/ID_troops.py
++++ b/ID_troops.py
+@@ -1077,3 +1077,4 @@ trp_musician_female = 1075
+ trp_captain = 1076
+ trp_sailor = 1077
+ trp_pirate = 1078
++trp_remote_player = 1079

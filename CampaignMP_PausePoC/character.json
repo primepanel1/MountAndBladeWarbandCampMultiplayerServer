@@ -1,0 +1,140 @@
+{
+  "name": "Player",
+  "gender": 0,
+  "level": 1,
+  "str": 4,
+  "agi": 4,
+  "int": 4,
+  "cha": 4,
+  "skills": {
+    "trade": 0,
+    "leadership": 0,
+    "prisoner_management": 0,
+    "persuasion": 0,
+    "engineer": 0,
+    "first_aid": 0,
+    "surgery": 0,
+    "wound_treatment": 0,
+    "inventory_management": 0,
+    "spotting": 0,
+    "pathfinding": 0,
+    "tactics": 0,
+    "tracking": 0,
+    "trainer": 0,
+    "looting": 0,
+    "horse_archery": 0,
+    "riding": 0,
+    "athletics": 0,
+    "shield": 0,
+    "weapon_master": 0,
+    "power_draw": 0,
+    "power_throw": 0,
+    "power_strike": 0,
+    "ironflesh": 0
+  },
+  "proficiencies": {
+    "one_handed": 15,
+    "two_handed": 15,
+    "polearms": 15,
+    "archery": 15,
+    "crossbows": 15,
+    "throwing": 15
+  },
+  "gold": 15000,
+  "renown": 500,
+  "equipment": [
+    {
+      "slot": "head",
+      "id": 583,
+      "item_id": "itm_guard_helmet",
+      "name": "Guard Helmet",
+      "modifier": 0
+    },
+    {
+      "slot": "body",
+      "id": 391,
+      "item_id": "itm_coat_of_plates",
+      "name": "Coat of Plates",
+      "modifier": 0
+    },
+    {
+      "slot": "gloves",
+      "id": 179,
+      "item_id": "itm_mail_mittens",
+      "name": "Mail Mittens",
+      "modifier": 0
+    },
+    {
+      "slot": "foot",
+      "id": 202,
+      "item_id": "itm_splinted_greaves_spurs",
+      "name": "Splinted Greaves",
+      "modifier": 0
+    },
+    {
+      "slot": "horse",
+      "id": 148,
+      "item_id": "itm_warhorse",
+      "name": "Warhorse",
+      "modifier": 0
+    },
+    {
+      "slot": "item_0",
+      "id": 624,
+      "item_id": "itm_bastard_sword_b",
+      "name": "Bastard Sword",
+      "modifier": 0
+    },
+    {
+      "slot": "item_1",
+      "id": 724,
+      "item_id": "itm_heavy_lance",
+      "name": "Heavy Lance",
+      "modifier": 0
+    },
+    {
+      "slot": "item_2",
+      "id": 732,
+      "item_id": "itm_nordic_shield",
+      "name": "Nordic Shield",
+      "modifier": 0
+    },
+    {
+      "slot": "item_3",
+      "id": 787,
+      "item_id": "itm_short_bow",
+      "name": "Short Bow",
+      "modifier": 0
+    }
+  ],
+  "inventory": [
+    {
+      "id": 163,
+      "item_id": "itm_arrows",
+      "name": "Arrows",
+      "modifier": 0,
+      "count": 2
+    },
+    {
+      "id": 625,
+      "item_id": "itm_sword_medieval_a",
+      "name": "Medieval Sword",
+      "modifier": 0,
+      "count": 1
+    }
+  ],
+  "party": [
+    [
+      55,
+      10
+    ],
+    [
+      50,
+      20
+    ],
+    [
+      48,
+      30
+    ]
+  ]
+}

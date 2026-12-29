@@ -1,0 +1,65 @@
+diff --git a/ID_strings.py b/ID_strings.py
+index 7c504b3..a111cd1 100644
+--- a/ID_strings.py
++++ b/ID_strings.py
+@@ -4176,3 +4176,60 @@ str_dplmc_chancellor_face_key_sar = 4174
+ str_dplmc_chamberlain_face_key = 4175
+ str_dplmc_constable_face_key = 4176
+ str_dplmc_chancellor_face_key = 4177
++str_rp_log_init = 4178
++str_rp_log_already_spawned = 4179
++str_rp_log_spawned = 4180
++str_rp_log_cleanup = 4181
++str_rp_log_added = 4182
++str_rp_log_removed = 4183
++str_rp_log_cleared = 4184
++str_rp_log_set_troop = 4185
++str_rp_log_position = 4186
++str_rp_log_moving = 4187
++str_rp_log_follow = 4188
++str_rp_log_stop = 4189
++str_rp_log_teleport = 4190
++str_rp_log_no_location = 4191
++str_rp_log_controller_connected = 4192
++str_rp_log_poll_off = 4193
++str_rp_log_poll_on = 4194
++str_rp_name_remote = 4195
++str_rp_name_remote_b = 4196
++str_rp_name_local_a = 4197
++str_rp_name_local_b = 4198
++str_rp_log_spawned_other = 4199
++str_rp_log_other_seen = 4200
++str_rp_log_test_buffs = 4201
++str_rp_tag_player = 4202
++str_rp_name_player_s1 = 4203
++str_rp_name_town_s1 = 4204
++str_rp_name_castle_s1 = 4205
++str_rp_name_village_s1 = 4206
++str_rp_name_npc_s1 = 4207
++str_rp_poll_url = 4208
++str_rp_poll_url_short = 4209
++str_rp_poll_url_loopback = 4210
++str_rp_poll_url_lan80 = 4211
++str_rp_poll_url_lan8080 = 4212
++str_rp_poll_url_lan27100 = 4213
++str_rp_lord_url = 4214
++str_rp_duel_url = 4215
++str_rp_duel_url_short = 4216
++str_rp_duel_url_loopback = 4217
++str_rp_duel_url_lan80 = 4218
++str_rp_duel_url_lan8080 = 4219
++str_rp_log_fight_sent = 4220
++str_rp_log_fight_accept = 4221
++str_rp_log_fight_ready = 4222
++str_rp_log_fight_decline = 4223
++str_rp_log_battle_connect = 4224
++str_rp_challenger_a = 4225
++str_rp_challenger_b = 4226
++str_rp_log_polling = 4227
++str_rp_log_reply_ok = 4228
++str_rp_log_ack = 4229
++str_rp_slot_a = 4230
++str_rp_slot_b = 4231
++str_rp_log_spawned_b = 4232
++
++

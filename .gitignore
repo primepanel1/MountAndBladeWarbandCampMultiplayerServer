@@ -1,0 +1,74 @@
+# Allow-list by file type: only our source gets in. Game files, WSE2, the
+# Workshop mod, builds, saves, logs and personal settings stay out.
+*
+!*/
+!*.py
+!*.lua
+!*.bat
+!*.md
+!/.gitignore
+!/.gitattributes
+!/requirements.txt
+!/patches/litdum_src/*.patch
+!/tools/decompcli/*
+!/.github/**
+
+# Data files that are part of the source
+!/CampaignMP_PausePoC/character.json
+!/CampaignMP_PausePoC/PAUSE_POC.txt
+!/CampaignMP_Phase7/Native.txt
+!/CampaignMP_Phase7/PHASE7.txt
+!/CampaignMP_Phase8/Native.txt
+!/CampaignMP_Phase8/PHASE8.txt
+!/CampaignMP_Phase10/LocationMP.txt
+!/CampaignMP_Phase10/PHASE10.txt
+!/CampaignMP_Phase10/location_registry.json
+!/CampaignMP_Phase10/spawn_profiles.json
+!/CampaignMP_Phase11/PHASE11.txt
+!/CampaignMP_Phase11/location_manager_config.json
+!/CampaignMP_Phase_Lityum/LITYUM.txt
+!/CampaignMP_Phase_Lityum/LitdumBattle.txt
+!/CampaignMP_Phase_Lityum/ui_text/**
+!/CampaignMP_WSE2_PoC/Native.txt
+!/LAUNCHER_PRIME/*-ascii.txt
+!/LAUNCHER_PRIME/bacground-1.jpeg
+!/LAUNCHER_PRIME/bacground-2.jpeg
+!/LAUNCHER_PRIME/background-4.jpeg
+!/LAUNCHER_PRIME/launcher_logo.png
+!/LAUNCHER_PRIME/launcher.ico
+!/LAUNCHER_PRIME/launcher.ico.gen
+!/LAUNCHER_PRIME/Mount_&_Blade_Warband_logo.png
+!/LAUNCHER_PRIME/profile/layout_uv.json
+!/wse2_native/out/lua51.dll
+
+# Never, whatever the type
+__pycache__/
+/_*/
+**/runtime/
+**/runtime_b/
+/CampaignMP_WSE2_PoC/wse2_dist/
+/CampaignMP_WSE2_PoC/_download/
+/CampaignMP_Phase5/
+**/Module_system */
+**/Module_data */
+/CampaignMP_Phase_Lityum/decomp_tool/
+/CampaignMP_Phase_Lityum/decomp_cli/bin/
+/CampaignMP_Phase_Lityum/decomp_cli/obj/
+/CampaignMP_Phase_Lityum/diplomacy_plus/
+/CampaignMP_Phase_Lityum/module_compiled/
+/CampaignMP_Phase_Lityum/root/
+/CampaignMP_Phase_Lityum/to_port_from_native/
+/LAUNCHER_PRIME/_*/
+/LAUNCHER_PRIME/save/
+/wse2_native/out/jit/
+
+# litdum_src: only the files we wrote; the rest is made by tools/setup_dev.py
+/CampaignMP_Phase_Lityum/litdum_src/*
+!/CampaignMP_Phase_Lityum/litdum_src/header_rp_slots.py
+!/CampaignMP_Phase_Lityum/litdum_src/module_litdum_map_rules.py
+!/CampaignMP_Phase_Lityum/litdum_src/module_pause_poc.py
+!/CampaignMP_Phase_Lityum/litdum_src/module_remote_player.py
+!/CampaignMP_Phase_Lityum/litdum_src/module_rp_quiet.py
+!/CampaignMP_Phase_Lityum/litdum_src/module_variables.py
+!/CampaignMP_Phase_Lityum/decomp_cli/Program.cs
+!/CampaignMP_Phase_Lityum/decomp_cli/DecompCli.csproj

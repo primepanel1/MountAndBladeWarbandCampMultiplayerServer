@@ -1,0 +1,10 @@
+diff --git a/ID_party_templates.py b/ID_party_templates.py
+index 5695c0b..200a901 100644
+--- a/ID_party_templates.py
++++ b/ID_party_templates.py
+@@ -83,3 +83,5 @@ pt_leaded_looters = 81
+ pt_dplmc_spouse = 82
+ pt_dplmc_gift_caravan = 83
+ pt_dplmc_recruiter = 84
++pt_remote_player = 85
++pt_rp_battle_marker = 86

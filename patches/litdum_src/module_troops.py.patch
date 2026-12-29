@@ -1,0 +1,14 @@
+diff --git a/module_troops.py b/module_troops.py
+index 369c2c9..e903000 100644
+--- a/module_troops.py
++++ b/module_troops.py
+@@ -3376,6 +3376,9 @@ troops = [
+   ["pirate", "Pirate", "Pirates", tf_guarantee_boots|tf_guarantee_armor|tf_guarantee_shield|tf_guarantee_ranged, 0, 0, fac_outlaws,
+   [itm_sword_medieval_c,itm_mace_4,itm_nordic_shield,itm_wooden_shield,itm_wooden_shield,itm_wooden_shield,itm_raider_hauberk,itm_raider_hauberk2,itm_raider_hauberk3,itm_nasal_helmet,itm_mercenary_helmet2,itm_mercenary_helmet,itm_short_bow,itm_long_bow,itm_arrows,itm_nomad_boots,itm_leather_boots],
+   strength(7)|agility(5)|intellect(4)|charisma(4)|level(16), wp(100), knows_riding_1|knows_athletics_2|knows_power_draw_3|knows_power_throw_2|knows_power_strike_2|knows_ironflesh_2,0x0000000400000001124000000020000000000000001c00800000000000000000, 0x0000000fff0052064deeffffffffffff00000000001efff90000000000000000],
++  ["remote_player", "Remote Player", "Remote Players", tf_mounted|tf_guarantee_boots|tf_guarantee_armor|tf_guarantee_gloves|tf_guarantee_helmet|tf_guarantee_horse|tf_guarantee_shield, 0, 0, fac_commoners,
++  [itm_heavy_lance,itm_sword_medieval_d_long,itm_tab_shield_heater_cav_b,itm_coat_of_plates_red,itm_mail_boots,itm_great_helmet,itm_charger,itm_gauntlets],
++  def_attrib|level(28), wp_one_handed(150)|wp_two_handed(130)|wp_polearm(130)|wp_archery(75)|wp_crossbow(75)|wp_throwing(75), knows_common|knows_riding_5|knows_shield_5|knows_ironflesh_5|knows_power_strike_5, 0x0000000800000001124000000020000000000000001c00800000000000000000, 0x0000000bff0052064deeffffffffffff00000000001efff90000000000000000],
+ ]
+ upgrade2(troops,"farmer","watchman","mercenary_skirmisher")
+ upgrade2(troops,"farmer_vae","watchman","mercenary_skirmisher")

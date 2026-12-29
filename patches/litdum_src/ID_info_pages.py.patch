@@ -1,0 +1,10 @@
+diff --git a/ID_info_pages.py b/ID_info_pages.py
+index 05be49e..962063c 100644
+--- a/ID_info_pages.py
++++ b/ID_info_pages.py
+@@ -7,3 +7,5 @@ ip_courtship = 5
+ ip_politics = 6
+ ip_character_backgrounds = 7
+ ip_military_campaigns = 8
++
++

@@ -1,0 +1,30 @@
+set_pass_admin pocadmin
+set_server_name Phase8_Native_Battle
+set_welcome_message Phase 8 Native Battle army prototype
+set_mission multiplayer_bt
+set_max_players 8 8
+set_num_bots_voteable 0
+set_map random_multi_plain_medium
+add_map random_multi_plain_medium
+add_factions fac_kingdom_1 fac_kingdom_2
+set_randomize_factions 0
+set_upload_limit 10000000
+set_port 7248
+set_add_to_game_servers_list 0
+set_combat_speed 2
+set_friendly_fire 1
+set_melee_friendly_fire 1
+set_friendly_fire_damage_self_ratio 30
+set_friendly_fire_damage_friend_ratio 30
+set_ghost_mode 0
+set_control_block_dir 0
+set_respawn_period 60
+set_round_max_seconds 300
+set_game_max_minutes 30
+set_point_gold_multiplier 0
+set_starting_gold 100000
+set_combat_gold_bonus 0
+set_round_gold_bonus 0
+set_player_respawn_as_bot 0
+set_force_default_armor 0
+start

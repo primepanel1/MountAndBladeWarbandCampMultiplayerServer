@@ -1,0 +1,93 @@
+# PausePoC — auto Camp/Wait at 1x (single Warband)
+
+Phase 4/5/6/7 working trees were not modified except a new
+`runtime/Modules/PausePoCWait` copy under Phase 7 runtime at launch
+(RemotePlayerPhase7A/B are not overwritten). Backups were not touched.
+
+## Research (do not skip)
+
+Vanilla Camp → "Wait here for some time." is:
+
+```
+(rest_for_hours_interactive, 24 * 365, 5, 1)
+```
+
+header_operations.py:
+
+```
+rest_for_hours             = 1030  # hours, [time_speed], [remain_attackable]
+rest_for_hours_interactive = 1031  # same; player click cancels wait
+```
+
+Native always uses **time_speed 5** for camp wait (5x). Cheat year-wait uses 20.
+Captive rest uses **time_speed 0** — that is not documented as 1x, so this PoC
+does not use 0.
+
+Stop wait (vanilla, on map click via `$g_camp_mode` + `map_free`):
+
+```
+(rest_for_hours, 0, 0, 0)
+```
+
+WSE2:
+
+- `get_campaign_time` / `set_campaign_time` jump the clock; they do not set speed.
+- `agent_set_time_speed_multiplier` is mission agents only.
+- `mission_set_time_speed` is cheat mission only.
+- No opcode sets global campaign map speed outside `rest_for_hours` `time_speed`.
+
+So 1x is only a claim we can test: pass `time_speed=1` instead of 5.
+If the engine still accelerates, or unfocus still shows Pause, **stop** —
+do not hook IAT/WndProc.
+
+During interactive rest, `map_free` is false, so the world keeps simulating
+instead of the idle-map pause. HTTP poll in this module uses a 0-interval
+trigger **without** `map_free` on the poll ticker, so GET should continue
+while waiting.
+
+## Character (no in-game wizard)
+
+Edit/save in our PySide6 launcher (Warband `character_window` parchment;
+content is placed around the blue/green/red flourishes), then start WSE2:
+
+```
+cd CampaignMP_PausePoC
+py -3 build_pause_poc.py
+py -3 char_launcher.py
+```
+
+Saved sheet: `character.json`. On Play it writes `lua/character.txt`.
+In the WSE2 main menu click **Start Game once**. Gender / background /
+stats-Done screens are skipped; the party lands near Praven with that sheet.
+`change_screen_return` after skip was landing on the character view; skip
+now uses `change_screen_map`.
+
+Phase 7 A/B are not overwritten. Copy is only `Modules/PausePoCWait`.
+
+## Build / run (one client)
+
+```
+cd CampaignMP_PausePoC
+py -3 build_pause_poc.py
+py -3 start_pause_poc.py
+```
+
+Use a **new campaign** on module **Pause PoC Wait**. Optional: Phase 7
+controller for poll cyan.
+
+## Pass / fail
+
+Pass:
+
+- Stand still ~1 frame → cyan `PausePoC: wait 1x` and camp icon.
+- Unfocus the window → no Pause overlay; `PausePoC hour=` keeps incrementing.
+- Click the map → `PausePoC: moving, wait off.` and the party walks (wait must not restart until the party has moved).
+- Stop again → wait 1x returns.
+- hour= ticks much slower than vanilla 5x Wait Here (not 2x/5x feel).
+
+Fail (report, do not force):
+
+- Pause overlay still appears on unfocus while waiting.
+- hour= jumps at camp-wait 5x even with time_speed 1.
+- Click-to-move cannot cancel wait, or wait immediately re-starts and eats the click.
+- Poll GET stops (only the map_free poll path was running).

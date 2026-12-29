@@ -1,0 +1,38 @@
+# Native Diplomacy slot names used by module_remote_player.py.
+# Litdum decompile uses numeric slots only; do not dump Native constants.py here.
+
+slot_party_type = 0
+spt_castle = 2
+spt_town = 3
+spt_village = 4
+spt_remote_player = 19
+spt_kingdom_hero_party = 13
+slot_party_name_tagged = 400
+# 0 not looked at, 1 part of the shared world (owner's party or its stand-in here),
+# 3 private to this client (made in a dialog or menu: quest parties)
+slot_party_rp_rep = 401
+slot_troop_occupation = 2
+slot_troop_renown = 7
+slot_troop_leaded_party = 10
+cb_noble = 1
+slto_kingdom_hero = 2
+active_npcs_begin = "trp_npc1"
+active_npcs_end = "trp_knight_1_1_wife"
+rp_cmd_none = 0
+rp_cmd_spawn = 1
+rp_cmd_set_position = 2
+rp_cmd_move_to_party = 3
+rp_cmd_add_troop = 4
+rp_cmd_remove_troop = 5
+rp_cmd_clear_troops = 6
+rp_cmd_follow_player = 7
+rp_cmd_stop = 8
+rp_cmd_set_troop = 9
+rp_cmd_move_to_nearest_town = 10
+rp_cmd_move_to_nearest_castle = 11
+rp_cmd_move_to_nearest_village = 12
+rp_cmd_teleport_to_player = 13
+rp_cmd_apply_name_tags = 14
+rp_cmd_apply_remote = 15
+rp_cmd_fight_invite = 16
+rp_cmd_fight_ready = 17

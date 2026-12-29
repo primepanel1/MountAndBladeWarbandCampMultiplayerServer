@@ -1,0 +1,47 @@
+diff --git a/module_simple_triggers.py b/module_simple_triggers.py
+index 43caf42..2d05643 100644
+--- a/module_simple_triggers.py
++++ b/module_simple_triggers.py
+@@ -14,6 +14,14 @@ from header_troops import *
+ from header_music import *
+ 
+ from module_constants import *
++from module_pause_poc import pause_poc_simple_triggers
++from module_remote_player import remote_player_simple_triggers
++from module_litdum_map_rules import (
++    litdum_always_day_simple_triggers,
++    litdum_pending_place_simple_triggers,
++    litdum_map_coords_simple_triggers,
++    litdum_speed_calibrate_simple_triggers,
++)
+ 
+ ####################################################################################################################
+ # Simple triggers are the alternative to old style triggers. They do not preserve state, and thus simpler to maintain.
+@@ -146,6 +154,10 @@ simple_triggers = [
+         (ge, "$g_camp_mode", 1),
+         (assign, "$g_camp_mode", 0),
+         (assign, "$g_infinite_camping", 0),
++        (assign, "$g_pause_poc_waiting", 0),
++        (assign, "$g_pause_poc_still", 0),
++        (assign, "$g_pause_poc_armed", 0),
++        (assign, "$g_pause_poc_grace", 24),
+         (party_get_current_terrain, ":var7", "p_main_party"),
+         (try_begin),
+           (this_or_next|eq, ":var7", 8),
+@@ -5804,4 +5816,14 @@ simple_triggers = [
+     (call_script, "script_quest_check_active_tournaments"),
+   ]),
+ 
+-]
+\ No newline at end of file
++]
++simple_triggers.extend(pause_poc_simple_triggers)
++simple_triggers.extend(remote_player_simple_triggers)
++simple_triggers.extend(litdum_pending_place_simple_triggers)
++simple_triggers.extend(litdum_always_day_simple_triggers)
++simple_triggers.extend(litdum_map_coords_simple_triggers)
++simple_triggers.extend(litdum_speed_calibrate_simple_triggers)
++
++import module_rp_quiet
++module_rp_quiet.apply_simple_triggers(simple_triggers)
++print("[rp] world simple triggers gated on followers: %d -> %s" % (len(module_rp_quiet.world_gated), ", ".join(module_rp_quiet.world_gated)))

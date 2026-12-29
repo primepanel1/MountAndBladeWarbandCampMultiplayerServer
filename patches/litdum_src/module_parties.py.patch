@@ -1,0 +1,62 @@
+diff --git a/module_parties.py b/module_parties.py
+index f9676a1..bc210ab 100644
+--- a/module_parties.py
++++ b/module_parties.py
+@@ -40,9 +40,9 @@ pf_village = pf_is_static|pf_always_visible|pf_hide_defenders|pf_label_small
+ #sample_party = [(trp_swadian_knight,1,0), (trp_swadian_peasant,10,0), (trp_swadian_crossbowman,1,0), (trp_swadian_man_at_arms, 1, 0), (trp_swadian_footman, 1, 0), (trp_swadian_militia,1,0)]
+ 
+ parties = [
+- ("main_party", "Main Party", pf_limit_members, no_menu, pt_none, fac_player_faction, 0, ai_bhvr_hold, 0, (17, 52.5), [(trp_trp_player, 1, 0)]),
++ ("main_party", "Main Party", pf_limit_members, no_menu, pt_none, fac_player_faction, 0, ai_bhvr_hold, 0, (17, 52.5), [(trp_player, 1, 0)]),
+  ("temp_party", "{!}temp party", pf_disabled, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), []),
+- ("camp_bandits", "{!}camp bandits", pf_disabled, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (1, 1), [(trp_trp_temp_troop, 3, 0)]),
++ ("camp_bandits", "{!}camp bandits", pf_disabled, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (1, 1), [(trp_temp_troop, 3, 0)]),
+  ("temp_party_2", "{!}temp party 2", pf_disabled, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), []),
+  ("temp_casualties", "{!}casualties", pf_disabled, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (1, 1), []),
+  ("temp_casualties_2", "{!}casualties", pf_disabled, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (1, 1), []),
+@@ -61,7 +61,7 @@ parties = [
+  ("total_enemy_casualties", "{!} ", pf_disabled, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (1, 1), []),
+  ("routed_enemies", "{!}routed enemies", pf_disabled, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (1, 1), []),
+  ("freelancer_party_backup", "{!} ", pf_disabled, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (1, 1), []),
+- ("zendar", "Zendar", icon_town|pf_village|pf_disabled, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (18, 60), []),
++ ("zendar", "Zendar", icon_town|pf_village, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (18, 60), []),
+  ("town_1", "Sargoth", icon_town_c|pf_town, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (-17.6, 79.7), [], 170),
+  ("town_2", "Tihr", icon_town_c|pf_town, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (-53.5, 78.4), [], 120),
+  ("town_3", "Veluca", icon_town|pf_town, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (-57.4, -44.5), [], 80),
+@@ -274,21 +274,21 @@ parties = [
+  ("port_5", "{!}port", pf_disabled|pf_is_static|pf_no_label, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (64.8, 118.2), []),
+  ("port_6", "{!}port", pf_disabled|pf_is_static|pf_no_label, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (-136.23, -49.34), []),
+  ("port_7", "{!}port", pf_disabled|pf_is_static|pf_no_label, no_menu, pt_none, fac_neutral, 0, ai_bhvr_hold, 0, (7.89, -108.17), []),
+- ("looter_spawn_point", "{!}looter sp", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (26, 77), [(trp_trp_looter, 15, 0)]),
+- ("steppe_bandit_spawn_point", "the steppes", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (125, 9), [(trp_trp_looter, 15, 0)]),
+- ("taiga_bandit_spawn_point", "the tundra", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (78, 84), [(trp_trp_looter, 15, 0)]),
+- ("forest_bandit_spawn_point", "the forests", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-35, 18), [(trp_trp_looter, 15, 0)]),
+- ("mountain_bandit_spawn_point", "the highlands", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-90, -26.8), [(trp_trp_looter, 15, 0)]),
+- ("sea_raider_spawn_point_1", "the coast", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (48.5, 110), [(trp_trp_looter, 15, 0)]),
+- ("sea_raider_spawn_point_2", "the coast", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-42, 76.7), [(trp_trp_looter, 15, 0)]),
+- ("desert_bandit_spawn_point", "the deserts", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (110, -100), [(trp_trp_looter, 15, 0)]),
++ ("looter_spawn_point", "{!}looter sp", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (26, 77), [(trp_looter, 15, 0)]),
++ ("steppe_bandit_spawn_point", "the steppes", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (125, 9), [(trp_looter, 15, 0)]),
++ ("taiga_bandit_spawn_point", "the tundra", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (78, 84), [(trp_looter, 15, 0)]),
++ ("forest_bandit_spawn_point", "the forests", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-35, 18), [(trp_looter, 15, 0)]),
++ ("mountain_bandit_spawn_point", "the highlands", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-90, -26.8), [(trp_looter, 15, 0)]),
++ ("sea_raider_spawn_point_1", "the coast", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (48.5, 110), [(trp_looter, 15, 0)]),
++ ("sea_raider_spawn_point_2", "the coast", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-42, 76.7), [(trp_looter, 15, 0)]),
++ ("desert_bandit_spawn_point", "the deserts", pf_disabled|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (110, -100), [(trp_looter, 15, 0)]),
+  ("ship_raider_spawn_point_1", "the ocean", pf_disabled|pf_is_ship|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-61.54, 113.29), []),
+  ("ship_raideir_spawn_point_1", "the ocean", pf_disabled|pf_is_ship|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (-126.64, 84.08), []),
+  ("ship_quest_troublesome_pirates_target_point", "the ocean", pf_disabled|pf_is_ship|pf_is_static, no_menu, pt_none, fac_outlaws, 0, ai_bhvr_hold, 0, (0, 0), []),
+- ("spawn_points_end", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_trp_looter, 15, 0)]),
+- ("reserved_1", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_trp_looter, 15, 0)]),
+- ("reserved_2", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_trp_looter, 15, 0)]),
+- ("reserved_3", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_trp_looter, 15, 0)]),
+- ("reserved_4", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_trp_looter, 15, 0)]),
+- ("reserved_5", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_trp_looter, 15, 0)]),
++ ("spawn_points_end", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_looter, 15, 0)]),
++ ("reserved_1", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_looter, 15, 0)]),
++ ("reserved_2", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_looter, 15, 0)]),
++ ("reserved_3", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_looter, 15, 0)]),
++ ("reserved_4", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_looter, 15, 0)]),
++ ("reserved_5", "{!}last spawn point", pf_disabled|pf_is_static, no_menu, pt_none, fac_commoners, 0, ai_bhvr_hold, 0, (0, 0), [(trp_looter, 15, 0)]),
+ ]
+\ No newline at end of file

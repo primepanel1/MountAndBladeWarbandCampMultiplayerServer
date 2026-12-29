@@ -1,0 +1,13 @@
+diff --git a/module_party_templates.py b/module_party_templates.py
+index 1ca2012..9c1755a 100644
+--- a/module_party_templates.py
++++ b/module_party_templates.py
+@@ -116,4 +116,6 @@ party_templates = [
+   ("dplmc_spouse", "Your_Spouse", icon_woman|pf_show_faction|pf_civilian, 0, fac_neutral, merchant_personality, []),
+   ("dplmc_gift_caravan", "Your_Caravan", icon_mule|carries_goods(25)|pf_show_faction, 0, fac_commoners, escorted_merchant_personality, [(trp_caravan_master, 1, 1),(trp_caravan_guard, 5, 25)]),
+   ("dplmc_recruiter", "Recruiter", icon_gray_knight|pf_show_faction, 0, fac_neutral, merchant_personality, [(trp_dplmc_recruiter, 1, 1)]),
+-]
+\ No newline at end of file
++  ("remote_player", "(Player) RemotePlayer", icon_player_horseman|pf_always_visible|pf_show_faction|pf_dont_attack_civilians|pf_label_medium, 0, fac_remote_player, merchant_personality, [(trp_remote_player, 1, 1), (trp_swadian_knight, 5, 5)]),
++  ("rp_battle_marker", "Battle", icon_gray_knight|pf_always_visible|pf_label_medium, 0, fac_rp_battle, soldier_personality, [(trp_swadian_footman, 1, 1)]),
++]

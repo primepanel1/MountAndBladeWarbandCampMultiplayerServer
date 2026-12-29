@@ -1,0 +1,10 @@
+diff --git a/header_parties.py b/header_parties.py
+index f1b658c..c62d8d2 100644
+--- a/header_parties.py
++++ b/header_parties.py
+@@ -108,3 +108,5 @@ escorted_merchant_personality = aggressiveness_0 | courage_11
+ bandit_personality   = aggressiveness_3 | courage_8 | banditness
+ 
+ 
++
++from header_parties_addon import *

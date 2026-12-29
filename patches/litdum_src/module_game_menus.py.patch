@@ -1,0 +1,228 @@
+diff --git a/module_game_menus.py b/module_game_menus.py
+index c585106..0fb93c9 100644
+--- a/module_game_menus.py
++++ b/module_game_menus.py
+@@ -10,8 +10,12 @@ from header_items import *
+ from header_mission_templates import *
+ from header_music import *
+ from header_terrain_types import *
++from header_troops import *
+ 
+ from module_constants import *
++from module_pause_poc import pause_poc_menus
++from module_remote_player import remote_player_menus
++from module_rp_slot import rp_enabled
+ 
+ ####################################################################################################################
+ #  (menu-id, menu-flags, menu_text, mesh-name, [<operations>], [<options>]),
+@@ -43,15 +47,19 @@ from module_constants import *
+ 
+ game_menus = [
+   ("start_game_0", menu_text_color(0xFF000000)|mnf_disable_all_keys,
+-    "Welcome, adventurer, to Diplomacy 4.litdum for Mount & Blade: Warband. Before beginning the game you must create your character. Remember that in the traditional medieval society depicted in the game, war and politics are usually dominated by male members of the nobility. That does not however mean that you should not choose to play a female character, or one who is not of noble birth. Male nobles may have a somewhat easier start, but women and commoners can attain all of the same goals -- and in fact may have a much more interesting if more challenging early game.",
++    "Welcome, adventurer, to War of Realms for Mount & Blade: Warband. Before beginning the game you must create your character. Remember that in the traditional medieval society depicted in the game, war and politics are usually dominated by male members of the nobility. That does not however mean that you should not choose to play a female character, or one who is not of noble birth. Male nobles may have a somewhat easier start, but women and commoners can attain all of the same goals -- and in fact may have a much more interesting if more challenging early game.",
+     "none",
+-    [],
++    [
++      (call_script, "script_litdum_skip_to_map"),
++      (change_screen_map),
++    ],
+     [
+       ("continue",
+       [],
+       "Continue...",
+       [
+-        (jump_to_menu, "mnu_start_game_recruitment_type"),
++        (call_script, "script_litdum_skip_to_map"),
++        (change_screen_map),
+       ]
+       ),
+ 
+@@ -68,7 +76,13 @@ game_menus = [
+   ("start_phase_2", mnf_disable_all_keys,
+     "You hear about Calradia, a land torn between rival kingdoms battling each other for supremacy, a haven for knights and mercenaries,  cutthroats and adventurers, all willing to risk their lives in pursuit of fortune, power, or glory... In this land which holds great dangers and even greater opportunities, you believe you may leave your past behind and start a new life. You feel that finally, you hold the key of your destiny in your hands, free to choose as you will, and that whatever course you take, great adventures will await you. Drawn by the stories you hear about Calradia and its kingdoms, you...",
+     "none",
+-    [],
++    [
++      # Skip already landed on map; ironman must not trap us in startup again.
++      (try_begin),
++        (eq, "$g_killed_first_bandit", 1),
++        (change_screen_map),
++      (try_end),
++    ],
+     [
+       ("town_1",
+       [
+@@ -2349,12 +2363,12 @@ game_menus = [
+       ("dplmc_nobility_relations",
+       [
+         (str_store_string, s26, "@preferences"),
+-        (str_store_string, s27, "@{!}Diplomacy 4.litdum {s26}"),
++        (str_store_string, s27, "@{!}War of Realms {s26}"),
+       ],
+       "{!}{s27}.",
+       [
+         (str_store_string, s26, "@preferences"),
+-        (str_store_string, s27, "@{!}Diplomacy 4.litdum {s26}"),
++        (str_store_string, s27, "@{!}War of Realms {s26}"),
+         (start_presentation, "prsnt_litdum_preferences"),
+       ]
+       ),
+@@ -2449,6 +2463,39 @@ game_menus = [
+       ]
+       ),
+ 
++      ("camp_attack_player",
++      [
++        (gt, "$g_rp_other_party", 0),
++        (party_is_active, "$g_rp_other_party"),
++        (store_distance_to_party_from_party, ":rp_atk_d", "p_main_party", "$g_rp_other_party"),
++        (lt, ":rp_atk_d", 8),
++      ],
++      "Attack Player",
++      [
++        (assign, "$g_rp_duel_action", 1),
++        (assign, "$g_rp_need_duel_upload", 1),
++        (assign, "$g_rp_fight_ui", 0),
++        (assign, "$g_rp_lua_armed", 0),
++        # Same as encounter Challenge: send duel GET before menu jump.
++        # Wait menu freezes simple triggers, so a queued-only upload never fires
++        # and B never receives FIGHT_INVITE.
++        (call_script, "script_remote_player_poll_duel"),
++        (display_log_message, "str_rp_log_fight_sent", 0xFF66FFCC),
++        # Stay on map so both clients keep polling (wait menu freezes triggers).
++        (change_screen_return),
++      ]
++      ),
++
++      ("camp_remote_player",
++      [
++        (eq, rp_enabled, 1),
++      ],
++      "Remote Player (prototype)...",
++      [
++        (jump_to_menu, "mnu_remote_player_debug"),
++      ]
++      ),
++
+       ("resume_travelling",
+       [],
+       "Resume_travelling.",
+@@ -6244,71 +6291,51 @@ game_menus = [
+     ],
+   ),
+ 
+-  ("zendar", mnf_auto_enter,
+-    "You enter the town of Zendar.",
++  ("zendar", mnf_enable_hot_keys|mnf_scale_picture,
++    "You have arrived at Zendar.^There is no keep here. Choose a place to enter (online), or leave.",
+     "none",
+     [
+       (reset_price_rates, 0),
+       (set_price_rate_for_item, "itm_tools", 70),
+       (set_price_rate_for_item, "itm_salt", 140),
++      (set_background_mesh, "mesh_pic_town1"),
+     ],
+     [
+-      ("zendar_enter",
++      ("zendar_center",
+       [],
+-      "_",
++      "Enter the town center.",
+       [
+-        (set_jump_mission, "mt_town_default"),
+-        (jump_to_scene, "scn_zendar_center"),
+-        (change_screen_mission),
+-      ]
+-,
+-      "Door_to_the_town_center."
+-      ),
++        (call_script, "script_location_mp_enter_scene", "scn_zendar_center"),
++      ]),
+ 
+       ("zendar_tavern",
+       [],
+-      "_",
++      "Visit the tavern (The Happy Boar).",
+       [
+-        (set_jump_mission, "mt_town_default"),
+-        (jump_to_scene, "scn_the_happy_boar"),
+-        (change_screen_mission),
+-      ]
+-,
+-      "Door_to_the_tavern."
+-      ),
++        (call_script, "script_location_mp_enter_scene", "scn_the_happy_boar"),
++      ]),
+ 
+       ("zendar_merchant",
+       [],
+-      "_",
++      "Visit the merchant.",
+       [
+-        (set_jump_mission, "mt_town_default"),
+-        (jump_to_scene, "scn_zendar_merchant"),
+-        (change_screen_mission),
+-      ]
+-,
+-      "Door_to_the_merchant."
+-      ),
++        (call_script, "script_location_mp_enter_scene", "scn_zendar_merchant"),
++      ]),
+ 
+       ("zendar_arena",
+       [],
+-      "_",
++      "Visit the arena.",
+       [
+-        (set_jump_mission, "mt_town_default"),
+-        (jump_to_scene, "scn_zendar_arena"),
+-        (change_screen_mission),
+-      ]
+-,
+-      "Door_to_the_arena."
+-      ),
++        (call_script, "script_location_mp_enter_scene", "scn_zendar_arena"),
++      ]),
+ 
+-      ("town_1_leave",
++      ("zendar_leave",
+       [],
+-      "_",
++      "Leave.",
+       [
+         (leave_encounter),
+         (change_screen_return),
+-      ]
+-      ),
++      ]),
+     ],
+   ),
+ 
+@@ -15047,6 +15074,14 @@ game_menus = [
+       ]
+       ),
+ 
++      ("tf_hire_soldiers",
++      [],
++      "Hire soldiers.",
++      [
++        (jump_to_menu, "mnu_training_ground_hire"),
++      ]
++      ),
++
+       ("go_to_track",
+       [
+         (eq, "$cheat_mode", 1),
+@@ -21631,4 +21666,9 @@ game_menus = [
+     ],
+   ),
+ 
+-]
+\ No newline at end of file
++]
++game_menus.extend(pause_poc_menus)
++game_menus.extend(remote_player_menus)
++
++import module_rp_quiet
++print("[rp] PvE menu options patched: %d" % module_rp_quiet.apply_game_menus(game_menus))

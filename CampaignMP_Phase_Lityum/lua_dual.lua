@@ -1,0 +1,4063 @@
+-- LitdumSrcA/B campaign lua: skip wizard + arm after Accept.
+-- Do not call connect, start_presentation, change_screen_quit, or sleep.
+-- Battle is LitdumBattle (not Native Phase 8). Seed uses Litdum troop IDs.
+
+local menu_signaled = false
+local menu_frames = 0
+local FLAG_FILE = "poc_status.txt"
+local ARMED_FILE = "poc_armed.txt"
+local STACK_FILE = "party_stacks.txt"
+local TERRAIN_FILE = "terrain.txt"
+local SEED_FILE = "test_seed.txt"
+local SEEDED_FILE = "test_seeded.txt"
+local APPLY_FILE = "apply_casualties.txt"
+local CHAR_FILE = "character.txt"
+local armed = false
+local dump_n = 0
+local apply_done = false
+local link_err_logged = false
+
+local function want_launcher()
+  local f = io.open("quit_to_launcher.txt", "r")
+  if not f then
+    return false
+  end
+  f:close()
+  return true
+end
+
+function poc_quit_to_launcher()
+  pcall(function()
+    local f = io.open("quit_to_launcher.txt", "w")
+    if f then
+      f:write("1\n")
+      f:close()
+    end
+  end)
+  pcall(function()
+    if os and os.exit then
+      os.exit(0)
+    end
+  end)
+end
+
+function poc_connect()
+  if want_launcher() then
+    pcall(function()
+      if os and os.exit then
+        os.exit(0)
+      end
+    end)
+    return
+  end
+  pcall(function()
+    if type(location_update_presence) == "function" then
+      location_update_presence()
+    end
+  end)
+  if menu_signaled then
+    return
+  end
+  menu_frames = menu_frames + 1
+  if menu_frames < 20 then
+    return
+  end
+  menu_signaled = true
+  pcall(function()
+    local f = io.open("menu_ready.txt", "w")
+    if f then
+      f:write("1\n")
+      f:close()
+    end
+  end)
+end
+
+function poc_map_ready()
+end
+
+-- Start each game session with a small status log.
+local STATUS_MAX_BYTES = 262144
+pcall(function()
+  local f = io.open(FLAG_FILE, "r")
+  if not f then
+    return
+  end
+  local size = f:seek("end") or 0
+  f:close()
+  if size > STATUS_MAX_BYTES then
+    local w = io.open(FLAG_FILE, "w")
+    if w then
+      w:write("log reset (was " .. tostring(size) .. " bytes)\n")
+      w:close()
+    end
+  end
+end)
+
+local function status(msg)
+  local ok, f = pcall(io.open, FLAG_FILE, "a")
+  if ok and f then
+    local ts = "?"
+    pcall(function()
+      ts = os.date("%H:%M:%S")
+    end)
+    f:write(ts .. " " .. tostring(msg) .. "\n")
+    f:close()
+  end
+end
+
+local function lhs(name, ...)
+  local op = game.op and game.op[name]
+  if op then
+    local ok, result = pcall(op, ...)
+    if ok then
+      return result
+    end
+    return nil
+  end
+  local fn = game[name]
+  if not fn then
+    return nil
+  end
+  local ok, result = pcall(fn, 0, ...)
+  if ok then
+    return result
+  end
+  return nil
+end
+
+local function cf(name, arg)
+  local fn = game[name]
+  if not fn then
+    return false
+  end
+  local ok, did = pcall(fn, arg)
+  return ok and did and did ~= 0
+end
+
+local function write_armed(on)
+  local ok, f = pcall(io.open, ARMED_FILE, "w")
+  if ok and f then
+    f:write(on and "1\n" or "0\n")
+    f:close()
+  end
+end
+
+local function read_armed()
+  local ok, f = pcall(io.open, ARMED_FILE, "r")
+  if not ok or not f then
+    return false
+  end
+  local line = f:read("*l") or ""
+  f:close()
+  return line:match("1") ~= nil
+end
+
+local function is_dedicated()
+  local ok, v = pcall(function()
+    return game.multiplayer_is_dedicated_server()
+  end)
+  return ok and v
+end
+
+local function seed_side()
+  local ok, f = pcall(io.open, SEED_FILE, "r")
+  if not ok or not f then
+    return nil
+  end
+  local line = (f:read("*l") or ""):gsub("%s+", "")
+  f:close()
+  if line == "" or line == "0" then
+    return nil
+  end
+  return line
+end
+
+local function already_seeded()
+  local ok, f = pcall(io.open, SEEDED_FILE, "r")
+  if not ok or not f then
+    return false
+  end
+  f:close()
+  return true
+end
+
+local function regular_count()
+  local n = lhs("party_get_num_companion_stacks", 0) or 0
+  local total = 0
+  local i = 0
+  while i < n do
+    local tid = lhs("party_stack_get_troop_id", 0, i) or 0
+    local sz = lhs("party_stack_get_size", 0, i) or 0
+    if tid > 0 and sz > 0 and not cf("troop_is_hero", tid) then
+      total = total + sz
+    end
+    i = i + 1
+  end
+  return total
+end
+
+local function maybe_seed()
+  if already_seeded() then
+    return
+  end
+  local side = seed_side()
+  if not side then
+    return
+  end
+  local members = lhs("party_get_num_companions", 0)
+  if not members or members < 1 then
+    return
+  end
+  if regular_count() >= 5 then
+    local ok, f = pcall(io.open, SEEDED_FILE, "w")
+    if ok and f then
+      f:write("skip\n")
+      f:close()
+    end
+    return
+  end
+  -- Litdum IDs: knight/sergeant/footman vs vaegir knight/guard/footman
+  local jobs
+  if side == "b" or side == "1" then
+    jobs = { { 69, 10 }, { 67, 20 }, { 61, 30 } }
+  else
+    jobs = { { 55, 10 }, { 50, 20 }, { 48, 30 } }
+  end
+  for i = 1, #jobs do
+    pcall(function()
+      return game.party_add_members(0, jobs[i][1], jobs[i][2])
+    end)
+  end
+  local ok, f = pcall(io.open, SEEDED_FILE, "w")
+  if ok and f then
+    f:write("1\n")
+    f:close()
+  end
+  status("test army seeded side=" .. side)
+end
+
+local function dump_terrain()
+  local t = lhs("party_get_current_terrain", 0)
+  local ok, f = pcall(io.open, TERRAIN_FILE, "w")
+  if ok and f then
+    if t == nil then
+      f:write("terrain=\n")
+    else
+      f:write("terrain=" .. tostring(math.floor(t)) .. "\n")
+    end
+    f:close()
+  end
+  -- terrain.txt already holds the value; logging it here wrote poc_status.txt
+  -- several times a second (880 KB in 4 minutes in the 11.12.2026 test).
+  return t
+end
+
+local function dump_stacks()
+  maybe_seed()
+  local terrain = dump_terrain()
+  local n = lhs("party_get_num_companion_stacks", 0) or 0
+  local lines = {}
+  if terrain ~= nil then
+    lines[#lines + 1] = "terrain=" .. tostring(math.floor(terrain))
+  end
+  local i = 0
+  while i < n do
+    local tid = lhs("party_stack_get_troop_id", 0, i) or 0
+    -- Healthy soldiers only (12.12.2026): wounded ones sit the battle out,
+    -- as in Native; they were spawned too.
+    local sz = (lhs("party_stack_get_size", 0, i) or 0) - (lhs("party_stack_get_num_wounded", 0, i) or 0)
+    if tid > 0 and sz > 0 and not cf("troop_is_hero", tid) then
+      lines[#lines + 1] = "stack=" .. tostring(tid) .. "," .. tostring(sz)
+    end
+    i = i + 1
+  end
+  local ok, f = pcall(io.open, STACK_FILE, "w")
+  if ok and f then
+    f:write(table.concat(lines, "\n") .. "\n")
+    f:close()
+  end
+end
+
+local function apply_casualties()
+  if apply_done then
+    return
+  end
+  local ok, f = pcall(io.open, APPLY_FILE, "r")
+  if not ok or not f then
+    return
+  end
+  local removes = {}
+  for line in f:lines() do
+    line = line:gsub("%s+", "")
+    local tid, n = line:match("^remove=(%d+),(%d+)$")
+    if tid then
+      removes[#removes + 1] = { tonumber(tid), tonumber(n) }
+    end
+  end
+  f:close()
+  if #removes == 0 then
+    return
+  end
+  apply_done = true
+  for i = 1, #removes do
+    local tid, n = removes[i][1], removes[i][2]
+    if tid > 0 and n > 0 then
+      pcall(function()
+        return game.party_remove_members(0, tid, n)
+      end)
+      status("removed troop=" .. tid .. " n=" .. n)
+    end
+  end
+  pcall(os.remove, APPLY_FILE)
+end
+
+function poc_arm_connect()
+  if is_dedicated() then
+    return
+  end
+  armed = true
+  write_armed(true)
+  dump_stacks()
+  status("ARMED (controller starts LitdumBattle)")
+end
+if type(_G) == "table" then
+  _G.poc_arm_connect = poc_arm_connect
+  _G.poc_connect = poc_connect
+end
+
+-- Phase 10 location presence (registry lookup -> location_presence.txt)
+pcall(function()
+  dofile("starter_kit.lua")
+end)
+pcall(function()
+  dofile("location_presence.lua")
+end)
+pcall(function()
+  dofile("location_request.lua")
+end)
+if type(location_tick) ~= "function" then
+  function location_tick()
+    if type(location_update_presence) == "function" then
+      location_update_presence()
+    end
+  end
+end
+if type(_G) == "table" then
+  _G.location_tick = location_tick
+end
+
+-- ==== Persistent link (coop technique #2) ====
+-- This Lua has no sockets, so it talks to start_net_link.py through two files:
+-- link_out.txt (written here) and link_in.txt (written by the sidecar). Each
+-- file holds the whole current picture and ends with END, so a half-written
+-- read is skipped. The sidecar keeps one TCP connection to the controller.
+local LINK_OUT = "link_out.txt"
+local LINK_IN = "link_in.txt"
+local LINK_OUT_MS = 100
+local LINK_IN_MS = 50
+local LINK_APPLIED_MAX = 200
+local link = {
+  out_seq = 0, in_seq = "", last_out = -1000, last_in = -1000, up = false,
+  pending = {}, pending_order = {}, next_id = 1, epoch = os.time(),
+  applied = {}, applied_order = {}, ea = {}, handlers = {},
+  other = "", last_clock = -100000, hello = false,
+}
+
+local function now_ms()
+  local ok, t = pcall(getTime)
+  if ok and type(t) == "number" then
+    return t
+  end
+  return os.clock() * 1000
+end
+
+local function gv(name, default)
+  local ok, v = pcall(function()
+    return game.gvar[name]
+  end)
+  if ok and v ~= nil then
+    return v
+  end
+  return default
+end
+
+local sv_failed = {}
+local function sv(name, value)
+  local ok, err = pcall(function()
+    game.gvar[name] = value
+  end)
+  if not ok and not sv_failed[name] then
+    sv_failed[name] = true -- once per name; a silent failure cost an hour on 11.12.2026
+    status("gvar write failed: " .. tostring(name) .. " " .. tostring(err))
+  end
+end
+
+local function run_script(name)
+  local no = game.script and game.script[name]
+  if not no then
+    return false
+  end
+  return pcall(game.call_script, no)
+end
+
+-- Queue an event for the server. It is rewritten into link_out.txt until the
+-- server's ACK for its id comes back, so a dropped connection does not lose it.
+function link_send_event(kind, data)
+  local id = "c" .. tostring(gv("g_rp_local_slot", 0)) .. "-" .. tostring(link.epoch) .. "-" .. tostring(link.next_id)
+  link.next_id = link.next_id + 1
+  link.pending[id] = tostring(kind) .. "|" .. tostring(data or "")
+  link.pending_order[#link.pending_order + 1] = id
+  return id
+end
+
+-- Register what to do when the server sends an event of this kind.
+function link_on(kind, fn)
+  link.handlers[kind] = fn
+end
+
+function link_is_up()
+  return link.up
+end
+
+local function link_write(t)
+  pcall(game.set_fixed_point_multiplier, 1000)
+  pcall(game.party_get_position, 1, 0)
+  local x = lhs("position_get_x", 1) or 0
+  local y = lhs("position_get_y", 1) or 0
+  local n = lhs("party_get_num_companions", 0) or 0
+  local hours = lhs("store_current_hours") or 0
+  local view = 0
+  local other = gv("g_rp_other_party", -1)
+  if other and other > 0 and cf("party_is_active", other) then
+    view = 1
+    if gv("g_rp_other_hidden", 0) == 1 then
+      view = 2
+    end
+  end
+  link.out_seq = link.out_seq + 1
+  local lines = {
+    tostring(link.out_seq),
+    string.format("ST|%d|%d|%d|%d|0|%d", x, y, n, hours, view),
+  }
+  local keep = {}
+  for i = 1, #link.pending_order do
+    local id = link.pending_order[i]
+    local body = link.pending[id]
+    if body then
+      keep[#keep + 1] = id
+      lines[#lines + 1] = "EV|" .. id .. "|" .. body
+    end
+  end
+  link.pending_order = keep
+  for id in pairs(link.ea) do
+    lines[#lines + 1] = "EA|" .. id
+  end
+  if link.npc_out and link.npc_out ~= "" then
+    lines[#lines + 1] = link.npc_out
+  end
+  if link.nc_out and link.nc_out ~= "" then
+    lines[#lines + 1] = link.nc_out
+  end
+  if link.nl_out and link.nl_out ~= "" then
+    lines[#lines + 1] = link.nl_out
+  end
+  if link.nf_out and link.nf_out ~= "" then
+    lines[#lines + 1] = link.nf_out
+  end
+  if link.nq_fresh and link.nq_out then
+    -- Big table: written once per rebuild, the sidecar keeps the newest.
+    link.nq_fresh = false
+    lines[#lines + 1] = link.nq_out
+  end
+  lines[#lines + 1] = "END"
+  local ok, f = pcall(io.open, LINK_OUT, "w")
+  if ok and f then
+    f:write(table.concat(lines, "\n") .. "\n")
+    f:close()
+  end
+end
+
+local link_freeze_test = function()
+  return false
+end
+
+local function link_apply_other(line, t)
+  local x, y, n, hours, pres = line:match("^O|(-?%d+)|(-?%d+)|(-?%d+)|(-?%d+)|(-?%d+)")
+  if not x then
+    return
+  end
+  x, y, n, hours, pres = tonumber(x), tonumber(y), tonumber(n), tonumber(hours), tonumber(pres)
+  link.pres = pres
+  if x ~= 0 or y ~= 0 then
+    link.tx, link.ty = x, y
+    -- 12.12.2026: its speed, from the reports that moved, so the copy is
+    -- walked to where the player is by now rather than where he was.
+    if link.rx and (x ~= link.rx or y ~= link.ry) then
+      local dt = t - (link.rt or t)
+      if dt > 50 and dt < 3000 then
+        local nvx, nvy = (x - link.rx) / dt, (y - link.ry) / dt
+        if math.abs(nvx) > 10 or math.abs(nvy) > 10 then
+          nvx, nvy = 0, 0 -- a jump, not a walk
+        end
+        link.ovx = (link.ovx or nvx) * 0.5 + nvx * 0.5
+        link.ovy = (link.ovy or nvy) * 0.5 + nvy * 0.5
+      end
+      link.rt = t
+    elseif not link.rx then
+      link.rt = t
+    end
+    link.rx, link.ry = x, y
+  end
+  -- Presence first: an offline player must not be respawned by the apply below.
+  sv("g_rp_other_state", pres)
+  run_script("remote_player_apply_other_presence")
+  if x ~= 0 or y ~= 0 then
+    sv("g_rp_other_x", x)
+    sv("g_rp_other_y", y)
+    sv("g_rp_other_n", n)
+    if not link_freeze_test() then
+      run_script("remote_player_apply_other_state")
+      run_script("remote_player_apply_other_presence")
+    end
+  end
+  -- The server's world clock (CLK) replaces the old player-to-player sync.
+  if hours > 0 and not link.world_hours and t - link.last_clock >= 1000 then
+    link.last_clock = t
+    sv("g_rp_world_hours", hours)
+    run_script("remote_player_sync_clock")
+  end
+end
+
+local function link_read(t, in_menu)
+  local ok, f = pcall(io.open, LINK_IN, "r")
+  if not ok or not f then
+    return
+  end
+  local text = f:read("*a") or ""
+  f:close()
+  local lines = {}
+  for ln in text:gmatch("[^\r\n]+") do
+    lines[#lines + 1] = ln
+  end
+  if #lines < 2 or lines[#lines] ~= "END" or lines[1] == link.in_seq then
+    return
+  end
+  link.in_seq = lines[1]
+  local ea = {}
+  for i = 2, #lines - 1 do
+    local ln = lines[i]
+    local tag = ln:sub(1, 2)
+    if tag == "L|" then
+      link.up = ln == "L|1"
+    elseif tag == "CL" then
+      local h = tonumber(ln:match("^CLK|(%d+)") or "")
+      if h then
+        link.world_hours = h
+      end
+    elseif tag == "O|" then
+      -- In a menu the map is not running: leave link.other unchanged so the
+      -- newest state is applied on the first map tick after the menu closes.
+      if ln ~= link.other and not in_menu then
+        link.other = ln
+        link_apply_other(ln, t)
+      end
+    elseif tag == "OW" then
+      local ep, ow = ln:match("^OWN|(-?%d+)|(-?%d+)")
+      if ep then
+        link.own_epoch, link.own_slot = tonumber(ep), tonumber(ow)
+        -- [-%d]+, not -?%d+: after a plain "|" the "-" would be a repeat mark.
+        link.own_held = tonumber(ln:match("^OWN|[-%d]+|[-%d]+|(%d+)") or "0")
+      end
+    elseif tag == "NQ" then
+      if ln ~= link.nq_in then
+        link.nq_in = ln
+        link.nq_in_new = true
+        link.nq_in_t = t
+      end
+    elseif tag == "NC" then
+      if ln ~= link.nc_in then
+        link.nc_in = ln
+        link.nc_in_new = true
+      end
+    elseif tag == "NL" then
+      if ln ~= link.nl_in then
+        link.nl_in = ln
+        link.nl_in_new = true
+      end
+    elseif tag == "NF" then
+      if ln ~= link.nf_in then
+        link.nf_in = ln
+        link.nf_in_new = true
+      end
+    elseif tag == "NP" then
+      if ln ~= link.npc_in then
+        link.npc_in = ln
+        link.npc_in_new = true
+        link.npc_in_t = t
+      end
+    elseif tag == "EV" then
+      local id, kind, data = ln:match("^EV|([^|]*)|([^|]*)|(.*)$")
+      if id then
+        ea[id] = true
+        if not link.applied[id] then
+          link.applied[id] = true
+          link.applied_order[#link.applied_order + 1] = id
+          if #link.applied_order > LINK_APPLIED_MAX then
+            link.applied[table.remove(link.applied_order, 1)] = nil
+          end
+          local fn = link.handlers[kind]
+          local did, err = true, nil
+          if fn then
+            did, err = pcall(fn, data, id)
+          end
+          status("event " .. id .. " " .. kind .. (fn and "" or " (no handler)") .. (did and "" or (" ERROR " .. tostring(err))))
+        end
+      end
+    elseif tag == "AC" then
+      local id = ln:match("^ACK|(.*)$")
+      if id and link.pending[id] then
+        link.pending[id] = nil
+      end
+    end
+  end
+  link.ea = ea
+end
+
+-- ---- Tiered correction of the other player's party (coop main.lua:1162, 2585) ----
+-- The module walks the party to the last reported spot with a speed that grows
+-- with the gap. On top of that, every frame:
+--   gap <= CORR_LEAVE            leave it, the local walk is smooth
+--   CORR_LEAVE < gap <= CORR_TELE  soft pull toward the target while it walks
+--   gap > CORR_TELE              teleport
+--   party not walking at all     slide it (short time constant), teleport past
+--                                CORR_STALL_TELE. Covers a stopped clock and a
+--                                party the AI cannot move.
+-- Distances are fixed point, 1000 = one map unit.
+local CORR_LEAVE = 1000
+local CORR_TELE = 2500
+local CORR_STALL_TELE = 3000
+local CORR_MIN = 30
+local CORR_TAU_SOFT_MS = 400
+local CORR_TAU_SLIDE_MS = 100
+local CORR_STALL_WINDOW_MS = 250
+local CORR_AI_EPS = 4
+local CORR_LOG = "link_corr.log"
+-- 12.12.2026 (user: the other player stutters): walked to its predicted spot
+-- (last report + speed x time since), target kept SPD.OTHER_LEAD_MS ahead so it
+-- never arrives and stops, and its speed multiplier steered like the NPC
+-- copies (the module's gap-proportional speed is off: $g_rp_lua_speed).
+local SPD = {
+  SLOT = 1001, WIN_MS = 1500, CLOSE_MS = 2500, MIN = 20, MAX = 800,  -- copies (NPC and player)
+  OTHER_LAT_MS = 150, OTHER_LEAD_MS = 1200, OTHER_COAST_MS = 1500,
+  OTHER_STOP_MS = 1200,  -- no moved report for this long: it stopped
+  OTHER_BASE = 42,       -- LITDUM_PLAYER_SPEED_MULT
+}
+local corr = {
+  last_t = nil, ex = nil, ey = nil, ai_acc = 0, win_t = 0, win_min_err = 1e9, stalled = false,
+  log_t = 0, n = 0, err_sum = 0, err_max = 0, leave = 0, soft = 0, slide = 0, tele = 0,
+  freeze = false, freeze_t = -100000, sw_d = 0, sw_o = 0, sw_t = 0, spd_n = 0, spd_sum = 0,
+}
+
+local function other_pred(t)
+  local vx, vy = link.ovx or 0, link.ovy or 0
+  if not link.rt or t - link.rt > SPD.OTHER_STOP_MS then
+    vx, vy = 0, 0
+  end
+  local dt = math.min(SPD.OTHER_COAST_MS, math.max(0, t - (link.rt or t)) + SPD.OTHER_LAT_MS)
+  return link.tx + vx * dt, link.ty + vy * dt, vx, vy
+end
+
+link_freeze_test = function()
+  return corr.freeze
+end
+
+local function corr_reset()
+  corr.last_t, corr.ex, corr.ey = nil, nil, nil
+  corr.ai_acc, corr.win_min_err, corr.stalled = 0, 1e9, false
+end
+
+local function corr_log(t)
+  if t - corr.log_t < 2000 then
+    return
+  end
+  corr.log_t = t
+  if corr.n > 0 and (corr.soft + corr.slide + corr.tele > 0 or corr.freeze) then
+    local ok, f = pcall(io.open, CORR_LOG, "a")
+    if ok and f then
+      f:write(string.format("%s frames=%d gap_avg=%.2f gap_max=%.2f leave=%d soft=%d slide=%d teleport=%d speed_fixes=%d speed_dev=%.2f%s\n",
+        os.date("%H:%M:%S"), corr.n, corr.err_sum / corr.n / 1000, corr.err_max / 1000,
+        corr.leave, corr.soft, corr.slide, corr.tele, corr.spd_n,
+        corr.spd_n > 0 and corr.spd_sum / corr.spd_n or 0, corr.freeze and " FREEZE-TEST" or ""))
+      f:close()
+    end
+  end
+  corr.n, corr.err_sum, corr.err_max = 0, 0, 0
+  corr.leave, corr.soft, corr.slide, corr.tele = 0, 0, 0, 0
+  corr.spd_n, corr.spd_sum = 0, 0
+end
+
+local function corr_tick(t)
+  -- Test switch: link_test.txt containing "freeze" stops the local walk so
+  -- the slide path can be exercised without pausing the game.
+  if t - corr.freeze_t >= 1000 or t < corr.freeze_t then
+    corr.freeze_t = t
+    local ok, f = pcall(io.open, "link_test.txt", "r")
+    corr.freeze, corr.test_speedup = false, false
+    if ok and f then
+      local txt = f:read("*a") or ""
+      f:close()
+      corr.freeze = txt:find("freeze", 1, true) ~= nil
+      -- "speedup": behave as if Ctrl+Space were held (keys cannot be sent
+      -- to a background window in tests).
+      corr.test_speedup = txt:find("speedup", 1, true) ~= nil
+    end
+  end
+  local other = gv("g_rp_other_party", -1)
+  -- A party shown as fighting (battle marker up) stays where it is.
+  if not link.tx or not other or other <= 0 or gv("g_rp_other_hidden", 0) == 1
+      or gv("g_rp_battle_marker", -1) > 0
+      or not cf("party_is_active", other) then
+    corr_reset()
+    return
+  end
+  pcall(game.set_fixed_point_multiplier, 1000)
+  pcall(game.party_get_position, 2, other)
+  local px, py = lhs("position_get_x", 2), lhs("position_get_y", 2)
+  if not px or not py then
+    return
+  end
+  local tx, ty, ovx, ovy = other_pred(t)
+  tx, ty = math.floor(tx + 0.5), math.floor(ty + 0.5)
+  if gv("g_rp_lua_speed", 0) ~= 1 then
+    sv("g_rp_lua_speed", 1)
+  end
+  -- the module's catch-up snaps and steers to these: the predicted spot
+  sv("g_rp_other_x", tx)
+  sv("g_rp_other_y", ty)
+  if corr.freeze then
+    pcall(game.party_set_ai_behavior, other, 0) -- ai_bhvr_hold
+  end
+  local dt = corr.last_t and (t - corr.last_t) or 0
+  corr.last_t = t
+  if dt < 0 or dt > 500 then
+    corr_reset()
+    corr.last_t = t
+    dt = 0
+  end
+  local walked = 0
+  if corr.ex then
+    local mx, my = px - corr.ex, py - corr.ey
+    walked = math.sqrt(mx * mx + my * my)
+    corr.ai_acc = corr.ai_acc + walked
+  end
+  local dx, dy = tx - px, ty - py
+  -- speed match over ~1 s, as for the NPC copies
+  local ospd = math.sqrt(ovx * ovx + ovy * ovy)
+  corr.sw_d, corr.sw_o, corr.sw_t = corr.sw_d + walked, corr.sw_o + ospd * dt, corr.sw_t + dt
+  if corr.sw_t >= 1000 then
+    local m = lhs("party_get_slot", other, SPD.SLOT) or 0
+    if m < SPD.MIN then
+      m = SPD.OTHER_BASE
+    end
+    if corr.sw_o > 200 and ospd > 0 then
+      local along = (dx * ovx + dy * ovy) / ospd
+      local close = math.max(-0.5 * ospd, math.min(0.5 * ospd, along / SPD.CLOSE_MS))
+      local want = corr.sw_o / corr.sw_t + close
+      local have = corr.sw_d / corr.sw_t
+      local ratio = have > 0.02 and want / have or 1.5
+      ratio = math.max(0.6, math.min(1.6, ratio))
+      m = math.max(SPD.MIN, math.min(SPD.MAX, math.floor(m * ratio + 0.5)))
+      corr.spd_n, corr.spd_sum = corr.spd_n + 1, corr.spd_sum + math.abs(ratio - 1)
+    end
+    pcall(game.party_set_slot, other, SPD.SLOT, m)
+    corr.sw_d, corr.sw_o, corr.sw_t = 0, 0, 0
+  end
+  local err = math.sqrt(dx * dx + dy * dy)
+  if err < corr.win_min_err then
+    corr.win_min_err = err
+  end
+  if t - corr.win_t >= CORR_STALL_WINDOW_MS then
+    -- Stalled: a real gap for the whole window and the party did not walk.
+    -- It stays stalled until the party walks by itself again, so the slide
+    -- is continuous instead of stop-and-go.
+    if corr.ai_acc >= CORR_AI_EPS then
+      corr.stalled = false
+    elseif corr.win_min_err > CORR_MIN then
+      corr.stalled = true
+    end
+    corr.win_t, corr.ai_acc, corr.win_min_err = t, 0, 1e9
+  end
+  local nx, ny = px, py
+  if corr.stalled and err > CORR_MIN then
+    if err > CORR_STALL_TELE then
+      nx, ny = tx, ty
+      corr.tele = corr.tele + 1
+    else
+      local a = 1 - math.exp(-dt / CORR_TAU_SLIDE_MS)
+      nx, ny = px + dx * a, py + dy * a
+      corr.slide = corr.slide + 1
+    end
+  elseif err > CORR_TELE then
+    -- Done here, not left to the module trigger: measured 11.12.2026, that
+    -- trigger let a 6-unit gap stand for about 3 seconds.
+    nx, ny = tx, ty
+    corr.tele = corr.tele + 1
+  elseif err > CORR_LEAVE then
+    local a = 1 - math.exp(-dt / CORR_TAU_SOFT_MS)
+    nx, ny = px + dx * a, py + dy * a
+    corr.soft = corr.soft + 1
+  else
+    corr.leave = corr.leave + 1
+  end
+  if nx ~= px or ny ~= py then
+    nx, ny = math.floor(nx + 0.5), math.floor(ny + 0.5)
+    pcall(game.position_set_x, 2, nx)
+    pcall(game.position_set_y, 2, ny)
+    pcall(game.party_set_position, other, 2)
+  end
+  corr.ex, corr.ey = nx, ny
+  -- keep the walk target ahead of the predicted spot, so it never arrives
+  if not corr.freeze and (lhs("get_party_ai_behavior", other) or -1) == 6 then
+    pcall(game.position_set_x, 2, math.floor(tx + ovx * SPD.OTHER_LEAD_MS + 0.5))
+    pcall(game.position_set_y, 2, math.floor(ty + ovy * SPD.OTHER_LEAD_MS + 0.5))
+    pcall(game.party_set_ai_target_position, other, 2)
+  end
+  corr.n = corr.n + 1
+  corr.err_sum = corr.err_sum + err
+  if err > corr.err_max then
+    corr.err_max = err
+  end
+  corr_log(t)
+end
+
+-- ---- NPC replication, server-owned (coop technique #4) ----
+-- The server names one client the owner (OWN|epoch|slot). The owner lets the
+-- game simulate the lord parties and reports them (NP|epoch|tid,x,y,town;...).
+-- Every other client turns its own lords into followers of that table. Lords
+-- are keyed by leader troop id, which is the same number on every client.
+-- A new owner first applies the table the server kept from the old one.
+local NPC_PER_TICK = 12
+-- 12.12.2026 (user: NPCs stutter and teleport, coop was smooth): at 1 and 3
+-- units ~40% of updates pulled a party and a few teleported it, chasing a
+-- noisy owner speed (one party: 0.3..1.2 u/s between rows). The speed is now
+-- smoothed and small gaps are left to the walk.
+local NPC_SOFT = 2500
+local NPC_TELE = 6000
+local NPC_LATENCY_MS = 120 -- file hand-overs and scan time no hop can report
+local NPC_LEAD_MS = 1500   -- walk target this far ahead, so it does not stop between rows
+-- Speed match (12.12.2026). The copy's pace comes from Litdum's speed
+-- multiplier (party slot 1001, read by game_get_party_speed_multiplier). On a
+-- follower Litdum's own calibration no longer touches the copies (module gate);
+-- here each copy's multiplier is steered so it walks as fast as the owner's
+-- party plus whatever closes its along-track gap in SPD.CLOSE_MS. The game
+-- keeps walking it (the walk animation stays), nothing is slid.
+-- (constants in SPD, defined with the other player's correction above)
+local NPC_LOG = "link_npc.log"
+local NPC_DEBUG = false -- true: log the parties that lag on a follower
+local npc = {
+  ready = false, tried = -100000, lords = {}, slot_party = 10, town_lo = 0, town_hi = 0,
+  epoch = -1, mine = false, scan = 0, cur = {}, queue = {}, qi = 0, follow = {},
+  log_t = 0, applied = 0, missing = 0, err_sum = 0, err_max = 0, tele = 0, soft = 0, exported = 0, measured = 0,
+}
+
+local function npc_init(t)
+  if t - npc.tried < 2000 and t >= npc.tried then
+    return false
+  end
+  npc.tried = t
+  if not run_script("remote_player_npc_consts") then
+    return false
+  end
+  local r = game.reg
+  local b, e, s_occ, hero = r[0], r[1], r[2], r[3]
+  npc.slot_party, npc.town_lo, npc.town_hi = r[4], r[5], r[6]
+  if not b or not e or e <= b or e - b > 2000 then
+    return false
+  end
+  npc.lords = {}
+  for tid = b, e - 1 do
+    if lhs("troop_get_slot", tid, s_occ) == hero then
+      npc.lords[#npc.lords + 1] = tid
+    end
+  end
+  if #npc.lords == 0 then
+    return false
+  end
+  run_script("remote_player_npc_rep_enable")
+  npc.ready = true
+  status("npc replication ready: " .. #npc.lords .. " lords, " .. tostring(game.reg[0]) .. " parties shown")
+  return true
+end
+
+local function npc_party(tid)
+  local p = lhs("troop_get_slot", tid, npc.slot_party)
+  if p and p > 0 and cf("party_is_active", p) then
+    return p
+  end
+  return nil
+end
+
+-- Troop stacks of a lord party, heroes left out (the lord himself and his
+-- companions are the same troop on every client and must never be moved).
+-- Order kept as in the party; "-" for none. Format: troop:count:wounded/...
+local LORD_STACKS_MAX = 40
+local function lord_stack_list(p)
+  local n = lhs("party_get_num_companion_stacks", p) or 0
+  local list = {}
+  for i = 0, math.min(n, LORD_STACKS_MAX) - 1 do
+    local tid = lhs("party_stack_get_troop_id", p, i)
+    local sz = lhs("party_stack_get_size", p, i)
+    if tid and sz and sz > 0 and not cf("troop_is_hero", tid) then
+      list[#list + 1] = { tid, sz, lhs("party_stack_get_num_wounded", p, i) or 0 }
+    end
+  end
+  return list
+end
+
+local function lord_stacks_str(p)
+  local parts = {}
+  for _, s in ipairs(lord_stack_list(p)) do
+    parts[#parts + 1] = s[1] .. ":" .. s[2] .. ":" .. s[3]
+  end
+  return #parts > 0 and table.concat(parts, "/") or "-"
+end
+
+-- Follower: make the lord's army equal to the owner's, as a difference
+-- (add / remove / wound / heal per troop) so the party itself, its leader
+-- and its AI stay untouched. Returns the number of changes.
+local function lord_apply_stacks(p, stacks)
+  local want, order = {}, {}
+  if stacks ~= "-" then
+    for tid, n, w in stacks:gmatch("(%d+):(%d+):(%d+)") do
+      tid = tonumber(tid)
+      want[tid] = { tonumber(n), tonumber(w) }
+      order[#order + 1] = tid
+    end
+  end
+  local have = {}
+  for _, s in ipairs(lord_stack_list(p)) do
+    have[s[1]] = { s[2], s[3] }
+    if not want[s[1]] then
+      order[#order + 1] = s[1]
+    end
+  end
+  local changes = 0
+  for _, tid in ipairs(order) do
+    local w, h = want[tid] or { 0, 0 }, have[tid] or { 0, 0 }
+    if w[1] > h[1] then
+      pcall(game.party_add_members, p, tid, w[1] - h[1])
+      changes = changes + 1
+    elseif w[1] < h[1] then
+      pcall(game.party_remove_members, p, tid, h[1] - w[1])
+      changes = changes + 1
+    end
+    if w[1] > 0 then
+      -- added members come in healthy; removals take healthy ones first
+      local now_w = 0
+      for _, s in ipairs(lord_stack_list(p)) do
+        if s[1] == tid then
+          now_w = now_w + s[3]
+        end
+      end
+      if w[2] > now_w then
+        pcall(game.party_wound_members, p, tid, w[2] - now_w)
+        changes = changes + 1
+      elseif w[2] < now_w and game.party_heal_members then
+        pcall(game.party_heal_members, p, tid, now_w - w[2])
+        changes = changes + 1
+      end
+    end
+  end
+  return changes
+end
+local function stacks_key(s)
+  local parts = {}
+  for part in s:gmatch("[^/]+") do
+    if part ~= "-" then
+      parts[#parts + 1] = part
+    end
+  end
+  table.sort(parts)
+  return table.concat(parts, "/")
+end
+_G.wor_lord_stacks_str = lord_stacks_str
+_G.wor_npc_party = function(tid)
+  return lhs("troop_get_slot", tid, npc.slot_party)
+end
+_G.wor_stackdiff = function()
+  local _, _, body = (link.npc_in or ""):match("^NP|(-?%d+)|(-?%d+)|(.*)$")
+  if not body then
+    return "no table"
+  end
+  local out, n, rows = {}, 0, 0
+  for row in body:gmatch("[^;]+") do
+    local tid, stacks = row:match("^(-?%d+),[-%d]+,[-%d]+,[-%d]+,?([%d:/%-]*)$")
+    tid = tonumber(tid)
+    if tid and stacks ~= "" then
+      rows = rows + 1
+      local p = lhs("troop_get_slot", tid, npc.slot_party)
+      if p and p > 0 then
+        local here = lord_stacks_str(p)
+        if stacks_key(here) ~= stacks_key(stacks) then
+          n = n + 1
+          if #out < 3 then
+            out[#out + 1] = tid .. " want " .. stacks .. " have " .. here
+          end
+        end
+      end
+    end
+  end
+  return rows .. " rows, " .. n .. " differ; " .. table.concat(out, " | ")
+end
+_G.wor_npc_stack_fixes = function()
+  return (npc.stack_fixes or 0) .. " spawned=" .. (npc.spawned or 0) .. " reaped=" .. (npc.reaped or 0)
+end
+
+-- Owner: read a few lords per frame; publish the table after each full pass.
+local function npc_export()
+  for _ = 1, NPC_PER_TICK do
+    npc.scan = npc.scan + 1
+    if npc.scan > #npc.lords then
+      npc.scan = 0
+      local parts = {}
+      for i = 1, #npc.lords do
+        local row = npc.cur[npc.lords[i]]
+        if row then
+          parts[#parts + 1] = row
+        end
+      end
+      link.npc_out = "NP|" .. tostring(npc.epoch) .. "|0|" .. table.concat(parts, ";")
+      npc.exported = #parts
+      return
+    end
+    local tid = npc.lords[npc.scan]
+    local p = npc_party(tid)
+    if p then
+      pcall(game.party_get_position, 4, p)
+      local x, y = lhs("position_get_x", 4), lhs("position_get_y", 4)
+      local town = lhs("party_get_attached_to", p) or -1
+      if town < npc.town_lo or town >= npc.town_hi then
+        town = -1
+      end
+      if x and y then
+        npc.cur[tid] = string.format("%d,%d,%d,%d,%s", tid, x, y, town, lord_stacks_str(p))
+        npc.lord_of = npc.lord_of or {}
+        npc.lord_of[p] = tid
+      end
+    else
+      npc.cur[tid] = nil
+    end
+  end
+end
+
+-- Put a follower party where the owner has it: in its town, or on the map
+-- with the walk / soft pull / teleport tiers. st collects the numbers.
+local function npc_place(p, x, y, town, st, own_vx, own_vy, obj)
+  local att = lhs("party_get_attached_to", p) or -1
+  if town > 0 then
+    -- In a town/castle: sit inside it like on the owner's map.
+    if att ~= town then
+      if att > 0 then
+        pcall(game.party_detach, p)
+      end
+      pcall(game.party_attach_to_party, p, town, 0)
+    end
+    return
+  end
+  if att > 0 then
+    pcall(game.party_detach, p)
+  end
+  pcall(game.party_get_position, 4, p)
+  local px, py = lhs("position_get_x", 4), lhs("position_get_y", 4)
+  if not px or not py then
+    return
+  end
+  -- The row is already old when it gets here (owner scan + relay + slicing),
+  -- so the party's speed is measured between rows and the position carried
+  -- forward: compare against where the owner has it by now, and walk toward
+  -- where it will be shortly (coop v110, CO.prever).
+  local now = npc.now or 0
+  st.prev = st.prev or {}
+  local pv = st.prev[p]
+  local vx, vy = 0, 0
+  if pv and now > pv.t and now - pv.t < 3000 then
+    vx, vy = (x - pv.x) / (now - pv.t), (y - pv.y) / (now - pv.t) -- fixed units per ms
+    if math.abs(vx) > 10 or math.abs(vy) > 10 then
+      vx, vy = 0, 0 -- a jump on the owner, not a walk
+    end
+  else
+    pv = {}
+    st.prev[p] = pv
+  end
+  pv.x, pv.y, pv.t = x, y, now
+  if own_vx then
+    vx, vy = own_vx, own_vy -- measured by the owner: no relay jitter in it
+  end
+  -- Smooth it: the owner's look-to-look speed jumps (frame steps). A sharp
+  -- turn or a stop starts over.
+  if pv.svx and (vx * pv.svx + vy * pv.svy) > 0 and (vx ~= 0 or vy ~= 0) then
+    vx, vy = pv.svx * 0.7 + vx * 0.3, pv.svy * 0.7 + vy * 0.3
+  end
+  pv.svx, pv.svy = vx, vy
+  -- Age of this row: what the hops reported, the wait in this client's
+  -- queue, and the two file hand-overs (NPC_LATENCY_MS).
+  local age = math.min(2000, (st.age0 or 0) + math.max(0, now - (st.line_t or now)) + NPC_LATENCY_MS)
+  local ax, ay = math.floor(x + vx * (age + NPC_LEAD_MS) + 0.5), math.floor(y + vy * (age + NPC_LEAD_MS) + 0.5)
+  x, y = math.floor(x + vx * age + 0.5), math.floor(y + vy * age + 0.5)
+  local dx, dy = x - px, y - py
+  local err = math.sqrt(dx * dx + dy * dy)
+  st.err_sum = st.err_sum + err
+  st.measured = st.measured + 1
+  -- diagnosis (12.12.2026): along-track gap of moving parties (+ = behind)
+  local sp = math.sqrt(vx * vx + vy * vy)
+  if sp > 0 then
+    st.al_sum = (st.al_sum or 0) + (dx * vx + dy * vy) / sp
+    st.al_n = (st.al_n or 0) + 1
+    st.sp_sum = (st.sp_sum or 0) + sp
+    st.age_sum = (st.age_sum or 0) + (st.age0 or 0) + math.max(0, now - (st.line_t or now))
+    st.age_q = (st.age_q or 0) + math.max(0, now - (st.line_t or now))
+  elseif err > NPC_SOFT then
+    st.still_far = (st.still_far or 0) + 1
+  end
+  if err > st.err_max then
+    st.err_max = err
+  end
+  if NPC_DEBUG and err > NPC_SOFT and st.dbg and (st.dbg_n or 0) < 6 then
+    st.dbg_n = (st.dbg_n or 0) + 1
+    local ok, f = pcall(io.open, NPC_LOG, "a")
+    if ok and f then
+      f:write(string.format("   lag p=%d %s gap=%.2f v=%.0f,%.0f/s age=%dms\n", p, st.dbg, err / 1000, vx * 1000, vy * 1000, age))
+      f:close()
+    end
+  end
+  -- Speed match: what the copy walked by itself since the last row against
+  -- what the owner's party did, over SPD.WIN_MS.
+  local spd = math.sqrt(vx * vx + vy * vy)
+  if pv.lx and now > pv.lt and now - pv.lt < 3000 then
+    local ddt = now - pv.lt
+    local mdx, mdy = px - pv.lx, py - pv.ly
+    pv.wd = (pv.wd or 0) + math.sqrt(mdx * mdx + mdy * mdy)
+    pv.wo = (pv.wo or 0) + spd * ddt
+    pv.wt = (pv.wt or 0) + ddt
+  else
+    pv.wd, pv.wo, pv.wt = 0, 0, 0
+  end
+  if pv.wt >= SPD.WIN_MS then
+    if pv.wo > 300 and spd > 0 then
+      local along = (dx * vx + dy * vy) / spd
+      local close = math.max(-0.5 * spd, math.min(0.5 * spd, along / SPD.CLOSE_MS))
+      local want = pv.wo / pv.wt + close
+      local have = pv.wd / pv.wt
+      local ratio = have > 0.02 and want / have or 1.5
+      ratio = math.max(0.6, math.min(1.6, ratio))
+      local m = lhs("party_get_slot", p, SPD.SLOT) or 0
+      if m < SPD.MIN then
+        m = 100
+      end
+      m = math.max(SPD.MIN, math.min(SPD.MAX, math.floor(m * ratio + 0.5)))
+      pcall(game.party_set_slot, p, SPD.SLOT, m)
+      st.spd_n = (st.spd_n or 0) + 1
+      st.spd_sum = (st.spd_sum or 0) + math.abs(ratio - 1)
+    end
+    pv.wd, pv.wo, pv.wt = 0, 0, 0
+  end
+  -- Same tiers as the other player's party: walk, soft pull, teleport.
+  local lx, ly = px, py
+  if err > NPC_TELE then
+    pcall(game.position_set_x, 4, x)
+    pcall(game.position_set_y, 4, y)
+    pcall(game.party_set_position, p, 4)
+    st.tele = st.tele + 1
+    lx, ly = x, y
+  elseif err > NPC_SOFT then
+    lx, ly = math.floor(px + dx * 0.35 + 0.5), math.floor(py + dy * 0.35 + 0.5)
+    pcall(game.position_set_x, 4, lx)
+    pcall(game.position_set_y, 4, ly)
+    pcall(game.party_set_position, p, 4)
+    st.soft = st.soft + 1
+  end
+  pv.lx, pv.ly, pv.lt = lx, ly, now
+  -- Follower: no decisions of its own, it walks to where the owner has it.
+  pcall(game.position_set_x, 4, ax)
+  pcall(game.position_set_y, 4, ay)
+  pcall(game.party_set_ai_initiative, p, 0)
+  pcall(game.party_set_ai_behavior, p, 6) -- ai_bhvr_travel_to_point
+  pcall(game.party_set_ai_target_position, p, 4)
+  -- travel_to_point leaves the AI object field as junk (a coordinate). The
+  -- module still reads it as a party for some types (Diplomacy trigger 59,
+  -- type 14 escorted caravans: "Invalid Party ID: 1138575832"). Give it the
+  -- owner's real object when known, else the party itself; the point order
+  -- ignores the field, so movement does not change.
+  if not obj or obj < 0 then
+    obj = p
+  end
+  if st.obj_set == nil then
+    st.obj_set = {}
+  end
+  if st.obj_set[p] ~= obj then
+    st.obj_set[p] = obj
+    pcall(game.party_set_ai_object, p, obj)
+  end
+end
+
+
+-- A lord the owner has on the map but this client has not (he respawned or
+-- was released there): make his party with the game's own script, at the
+-- nearest town; npc_place moves it and the stacks pass fills the army.
+local LORD_SPAWN_MS = 500
+local LORD_REAP_TABLES = 3 -- tables in a row without the lord before his party goes
+local S_TROOP_PARTY, S_TROOP_PRISONER_OF = 10, 8
+
+local function nearest_town(x, y)
+  local best, bd = nil, nil
+  for c = npc.town_lo, npc.town_hi - 1 do
+    if cf("party_is_active", c) then
+      pcall(game.party_get_position, 5, c)
+      local cx, cy = lhs("position_get_x", 5), lhs("position_get_y", 5)
+      if cx and cy then
+        local d = (cx - x) * (cx - x) + (cy - y) * (cy - y)
+        if not bd or d < bd then
+          best, bd = c, d
+        end
+      end
+    end
+  end
+  return best
+end
+
+local function lord_spawn(tid, x, y, town)
+  local t = npc.now or now_ms()
+  if t - (npc.spawn_at or -1e9) < LORD_SPAWN_MS then
+    return nil
+  end
+  local no = game.script and game.script["create_kingdom_hero_party"]
+  if not no then
+    return nil
+  end
+  -- held prisoner here: let him go first, as the game does on release
+  local jail = lhs("troop_get_slot", tid, S_TROOP_PRISONER_OF) or -1
+  if jail == 0 then
+    -- the player's own prisoner: not ours to take (battle results decide)
+    return nil
+  end
+  npc.spawn_at = t
+  if jail >= 0 then
+    if cf("party_is_active", jail) then
+      pcall(game.party_remove_prisoners, jail, tid, 1)
+    end
+    local rel = game.script["remove_troop_from_prison"]
+    if rel then
+      pcall(game.call_script, rel, tid)
+    else
+      pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, -1)
+    end
+  end
+  local center = (town >= npc.town_lo and town < npc.town_hi) and town or nearest_town(x, y)
+  if not center then
+    return nil
+  end
+  local ok = pcall(game.call_script, no, tid, center)
+  local p = npc_party(tid)
+  npc.spawned = (npc.spawned or 0) + 1
+  status("npc lord " .. tid .. " spawned at " .. center .. " party=" .. tostring(p) .. " ok=" .. tostring(ok)
+    .. (jail >= 0 and (" (was prisoner of " .. jail .. ")") or ""))
+  return p
+end
+
+-- A lord this client still has on the map but the owner has not (defeated,
+-- taken prisoner there): remove his party. Only after several tables, and
+-- never the party the player is meeting right now.
+local function lord_reap(in_table)
+  npc.absent = npc.absent or {}
+  local n = 0
+  for i = 1, #npc.lords do
+    local tid = npc.lords[i]
+    if in_table[tid] then
+      npc.absent[tid] = nil
+    else
+      local p = npc_party(tid)
+      if p then
+        npc.absent[tid] = (npc.absent[tid] or 0) + 1
+        if npc.absent[tid] >= LORD_REAP_TABLES and n < 2 and p ~= gv("g_encountered_party", -1) then
+          n = n + 1
+          local ok = pcall(game.remove_party, p)
+          pcall(game.troop_set_slot, tid, S_TROOP_PARTY, -1)
+          npc.follow[tid] = nil
+          npc.absent[tid] = nil
+          npc.reaped = (npc.reaped or 0) + 1
+          status("npc lord " .. tid .. " party " .. p .. " removed (owner has none) ok=" .. tostring(ok))
+        end
+      else
+        npc.absent[tid] = nil
+      end
+    end
+  end
+end
+
+-- ---- Centers table (section 2 step 7) ----
+-- The owner (world host) reports every center: owner faction, lord,
+-- prosperity, village state and garrison (non-hero stacks), as
+-- NC|epoch|age|c,fac,lord,pros,vstate,stacks;...  Followers no longer run
+-- the triggers that change these (module_rp_quiet) and apply the owner's
+-- values with the game's own scripts, so a captured castle changes hands on
+-- every screen and is saved with the world (world_state.json).
+local nc = { scan = 0, cur = {}, queue = {}, qi = 0, PER_TICK = 8, applied = 0, changes = 0, logged = 0,
+  S_LORD = 7, S_PROSPERITY = 50, S_VILLAGE_STATE = 35, REPLAY_MS = 5000 }
+
+function nc.row(c)
+  return string.format("%d,%d,%d,%d,%d,%s", c,
+    lhs("store_faction_of_party", c) or -1,
+    lhs("party_get_slot", c, nc.S_LORD) or -1,
+    lhs("party_get_slot", c, nc.S_PROSPERITY) or 0,
+    lhs("party_get_slot", c, nc.S_VILLAGE_STATE) or 0,
+    lord_stacks_str(c))
+end
+
+function nc.export()
+  for _ = 1, nc.PER_TICK do
+    local c = npc.town_lo + nc.scan
+    if c >= npc.town_hi then
+      nc.scan = 0
+      local parts = {}
+      for k = npc.town_lo, npc.town_hi - 1 do
+        if nc.cur[k] then
+          parts[#parts + 1] = nc.cur[k]
+        end
+      end
+      link.nc_out = "NC|" .. tostring(npc.epoch) .. "|0|" .. table.concat(parts, ";")
+      return
+    end
+    nc.scan = nc.scan + 1
+    if cf("party_is_active", c) then
+      nc.cur[c] = nc.row(c)
+    end
+  end
+end
+
+function nc.call(name, ...)
+  local no = game.script and game.script[name]
+  return no and pcall(game.call_script, no, ...)
+end
+
+function nc.apply_one(c, fac, lord, pros, vst, stacks)
+  if not cf("party_is_active", c) then
+    return
+  end
+  nc.applied = nc.applied + 1
+  local what = {}
+  if fac >= 0 and (lhs("store_faction_of_party", c) or -1) ~= fac then
+    if not nc.call("give_center_to_faction", c, fac) then
+      pcall(game.party_set_faction, c, fac)
+    end
+    what[#what + 1] = "faction " .. fac
+  end
+  if (lhs("party_get_slot", c, nc.S_LORD) or -1) ~= lord then
+    -- troop 0 is the player: "no lord" (0 / -1) is written as is, never
+    -- given through the script, or the center would go to this player.
+    if not (lord > 0 and nc.call("give_center_to_lord", c, lord, 0)) then
+      pcall(game.party_set_slot, c, nc.S_LORD, lord)
+    end
+    what[#what + 1] = "lord " .. lord
+  end
+  if (lhs("party_get_slot", c, nc.S_PROSPERITY) or 0) ~= pros then
+    pcall(game.party_set_slot, c, nc.S_PROSPERITY, pros)
+    nc.changes = nc.changes + 1
+  end
+  if (lhs("party_get_slot", c, nc.S_VILLAGE_STATE) or 0) ~= vst then
+    if not nc.call("village_set_state", c, vst) then
+      pcall(game.party_set_slot, c, nc.S_VILLAGE_STATE, vst)
+    end
+    what[#what + 1] = "village state " .. vst
+  end
+  if stacks ~= "" and stacks_key(stacks) ~= stacks_key(lord_stacks_str(c)) then
+    nc.changes = nc.changes + lord_apply_stacks(c, stacks)
+  end
+  if #what > 0 then
+    nc.changes = nc.changes + #what
+    nc.logged = nc.logged + 1
+    if nc.logged <= 40 then
+      status("center " .. c .. ": " .. table.concat(what, ", "))
+    end
+  end
+end
+
+function nc.apply()
+  if link.nc_in_new and nc.qi >= #nc.queue then
+    link.nc_in_new = false
+    local body = (link.nc_in or ""):match("^NC|%-?%d+|%-?%d+|(.*)$")
+    nc.queue, nc.qi = {}, 0
+    if body then
+      for row in body:gmatch("[^;]+") do
+        local c, fac, lord, pros, vst, stacks = row:match("^(%d+),(-?%d+),(-?%d+),(-?%d+),(-?%d+),([%d:/%-]*)$")
+        if c then
+          nc.queue[#nc.queue + 1] = { tonumber(c), tonumber(fac), tonumber(lord), tonumber(pros), tonumber(vst), stacks }
+        end
+      end
+    end
+    nc.pass_at = now_ms()
+  elseif not npc.mine and nc.qi >= #nc.queue and #nc.queue > 0 and now_ms() - (nc.pass_at or 0) >= nc.REPLAY_MS then
+    -- followers only: on the owner the queue is the start seed, and replaying
+    -- it rolled the world back every 5 s (12.12.2026)
+    -- The table changes rarely; this client's own game may still move a
+    -- value (a script run by an owner change, a weekly trigger), so the last
+    -- table is applied again now and then.
+    nc.qi, nc.pass_at = 0, now_ms()
+  end
+  for _ = 1, nc.PER_TICK do
+    if nc.qi >= #nc.queue then
+      return
+    end
+    nc.qi = nc.qi + 1
+    local r = nc.queue[nc.qi]
+    nc.apply_one(r[1], r[2], r[3], r[4], r[5], r[6])
+  end
+end
+_G.wor_nc = nc
+
+-- ---- Lord states (NL|epoch|age|tid,faction,prisoner_of;...) ----
+-- Every lord, with or without a party: his faction and the party holding
+-- him (-1 free). Followers change faction with the game's own script and
+-- keep center prisons as the owner has them; a lord held by a moving party
+-- on the owner is only let out of any center prison here (stand-ins have
+-- other party ids). The player's own prisoners are left alone.
+-- Lords taken prisoner by a player (12.12.2026). The world owner holds them
+-- in its own main party (by[tid] = player slot) and lists them in NL as
+-- prisoner_of -100 - slot; the holding player's game keeps them as its own
+-- prisoners (mine[tid]) and reports when it lets one go (PLX). Native's
+-- escape chance from the player (cf_check_hero_can_escape_from_player) is 70.
+local lordcap = { by = {}, mine = {}, releasing = {}, ESCAPE_PCT = 70, check_at = 0 }
+
+_G.wor_lordcap = lordcap
+
+local nl = { queue = {}, qi = 0, PER_TICK = 16, applied = 0, changes = 0, logged = 0, REPLAY_MS = 5000 }
+
+function nl.export()
+  local parts = {}
+  for i = 1, #npc.lords do
+    local tid = npc.lords[i]
+    local fac = lhs("store_troop_faction", tid) or -1
+    -- 0 is no lord's faction: a failed read (12.12.2026: a wrong op name gave
+    -- 0 for every lord and the followers moved all 126 lords to faction 0)
+    local jail = lhs("troop_get_slot", tid, S_TROOP_PRISONER_OF) or -1
+    if lordcap.by[tid] then
+      if jail == 0 then
+        jail = -100 - lordcap.by[tid]
+      else
+        lordcap.by[tid] = nil -- let go here (escaped): free for the player too
+      end
+    end
+    parts[#parts + 1] = string.format("%d,%d,%d", tid, fac > 0 and fac or -1, jail)
+  end
+  link.nl_out = "NL|" .. tostring(npc.epoch) .. "|0|" .. table.concat(parts, ";")
+end
+
+function nl.is_center(p)
+  return p and p >= npc.town_lo and p < npc.town_hi
+end
+
+function nl.apply_one(tid, fac, jail)
+  nl.applied = nl.applied + 1
+  local what = {}
+  if fac > 0 and (lhs("store_troop_faction", tid) or -1) ~= fac then
+    if not nc.call("change_troop_faction", tid, fac) then
+      pcall(game.troop_set_faction, tid, fac)
+    end
+    what[#what + 1] = "faction " .. fac
+  end
+  local here = lhs("troop_get_slot", tid, S_TROOP_PRISONER_OF) or -1
+  local done = false
+  if jail <= -100 then
+    local s = -100 - jail
+    local function take()
+      if here > 0 and cf("party_is_active", here) then
+        pcall(game.party_remove_prisoners, here, tid, 1)
+      end
+      -- A hero is in one party only: his beaten party may still be here
+      -- (its removal comes with the next lord pass).
+      local lp = npc_party(tid)
+      if lp and cf("party_is_active", lp) then
+        pcall(game.remove_party, lp)
+        pcall(game.troop_set_slot, tid, S_TROOP_PARTY, -1)
+      end
+      pcall(game.party_add_prisoners, 0, tid, 1)
+      if (lhs("party_count_prisoners_of_type", 0, tid) or 0) == 0 and not npc.mine
+        and (lhs("party_get_free_prisoners_capacity", 0) or 0) <= 0 then
+        -- No room: one common prisoner is let go for the lord.
+        for i = (lhs("party_get_num_prisoner_stacks", 0) or 0) - 1, 0, -1 do
+          local pt = lhs("party_prisoner_stack_get_troop_id", 0, i) or -1
+          if pt >= 0 and not cf("troop_is_hero", pt) then
+            pcall(game.party_remove_prisoners, 0, pt, 1)
+            pcall(game.party_add_prisoners, 0, tid, 1)
+            pcall(game.display_message, "[WoR] No room for more prisoners: one was let go to keep the lord.", 0xFFFFAAAA)
+            break
+          end
+        end
+      end
+      local ok = (lhs("party_count_prisoners_of_type", 0, tid) or 0) > 0
+      -- not placed (no room yet, e.g. before this player's save is back):
+      -- stay unmarked so the next pass tries again
+      pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, ok and 0 or -1)
+      return ok
+    end
+    if npc.mine then
+      -- the owner's seed (restart): hold him again for that player
+      if here ~= 0 then
+        take()
+        what[#what + 1] = "held for player " .. s
+      end
+      lordcap.by[tid] = s
+      done = true
+    elseif s == gv("g_rp_local_slot", -1) then
+      local rel = lordcap.releasing[tid]
+      if here ~= 0 and not (rel and now_ms() - rel < 30000) then
+        if take() then
+          lordcap.mine[tid] = true
+          what[#what + 1] = "our prisoner"
+          pcall(game.display_message, "[WoR] A defeated lord is now your prisoner (troop " .. tid .. ").", 0xFF66FFCC)
+        else
+          what[#what + 1] = "our prisoner, not placed yet"
+        end
+      elseif here == 0 and (lhs("party_count_prisoners_of_type", 0, tid) or 0) > 0 then
+        lordcap.mine[tid] = true
+      end
+      done = true
+    else
+      jail = -1 -- the other player's prisoner: no prison here
+    end
+  elseif lordcap.mine[tid] and here == 0 and not npc.mine then
+    -- the world no longer has him as ours: he escaped
+    lordcap.mine[tid] = nil
+    pcall(game.party_remove_prisoners, 0, tid, 1)
+    pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, -1)
+    here = -1
+    what[#what + 1] = "escaped from us"
+    pcall(game.display_message, "[WoR] Your prisoner (troop " .. tid .. ") escaped.", 0xFFFFAAAA)
+  end
+  local want = nl.is_center(jail) and jail or -1
+  if not done and here ~= want and here ~= 0 then
+    if want >= 0 and npc_party(tid) then
+      -- still leading a party here: the lord pass removes it first
+    elseif nl.is_center(here) or want >= 0 or here > 0 then
+      if here > 0 and cf("party_is_active", here) then
+        pcall(game.party_remove_prisoners, here, tid, 1)
+      end
+      if want >= 0 then
+        pcall(game.party_add_prisoners, want, tid, 1)
+        pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, want)
+        what[#what + 1] = "prisoner in " .. want
+      else
+        if not nc.call("remove_troop_from_prison", tid) then
+          pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, -1)
+        end
+        what[#what + 1] = "released from " .. here
+      end
+    end
+  end
+  if #what > 0 then
+    nl.changes = nl.changes + #what
+    nl.logged = nl.logged + 1
+    if nl.logged <= 40 then
+      status("lord " .. tid .. ": " .. table.concat(what, ", "))
+    end
+  end
+end
+
+function nl.apply()
+  if link.nl_in_new and nl.qi >= #nl.queue then
+    link.nl_in_new = false
+    local body = (link.nl_in or ""):match("^NL|%-?%d+|%-?%d+|(.*)$")
+    nl.queue, nl.qi = {}, 0
+    for tid, fac, jail in (body or ""):gmatch("(%d+),(-?%d+),(-?%d+)") do
+      nl.queue[#nl.queue + 1] = { tonumber(tid), tonumber(fac), tonumber(jail) }
+    end
+    nl.pass_at = now_ms()
+  elseif not npc.mine and nl.qi >= #nl.queue and #nl.queue > 0 and now_ms() - (nl.pass_at or 0) >= nl.REPLAY_MS then
+    nl.qi, nl.pass_at = 0, now_ms()
+  end
+  for _ = 1, nl.PER_TICK do
+    if nl.qi >= #nl.queue then
+      return
+    end
+    nl.qi = nl.qi + 1
+    local r = nl.queue[nl.qi]
+    nl.apply_one(r[1], r[2], r[3])
+  end
+end
+_G.wor_nl = nl
+
+-- Kingdom relations (12.12.2026): war, peace and the diplomacy treaties are
+-- decided by the world owner only (module_rp_quiet gates those scripts);
+-- followers take the result. Pair rows a*100+b,relation, then for each slot
+-- base (120 treaty days, 130, 140) a's slot for b and b's slot for a; the
+-- module numbers them base + other - 14 (fac_player_supporters_faction).
+-- Faction rows f,slot 98.
+local nf = { FAC_LO = 14, FAC_HI = 20, BASES = { 120, 130, 140 }, S_WAR_AT = 98,
+  queue = {}, qi = 0, applied = 0, changes = 0, logged = 0, REPLAY_MS = 5000 }
+
+function nf.fslot(f, s)
+  return lhs("faction_get_slot", f, s) or 0
+end
+
+function nf.pslot(base, other)
+  return base + other - nf.FAC_LO
+end
+
+function nf.export()
+  local parts = {}
+  for a = nf.FAC_LO, nf.FAC_HI do
+    parts[#parts + 1] = string.format("%d,%d", a, nf.fslot(a, nf.S_WAR_AT))
+    for b = a + 1, nf.FAC_HI do
+      local row = { a * 100 + b, lhs("store_relation", a, b) or 0 }
+      for _, base in ipairs(nf.BASES) do
+        row[#row + 1] = nf.fslot(a, nf.pslot(base, b))
+        row[#row + 1] = nf.fslot(b, nf.pslot(base, a))
+      end
+      parts[#parts + 1] = table.concat(row, ",")
+    end
+  end
+  link.nf_out = "NF|" .. tostring(npc.epoch) .. "|0|" .. table.concat(parts, ";")
+end
+
+function nf.set(f, s, v, what)
+  if nf.fslot(f, s) ~= v then
+    pcall(game.faction_set_slot, f, s, v)
+    what[#what + 1] = string.format("faction %d slot %d = %d", f, s, v)
+  end
+end
+
+function nf.apply_one(row)
+  nf.applied = nf.applied + 1
+  local v = {}
+  for n in row:gmatch("-?%d+") do
+    v[#v + 1] = tonumber(n)
+  end
+  local what = {}
+  if #v == 2 and v[1] >= nf.FAC_LO and v[1] <= nf.FAC_HI then
+    nf.set(v[1], nf.S_WAR_AT, v[2], what)
+  elseif #v == 2 + 2 * #nf.BASES then
+    local a, b = math.floor(v[1] / 100), v[1] % 100
+    if a < nf.FAC_LO or b > nf.FAC_HI or a >= b then
+      return
+    end
+    if (lhs("store_relation", a, b) or 0) ~= v[2] then
+      pcall(game.set_relation, a, b, v[2])
+      what[#what + 1] = string.format("%d-%d relation %d", a, b, v[2])
+    end
+    for k, base in ipairs(nf.BASES) do
+      nf.set(a, nf.pslot(base, b), v[1 + 2 * k], what)
+      nf.set(b, nf.pslot(base, a), v[2 + 2 * k], what)
+    end
+  end
+  if #what > 0 then
+    nf.changes = nf.changes + #what
+    nf.logged = nf.logged + 1
+    if nf.logged <= 40 then
+      status("diplomacy: " .. table.concat(what, ", "))
+    end
+  end
+end
+
+-- The table is small (7 factions, 21 pairs): one pass per tick.
+function nf.apply()
+  if link.nf_in_new then
+    link.nf_in_new = false
+    local body = (link.nf_in or ""):match("^NF|%-?%d+|%-?%d+|(.*)$")
+    nf.queue, nf.qi = {}, 0
+    for row in (body or ""):gmatch("[^;]+") do
+      nf.queue[#nf.queue + 1] = row
+    end
+    nf.pass_at = now_ms()
+  elseif not npc.mine and #nf.queue > 0 and now_ms() - (nf.pass_at or 0) >= nf.REPLAY_MS then
+    nf.qi, nf.pass_at = 0, now_ms()
+  end
+  while nf.qi < #nf.queue do
+    nf.qi = nf.qi + 1
+    nf.apply_one(nf.queue[nf.qi])
+  end
+end
+_G.wor_nf = nf
+
+local function npc_apply_one(tid, x, y, town, stacks)
+  local p = npc_party(tid) or lord_spawn(tid, x, y, town)
+  if not p then
+    npc.missing = npc.missing + 1
+    return
+  end
+  npc.applied = npc.applied + 1
+  npc_place(p, x, y, town, npc)
+  npc.follow[tid] = true
+  -- Compared with the local army every pass (order-free): the follower's own
+  -- game may change it too (a local fight, recruiting) while the owner's
+  -- row stays the same.
+  if stacks and stacks ~= "" and stacks_key(stacks) ~= stacks_key(lord_stacks_str(p)) then
+    do
+      local n = lord_apply_stacks(p, stacks)
+      if n > 0 then
+        npc.stack_fixes = (npc.stack_fixes or 0) + n
+      end
+    end
+  end
+end
+
+local function npc_apply()
+  if link.npc_in_new and npc.qi >= #npc.queue then
+    link.npc_in_new = false
+    local _, age, body = (link.npc_in or ""):match("^NP|(-?%d+)|(-?%d+)|(.*)$")
+    npc.queue, npc.qi = {}, 0
+    npc.age0, npc.line_t = tonumber(age) or 0, link.npc_in_t or 0
+    if body then
+      local in_table = {}
+      -- row: tid,x,y,town[,stacks]  (stacks since 12.12.2026, may be absent)
+      for row in body:gmatch("[^;]+") do
+        local tid, x, y, town, stacks = row:match("^(-?%d+),(-?%d+),(-?%d+),(-?%d+),?([%d:/%-]*)$")
+        if tid then
+          npc.queue[#npc.queue + 1] = { tonumber(tid), tonumber(x), tonumber(y), tonumber(town), stacks }
+          in_table[tonumber(tid)] = true
+        end
+      end
+      -- a half-empty table is a broken one, not a massacre
+      if #npc.queue * 2 >= #npc.lords then
+        lord_reap(in_table)
+      end
+    end
+  end
+  for _ = 1, NPC_PER_TICK do
+    if npc.qi >= #npc.queue then
+      return
+    end
+    npc.qi = npc.qi + 1
+    local row = npc.queue[npc.qi]
+    npc_apply_one(row[1], row[2], row[3], row[4], row[5])
+  end
+end
+
+-- Hand the lords back to the game's own AI when this client becomes owner.
+local function npc_release()
+  for tid in pairs(npc.follow) do
+    local p = npc_party(tid)
+    if p then
+      pcall(game.party_set_ai_initiative, p, 100)
+    end
+  end
+  npc.follow = {}
+  sv("g_recalculate_ais", 1)
+end
+
+-- ---- The other map parties: caravans, bandits, villagers, ... (NQ table) ----
+-- These have no leader that is the same on every client, so the owner gives
+-- each one a network id (nid = server epoch * 10000 + counter; the epoch comes
+-- from the server, so two owners can never hand out the same id). A follower
+-- keeps a stand-in party per nid, spawned from the same template, and hides
+-- the parties its own game spawned. The owner's AI order travels with each
+-- row and is put back when a follower becomes the owner.
+-- Row: nid,tpl,fac,type,x,y,town,bhvr,objkind,objid,tx,ty,vx,vy,s4,s5,s123,s126,stacks
+--   vx,vy: speed measured by the owner, fixed units per second
+--   s4,s5,s123,s126: the party slots the module's own scripts steer these
+--   parties by (AI state, AI object, home center, 126; see
+--   create_village_farmer_party). -1 where the value is not a fixed party.
+-- A village remembers its farmer party in slot 122 and makes a new one when
+-- that party is gone, so a follower points the village at the stand-in.
+local NQ_SLOT_VILLAGE_FARMER = 122
+local NQ_TYPE_FARMER = 15
+local NQ_TYPE_LAIR = 18
+local NQ_GAP_MS = 500 -- a pause of the map tick this long was a menu, dialog or battle
+--   objkind 0 none, 1 fixed party (town...), 2 lord (troop id), 3 nid,
+--           4 the owner's player, 5 the other player
+local NQ_PER_TICK = 20
+local NQ_STACKS_EVERY = 16
+local NQ_DISCOVER_EVERY = 20 -- passes between full scans for new parties
+local nq = {
+  ready = false, spe = 245, tpl_skip = {}, s_rep = 401, s_type = 0, t_lord = 13, t_rp = 19,
+  ids = nil, i = 0, pass = 0, first_pass = false, hide_new = false, discover = true, vel = {},
+  slots = {}, have_table = false, castle_lo = 0,
+  nid_of = {}, pid_of = {}, counter = 0, cur = {}, seen = {}, stacks = {}, info = {},
+  queue = {}, qi = 0, table_nids = nil,
+  exported = 0, adopted = 0, hidden = 0, applied = 0, spawned = 0, removed = 0, missing = 0,
+  err_sum = 0, err_max = 0, tele = 0, soft = 0, measured = 0,
+  alive = {}, gen = 0,
+}
+
+-- Parties that exist in this frame (rebuilt every tick in npc_tick). An
+-- operation on a party that was removed since a list was made is a script
+-- error on screen, and there is no operation that tests an id quietly.
+local function nq_alive(p)
+  -- The id list is built once and scanned over several ticks; a party removed
+  -- in between gave "Invalid Party ID" (12.12.2026), so ask the engine too.
+  return p ~= nil and nq.alive[p] == nq.gen and cf("party_is_active", p)
+end
+
+local function nq_init()
+  -- remote_player_npc_consts ran in npc_init; the registers are read once.
+  if not run_script("remote_player_npc_consts") then
+    return false
+  end
+  local r = game.reg
+  nq.spe = r[7] or 245
+  nq.tpl_skip = { [r[8] or -1] = true, [r[9] or -1] = true }
+  nq.s_rep, nq.s_type, nq.t_lord, nq.t_rp = r[10] or 401, r[11] or 0, r[12] or 13, r[13] or 19
+  nq.castle_lo = r[14] or 0
+  -- Bandit lairs stay each client's own: the module keeps them hidden until
+  -- found and remembers them in a slot of the bandit template, so a stand-in
+  -- left that slot pointing at a removed party (script errors, 11.12.2026).
+  for tpl = r[15] or 0, (r[16] or 0) - 1 do
+    local lair = lhs("party_template_get_slot", tpl, 3) or 0
+    if lair > 0 then
+      nq.tpl_skip[lair] = true
+    end
+  end
+  nq.ready = true
+  return true
+end
+
+local function nq_script_party(name, p)
+  sv("g_rp_nq_party", p)
+  return run_script(name)
+end
+
+local function nq_stacks(p)
+  local n = lhs("party_get_num_companion_stacks", p) or 0
+  local parts = {}
+  for i = 0, math.min(n, 12) - 1 do
+    local tid = lhs("party_stack_get_troop_id", p, i)
+    local sz = lhs("party_stack_get_size", p, i)
+    if tid and sz and sz > 0 then
+      parts[#parts + 1] = tid .. ":" .. sz
+    end
+  end
+  return #parts > 0 and table.concat(parts, "/") or "-"
+end
+
+-- Orders that have an object party (travel to / patrol / attack / avoid /
+-- negotiate / in town / escort). For the others the engine reports whatever
+-- is in that field, which is not a party id.
+local NQ_OBJ_BHVR = { [1] = true, [3] = true, [4] = true, [5] = true, [7] = true, [8] = true, [10] = true }
+
+local function nq_obj_out(p, bhvr)
+  if not NQ_OBJ_BHVR[bhvr] then
+    return 0, 0
+  end
+  local o = lhs("get_party_ai_object", p)
+  if not o or o < 0 then
+    return 0, 0
+  end
+  if o == 0 then
+    return 4, 0
+  end
+  if o == gv("g_rp_other_party", -1) then
+    return 5, 0
+  end
+  if o <= nq.spe then
+    return 1, o
+  end
+  if nq.nid_of[o] then
+    return 3, nq.nid_of[o]
+  end
+  -- Only ids known to exist: an operation on any other number is a script error.
+  if npc.lord_of and npc.lord_of[o] then
+    return 2, npc.lord_of[o]
+  end
+  return 0, 0
+end
+
+local function nq_obj_in(kind, id)
+  if kind == 1 then
+    return id
+  elseif kind == 2 then
+    return npc_party(id)
+  elseif kind == 3 then
+    local p = nq.pid_of[id]
+    return nq_alive(p) and p or nil
+  elseif kind == 4 then
+    return gv("g_rp_other_party", -1) -- the old owner's player is the other player here
+  elseif kind == 5 then
+    return 0
+  end
+  return nil
+end
+
+-- One party of the local scan. Owner: publish it. Follower: hide strangers.
+local function nq_scan_one(p, owner)
+  if not nq_alive(p) then
+    return -- removed since the id list was made
+  end
+  if p <= nq.spe or p == gv("g_rp_other_party", -1) or p == gv("g_rp_battle_marker", -1) then
+    return
+  end
+  local ty = lhs("party_get_slot", p, nq.s_type) or 0
+  if ty == nq.t_lord or ty == nq.t_rp or ty == NQ_TYPE_LAIR then
+    return
+  end
+  local tpl = lhs("party_get_template_id", p) or -1
+  -- Template 0 is "none": parties made by hand, nothing a follower could spawn.
+  if tpl <= 0 or nq.tpl_skip[tpl] then
+    return
+  end
+  local st = lhs("party_get_slot", p, nq.s_rep) or 0
+  if st ~= 1 then
+    -- A party of this client's own game, not part of the shared world.
+    local adopt
+    if not owner then
+      adopt = false
+    elseif nq.first_pass and st ~= 3 then
+      -- Taking over: with a world to continue, own parties go; the first
+      -- owner of an empty world publishes its own.
+      adopt = not nq.hide_new
+    else
+      adopt = true -- spawned by the game while this client owns the world
+    end
+    if adopt then
+      nq_script_party("remote_player_npc_show_party", p)
+      nq.adopted = nq.adopted + 1
+    elseif st == 3 then
+      return -- this player's own (quest) party: stays as it is
+    elseif not owner and nq.swept and nq.gap_pass and nq.pass - nq.gap_pass <= 1 then
+      -- New right after a menu or dialog: made for this player there (quest
+      -- target, spy, runaway serfs...). Map triggers do not run in menus.
+      nq_script_party("remote_player_npc_keep_party", p)
+      nq.kept = (nq.kept or 0) + 1
+      status("npc: party " .. p .. " (template " .. tpl .. ") appeared in a menu or dialog, kept as this player's own")
+      return
+    else
+      -- Removed only once there is a world to replace it.
+      if owner or nq.have_table then
+        nq_script_party("remote_player_npc_drop_party", p)
+        nq.alive[p] = nil
+        nq.hidden = nq.hidden + 1
+      end
+      return
+    end
+  end
+  if not owner or not cf("party_is_active", p) then
+    return
+  end
+  local nid = nq.nid_of[p]
+  if not nid then
+    nq.counter = nq.counter + 1
+    nid = npc.epoch * 10000 + nq.counter
+    nq.nid_of[p], nq.pid_of[nid] = nid, p
+  end
+  pcall(game.party_get_position, 4, p)
+  local x, y = lhs("position_get_x", 4), lhs("position_get_y", 4)
+  if not x or not y then
+    return
+  end
+  local town = lhs("party_get_attached_to", p) or -1
+  if town < npc.town_lo or town >= npc.town_hi then
+    town = -1
+  end
+  local bhvr = lhs("get_party_ai_behavior", p) or 0
+  local ok, oid = nq_obj_out(p, bhvr)
+  local tx, ty2 = x, y
+  if pcall(game.party_get_ai_target_position, 5, p) then
+    tx, ty2 = lhs("position_get_x", 5) or x, lhs("position_get_y", 5) or y
+  end
+  if not nq.stacks[nid] or nq.pass % NQ_STACKS_EVERY == 0 then
+    nq.stacks[nid] = nq_stacks(p)
+    local function fixed(slot)
+      local v = lhs("party_get_slot", p, slot) or -1
+      return (v > 0 and v <= nq.spe) and v or -1
+    end
+    nq.slots[nid] = string.format("%d,%d,%d,%d", lhs("party_get_slot", p, 4) or 0, fixed(5), fixed(123), fixed(126))
+  end
+  -- Speed between two looks at this party, for the followers' prediction.
+  local now = npc.now or 0
+  local v = nq.vel[nid]
+  local vx, vy = 0, 0
+  if v and now > v.t then
+    vx, vy = (x - v.x) * 1000 / (now - v.t), (y - v.y) * 1000 / (now - v.t)
+    if math.abs(vx) > 10000 or math.abs(vy) > 10000 then
+      vx, vy = 0, 0 -- a jump, not a walk
+    end
+  else
+    v = {}
+    nq.vel[nid] = v
+  end
+  v.x, v.y, v.t = x, y, now
+  nq.cur[nid] = string.format("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%s", nid, tpl,
+    lhs("store_faction_of_party", p) or 0, ty, x, y, town, bhvr, ok, oid, tx, ty2, vx, vy, nq.slots[nid], nq.stacks[nid])
+  nq.seen[nid] = nq.pass
+end
+
+local function nq_scan(owner)
+  if not nq.ids then
+    nq.ids, nq.i = {}, 0
+    nq.discover = not owner or nq.first_pass or nq.pass % NQ_DISCOVER_EVERY == 0
+    if nq.discover then
+      for p in game.partiesIt() do
+        if type(p) == "number" then
+          nq.ids[#nq.ids + 1] = p
+        end
+      end
+    else
+      -- Between full scans only the published parties are read, so a row is
+      -- about a tenth of a second old when the table is built.
+      for p in pairs(nq.nid_of) do
+        nq.ids[#nq.ids + 1] = p
+      end
+    end
+  end
+  for _ = 1, NQ_PER_TICK do
+    nq.i = nq.i + 1
+    if nq.i > #nq.ids then
+      nq.ids = nil
+      if owner then
+        local parts = {}
+        for nid, row in pairs(nq.cur) do
+          if nq.seen[nid] == nq.pass then
+            parts[#parts + 1] = row
+          else
+            -- Gone here (destroyed, merged): it leaves the table.
+            local p = nq.pid_of[nid]
+            nq.cur[nid], nq.seen[nid], nq.stacks[nid], nq.pid_of[nid], nq.vel[nid] = nil, nil, nil, nil, nil
+            nq.slots[nid] = nil
+            if p then
+              nq.nid_of[p] = nil
+            end
+          end
+        end
+        link.nq_out = "NQ|" .. tostring(npc.epoch) .. "|0|" .. table.concat(parts, ";")
+        link.nq_fresh = true
+        nq.exported = #parts
+        nq.hide_new, nq.first_pass = false, false -- takeover rules: first pass only
+      end
+      -- The first full follower pass with a table clears this game's own
+      -- world; only after it can a new party be told from an old one.
+      if not owner and nq.have_table and nq.discover then
+        nq.swept = true
+      end
+      nq.pass = nq.pass + 1
+      return
+    end
+    nq_scan_one(nq.ids[nq.i], owner)
+  end
+end
+
+local function nq_apply_stacks(p, nid, stacks)
+  local info = nq.info[nid]
+  if info.stacks == stacks or stacks == "-" then
+    return
+  end
+  info.stacks = stacks
+  pcall(game.party_clear, p)
+  for tid, n in stacks:gmatch("(%d+):(%d+)") do
+    pcall(game.party_add_members, p, tonumber(tid), tonumber(n))
+  end
+end
+
+local function nq_apply_one(row)
+  local nid, tpl, fac, ty, x, y, town = row[1], row[2], row[3], row[4], row[5], row[6], row[7]
+  local p = nq.pid_of[nid]
+  if p and not nq_alive(p) then
+    nq.nid_of[p], nq.pid_of[nid], p = nil, nil, nil
+  end
+  if not p then
+    sv("g_rp_nq_tpl", tpl)
+    sv("g_rp_nq_x", x)
+    sv("g_rp_nq_y", y)
+    sv("g_rp_nq_fac", fac)
+    sv("g_rp_nq_type", ty)
+    pcall(function()
+      game.reg[0] = -1
+    end)
+    run_script("remote_player_npc_proxy_spawn")
+    p = game.reg[0]
+    -- The template check guards against a stale register after a failed call.
+    if not p or p <= nq.spe or lhs("party_get_template_id", p) ~= tpl then
+      nq.missing = nq.missing + 1
+      return
+    end
+    nq.pid_of[nid], nq.nid_of[p] = p, nid
+    nq.info[nid] = {}
+    if nq.obj_set then
+      nq.obj_set[p] = nil -- engine reuses party ids: a new stand-in needs its object set
+    end
+    nq.alive[p] = nq.gen
+    nq.spawned = nq.spawned + 1
+  end
+  nq.applied = nq.applied + 1
+  local info = nq.info[nid] or {}
+  nq.info[nid] = info
+  info.bhvr, info.ok, info.oid, info.tx, info.ty = row[8], row[9], row[10], row[11], row[12]
+  nq_apply_stacks(p, nid, row[19])
+  local sig = row[15] .. "," .. row[16] .. "," .. row[17] .. "," .. row[18]
+  if info.slots ~= sig then
+    info.slots = sig
+    pcall(game.party_set_slot, p, 4, row[15])
+    for i, slot in ipairs({ 5, 123, 126 }) do
+      if row[15 + i] > 0 then
+        pcall(game.party_set_slot, p, slot, row[15 + i])
+      end
+    end
+  end
+  if ty == NQ_TYPE_FARMER and row[17] > 0 and info.home ~= row[17] then
+    info.home = row[17]
+    pcall(game.party_set_slot, row[17], NQ_SLOT_VILLAGE_FARMER, p)
+  end
+  nq.dbg = NPC_DEBUG and string.format("nid=%d tpl=%d type=%d bhvr=%d obj=%d/%d", nid, tpl, ty, row[8], row[9], row[10])
+  local obj = NQ_OBJ_BHVR[info.bhvr or 0] and nq_obj_in(info.ok or 0, info.oid or 0) or nil
+  npc_place(p, x, y, town, nq, row[13] / 1000, row[14] / 1000, obj)
+end
+
+local function nq_apply()
+  if link.nq_in_new and nq.qi >= #nq.queue then
+    link.nq_in_new = false
+    local _, age, body = (link.nq_in or ""):match("^NQ|(-?%d+)|(-?%d+)|(.*)$")
+    nq.queue, nq.qi, nq.table_nids = {}, 0, {}
+    nq.age0, nq.line_t = tonumber(age) or 0, link.nq_in_t or 0
+    if body then
+      for rowtext in body:gmatch("[^;]+") do
+        local row, n = {}, 0
+        for field in rowtext:gmatch("[^,]+") do
+          n = n + 1
+          row[n] = n < 19 and tonumber(field) or field
+        end
+        local whole = n == 19
+        for i = 1, 18 do
+          whole = whole and row[i] ~= nil
+        end
+        if whole then -- a row of another shape (older client) is skipped
+          nq.queue[#nq.queue + 1] = row
+          nq.table_nids[row[1]] = true
+        end
+      end
+    end
+  end
+  for _ = 1, NQ_PER_TICK do
+    if nq.qi >= #nq.queue then
+      break
+    end
+    nq.qi = nq.qi + 1
+    nq_apply_one(nq.queue[nq.qi])
+  end
+  -- Whole table applied: stand-ins the owner no longer has are removed.
+  if nq.table_nids and nq.qi >= #nq.queue and #nq.queue > 0 then
+    for nid, p in pairs(nq.pid_of) do
+      if not nq.table_nids[nid] then
+        if nq_alive(p) then
+          nq_script_party("remote_player_npc_proxy_remove", p)
+        end
+        nq.alive[p] = nil
+        nq.pid_of[nid], nq.nid_of[p], nq.info[nid] = nil, nil, nil
+        nq.removed = nq.removed + 1
+      end
+    end
+    nq.table_nids = nil
+    nq.have_table = true -- from here on this client's own spawns are dropped
+  end
+end
+
+-- This client became the owner: its stand-ins become the real parties and
+-- get back the AI order the old owner last reported for them.
+local function nq_release()
+  local n = 0
+  for nid, p in pairs(nq.pid_of) do
+    local info = nq.info[nid]
+    if info and info.bhvr and nq_alive(p) then
+      -- An object only for the orders that use one (travel to / patrol /
+      -- attack / avoid / negotiate / in town / escort); elsewhere the engine
+      -- reports 0, which is also the player's party id.
+      local o = NQ_OBJ_BHVR[info.bhvr] and nq_obj_in(info.ok or 0, info.oid or 0) or nil
+      pcall(game.party_set_ai_initiative, p, 100)
+      pcall(game.party_set_ai_behavior, p, info.bhvr)
+      if o and o >= 0 then
+        pcall(game.party_set_ai_object, p, o)
+      end
+      pcall(game.party_get_position, 5, p)
+      pcall(game.position_set_x, 5, info.tx)
+      pcall(game.position_set_y, 5, info.ty)
+      pcall(game.party_set_ai_target_position, p, 5)
+      n = n + 1
+    end
+    nq.stacks[nid] = info and info.stacks or nil
+  end
+  -- Ids handed out from now on carry the new epoch, so they cannot clash.
+  nq.counter, nq.cur, nq.seen, nq.ids, nq.vel = 0, {}, {}, nil, {}
+  -- Check for the log: villages whose farmer party is alive here. A low
+  -- number next to many farmer stand-ins means the village trigger will
+  -- spawn duplicates.
+  local farms = 0
+  for v = nq.castle_lo, npc.town_hi - 1 do
+    local fp = lhs("party_get_slot", v, NQ_SLOT_VILLAGE_FARMER) or 0
+    if fp > 0 and nq_alive(fp) and cf("party_is_active", fp) then
+      farms = farms + 1
+    end
+  end
+  nq.farms = farms
+  return n
+end
+
+local function npc_tick(t)
+  if not link.up or not link.own_epoch or link.own_epoch <= 0 then
+    return
+  end
+  if not npc.ready and not npc_init(t) then
+    return
+  end
+  if not nq.ready and not nq_init() then
+    return
+  end
+  if nq.last_t and t - nq.last_t > NQ_GAP_MS then
+    nq.gap_pass = nq.pass
+  end
+  nq.last_t = t
+  nq.gen = nq.gen + 1
+  for p in game.partiesIt() do
+    nq.alive[p] = nq.gen
+  end
+  pcall(game.set_fixed_point_multiplier, 1000)
+  npc.now = t
+  local me = gv("g_rp_local_slot", 0)
+  if link.own_epoch ~= npc.epoch then
+    npc.epoch = link.own_epoch
+    npc.mine = link.own_slot == me
+    npc.scan, npc.cur = 0, {}
+    nc.scan, nc.cur = 0, {}
+    link.npc_out, link.nc_out, link.nl_out, link.nf_out = nil, nil, nil, nil
+    link.nq_out, link.nq_fresh = nil, false
+    nq.ids = nil
+    status("npc owner epoch " .. npc.epoch .. ": " .. (npc.mine and "I simulate the lords" or ("following slot " .. tostring(link.own_slot))))
+    -- The module's world triggers (bandit/farmer/caravan spawns, party AI,
+    -- sieges, raids) run only on the owner; see module_rp_quiet.
+    sv("g_rp_world_sim", npc.mine and 1 or 0)
+    if npc.mine then
+      -- A seed table from the previous owner may arrive in the next moments;
+      -- it is applied before the lords are handed back to the game's AI.
+      npc.release_at = t + 800
+    end
+  end
+  if npc.mine then
+    npc_apply() -- only ever the seed from the previous owner
+    nq_apply()
+    nc.apply()
+    nl.apply()
+    nf.apply()
+    if npc.release_at and t >= npc.release_at and npc.qi >= #npc.queue and nq.qi >= #nq.queue
+        and nc.qi >= #nc.queue and not link.nc_in_new and nl.qi >= #nl.queue and not link.nl_in_new
+        and not link.nf_in_new
+        and not link.nq_in_new then
+      npc.release_at = nil
+      npc_release()
+      -- With a world already running (server table or stand-ins here), the
+      -- parties this client's own game spawned stay hidden; a first owner
+      -- adopts them instead.
+      nq.hide_new = (link.own_held or 0) > 0 or next(nq.pid_of) ~= nil
+      nq.first_pass = true
+      status("npc takeover: " .. nq_release() .. " stand-ins got their AI order back, own parties "
+        .. (nq.hide_new and "removed" or "published") .. ", villages with a live farmer party: " .. tostring(nq.farms))
+    end
+    if not npc.release_at then
+      npc_export()
+      nq_scan(true)
+      nc.export()
+      if t - (nl.export_at or 0) >= 1000 then
+        nl.export_at = t
+        nl.export()
+        nf.export()
+      end
+    end
+  else
+    npc_apply()
+    nq_apply()
+    nc.apply()
+    nl.apply()
+    nf.apply()
+    nq_scan(false)
+  end
+  if t - npc.log_t >= 2000 or t < npc.log_t then
+    npc.log_t = t
+    local ok, f = pcall(io.open, NPC_LOG, "a")
+    if ok and f then
+      if npc.mine then
+        f:write(string.format("%s OWNER epoch=%d exported=%d\n", os.date("%H:%M:%S"), npc.epoch, npc.exported))
+      else
+        f:write(string.format("%s FOLLOW epoch=%d applied=%d missing=%d gap_avg=%.2f gap_max=%.2f soft=%d teleport=%d\n",
+          os.date("%H:%M:%S"), npc.epoch, npc.applied, npc.missing,
+          npc.measured > 0 and npc.err_sum / npc.measured / 1000 or 0, npc.err_max / 1000, npc.soft, npc.tele))
+      end
+      if npc.mine then
+        f:write(string.format("%s OWNER others exported=%d adopted=%d dropped=%d\n", os.date("%H:%M:%S"),
+          nq.exported, nq.adopted, nq.hidden))
+      else
+        f:write(string.format("%s FOLLOW others applied=%d spawned=%d removed=%d missing=%d dropped=%d gap_avg=%.2f gap_max=%.2f soft=%d teleport=%d moving=%d along=%.2f speed=%.2f/s still_far=%d raw_age=%d queue=%d speed_fixes=%d speed_dev=%.2f\n",
+          os.date("%H:%M:%S"), nq.applied, nq.spawned, nq.removed, nq.missing, nq.hidden,
+          nq.measured > 0 and nq.err_sum / nq.measured / 1000 or 0, nq.err_max / 1000, nq.soft, nq.tele,
+          nq.al_n or 0, (nq.al_n or 0) > 0 and nq.al_sum / nq.al_n / 1000 or 0,
+          (nq.al_n or 0) > 0 and nq.sp_sum / nq.al_n or 0, nq.still_far or 0,
+          (nq.al_n or 0) > 0 and nq.age_sum / nq.al_n or 0, (nq.al_n or 0) > 0 and nq.age_q / nq.al_n or 0,
+          nq.spd_n or 0, (nq.spd_n or 0) > 0 and nq.spd_sum / nq.spd_n or 0))
+        nq.al_sum, nq.al_n, nq.sp_sum, nq.still_far, nq.age_sum, nq.age_q = 0, 0, 0, 0, 0, 0
+        nq.spd_n, nq.spd_sum = 0, 0
+      end
+      f:close()
+    end
+    npc.applied, npc.missing, npc.err_sum, npc.err_max, npc.tele, npc.soft, npc.measured = 0, 0, 0, 0, 0, 0, 0
+    nq.adopted, nq.hidden, nq.applied, nq.spawned, nq.removed, nq.missing = 0, 0, 0, 0, 0, 0
+    nq.err_sum, nq.err_max, nq.tele, nq.soft, nq.measured = 0, 0, 0, 0, 0
+    nq.dbg_n = 0
+  end
+end
+
+-- ---- Speed-up block (coop main.lua:3237) ----
+-- Ctrl+Space runs the campaign clock fast on one client only, which pulls the
+-- two worlds apart. While the keys are held the module opens a menu (a menu
+-- stops the world) and the server is told.
+local KEY_SPACE, KEY_LCTRL, KEY_RCTRL = 0x39, 0x1d, 0x9d
+local speed = { told = -100000, checked = false }
+
+local function speed_tick(t)
+  local okS, sp = pcall(game.key_is_down, KEY_SPACE)
+  local ok1, c1 = pcall(game.key_is_down, KEY_LCTRL)
+  local ok2, c2 = pcall(game.key_is_down, KEY_RCTRL)
+  if not speed.checked then
+    speed.checked = true
+    status("speed-up watch: keys readable=" .. tostring(okS and ok1 and ok2) .. " space=" .. tostring(sp) .. " ctrl=" .. tostring(c1))
+  end
+  local held = okS and sp == true and ((ok1 and c1 == true) or (ok2 and c2 == true))
+  if corr.test_speedup then
+    held = true
+  end
+  if not held then
+    return
+  end
+  if t - speed.told >= 3000 or t < speed.told then
+    speed.told = t
+    status("speed-up blocked")
+    link_send_event("SPEEDUP", "blocked")
+    link_write(t) -- the menu below stops this tick, so hand the event over now
+  end
+  run_script("remote_player_block_speedup")
+end
+
+local function link_tick()
+  local t = now_ms()
+  if t < link.last_in or t < link.last_out then
+    link.last_in, link.last_out, link.last_clock = -1000, -1000, -100000  -- timer restarted
+  end
+  if t - link.last_in >= LINK_IN_MS then
+    link.last_in = t
+    link_read(t)
+  end
+  if link.up and not link.hello then
+    link.hello = true
+    link_send_event("HELLO", "lua")
+  end
+  if t - link.last_out >= LINK_OUT_MS then
+    link.last_out = t
+    link_write(t)
+  end
+  corr_tick(t)
+  npc_tick(t)
+  speed_tick(t)
+end
+
+-- Off the world map (town/village/camp/invite menus, message boxes) the
+-- engine runs no OnWorldTrigger, so without this the link stood still: server
+-- events (BOX, DUEL ...) waited until the player left the menu and lua_age
+-- grew without bound. Called from the native frame hook. Only the link I/O
+-- runs here; map work (other party, NPCs, correction, speed) waits for the map.
+local world_started = false
+local function link_io_tick()
+  if not world_started then
+    return -- startup screens: no player party yet ("Invalid Party ID: 0")
+  end
+  local t = now_ms()
+  if t < link.last_in or t < link.last_out then
+    link.last_in, link.last_out, link.last_clock = -1000, -1000, -100000
+  end
+  if t - link.last_in >= LINK_IN_MS then
+    link.last_in = t
+    link_read(t, true)
+  end
+  if t - link.last_out >= LINK_OUT_MS then
+    link.last_out = t
+    link_write(t)
+  end
+end
+
+-- Diagnostic: report the other player's party and the battle marker to the
+-- server log (fixed read-only report, nothing is executed from the data).
+link_on("DBG", function()
+  local function info(p)
+    if not p or p <= 0 then
+      return "none"
+    end
+    pcall(game.set_fixed_point_multiplier, 1000)
+    pcall(game.party_get_position, 3, p)
+    local fac = lhs("store_faction_of_party", p)
+    return string.format("id=%d active=%s pos=%s,%s fac=%s bhvr=%s obj=%s opp=%s n=%s",
+      p, tostring(cf("party_is_active", p)), tostring(lhs("position_get_x", 3)), tostring(lhs("position_get_y", 3)),
+      tostring(fac), tostring(lhs("get_party_ai_behavior", p)), tostring(lhs("get_party_ai_object", p)),
+      tostring(lhs("party_get_battle_opponent", p)), tostring(lhs("party_get_num_companions", p)))
+  end
+  local g, m = gv("g_rp_other_party", -1), gv("g_rp_battle_marker", -1)
+  local rel = "?"
+  if g > 0 and m > 0 then
+    rel = tostring(lhs("store_relation", lhs("store_faction_of_party", g), lhs("store_faction_of_party", m)))
+  end
+  link_send_event("DBG", "ghost " .. info(g) .. " ; marker " .. info(m) .. " ; rel=" .. rel
+    .. " state=" .. tostring(gv("g_rp_other_state", -1)) .. " hidden=" .. tostring(gv("g_rp_other_hidden", -1)))
+end)
+
+-- Server text for the message log (test / admin announcements).
+link_on("MSG", function(data)
+  game.display_message(tostring(data))
+  if _G.wor_panel_note then
+    _G.wor_panel_note(data)
+  end
+end)
+
+function game.OnGameLoad()
+  -- Runs during "Loading setting data": no party exists yet, so party ops
+  -- here raised "Invalid Party ID: 0". The first OnWorldTrigger dumps.
+  status("OnGameLoad armed=" .. tostring(armed))
+end
+
+-- World host (slot 2, module LitdumSrcW, runs on the server machine): no
+-- player. It always simulates the world (the link server makes it the NPC
+-- owner) and its clock is the world clock. Its own party waits attached to a
+-- town (attached parties cannot be attacked) and rests, so map time runs on
+-- its own; any menu or dialog the game opens is closed back to the map.
+local HOST_SLOT = 2
+local host = { checked = false, on = false, attached = false, last_hours = -1,
+  hours_at = 0, rest_at = -1e9, rest_n = 0, log_at = 0 }
+local HOST_REST_HOURS = 24 * 30
+local HOST_REST_SPEED = 1
+local HOST_STALL_MS = 15000
+-- 12.12.2026: Litdum pulls every party onto the player's pace by measuring how
+-- far the player's own party went in 0.25 h ($g_litdum_speed_dist). The host's
+-- party never moves, so there no party was pulled and all walked at native
+-- speed (~2.4x the player; the user saw them fast). A guessed distance (750)
+-- was in the wrong unit and drove them to the cap. Now: no feedback on the
+-- host, every party gets the player's own multiplier (42% of native).
+local HOST_PARTY_MULT = 42
+local HOST_MULT_EVERY_MS = 5000
+
+local function is_host()
+  if not host.checked then
+    local slot = gv("g_rp_local_slot", -1)
+    if slot == nil or slot < 0 then
+      return false
+    end
+    host.checked = true
+    host.on = slot == HOST_SLOT
+    status("world host mode=" .. tostring(host.on) .. " slot=" .. tostring(slot))
+  end
+  return host.on
+end
+_G.wor_is_host = function()
+  return host.checked and host.on
+end
+
+local function host_tick()
+  local t = now_ms()
+  if not host.attached then
+    local town = gv("g_starting_town", -1)
+    if town and town > 0 then
+      local ok = pcall(game.party_attach_to_party, 0, town)
+      host.attached = ok
+      status("world host: party attached to town " .. tostring(town) .. " ok=" .. tostring(ok))
+    end
+  end
+  if gv("g_litdum_speed_dist", 0) ~= 0 then
+    sv("g_litdum_speed_dist", 0) -- Litdum's feedback loop stays off here
+  end
+  if t - (host.mult_at or -1e9) >= HOST_MULT_EVERY_MS then
+    host.mult_at = t
+    for p in game.partiesIt() do
+      if p ~= 0 and (lhs("party_get_slot", p, 1001) or 0) ~= HOST_PARTY_MULT then
+        pcall(game.party_set_slot, p, 1001, HOST_PARTY_MULT)
+      end
+    end
+  end
+  local hours = lhs("store_current_hours") or 0
+  if hours ~= host.last_hours then
+    host.last_hours, host.hours_at = hours, t
+  end
+  -- Clock stopped (rest ended or never started): rest again. One game hour
+  -- takes a few real seconds, so only a long stall means the rest is over;
+  -- re-issuing a running rest stacks its speed (12.12.2026: 15 -> 100 h/min).
+  if t - host.hours_at > HOST_STALL_MS and t - host.rest_at > HOST_STALL_MS then
+    host.rest_at = t
+    host.rest_n = host.rest_n + 1
+    local ok, err = pcall(game.rest_for_hours, HOST_REST_HOURS, HOST_REST_SPEED, 0)
+    status("world host: rest #" .. host.rest_n .. " at hour " .. hours .. " ok=" .. tostring(ok) .. " " .. tostring(err or ""))
+  end
+  if t - host.log_at > 60000 then
+    host.log_at = t
+    status("world host: hour " .. hours .. " owner=" .. tostring(link.own_slot))
+  end
+end
+
+-- World clock from the server (CLK|hours): forward only, as soon as we are
+-- more than CLOCK_LAG_HOURS behind. Done here, not in the module script, so
+-- the routine catch-up of a waiting player prints nothing; big jumps
+-- (joining, host restart) say so once.
+local CLOCK_LAG_HOURS = 1
+local CLOCK_NOTE_HOURS = 24
+local clock = { at = -1e9 }
+local function clock_sync()
+  local world = link.world_hours
+  if not world or world <= 0 then
+    return
+  end
+  -- Captivity (12.12.2026): Native counts the hours on this game's clock,
+  -- which stands still in the menus and runs fast while resting, so the
+  -- captivity ended at once (+101 h catch-up; then +25 h of rest in 5 s).
+  -- Once the wilderness check is armed (menu 160) the hours left are counted
+  -- on the world clock: the check is held off until the world gets there.
+  if gv("g_player_is_captive", 0) == 1 and gv("auto_menu", -1) == 160 then
+    local here = lhs("store_current_hours") or 0
+    if not clock.cap then
+      local left = math.max(1, gv("g_check_autos_at_hour", 0) - here)
+      clock.cap = world + left
+      clock.cap_rest = true
+      status("captivity: " .. left .. " h, until world hour " .. clock.cap)
+    end
+    if world < clock.cap then
+      if gv("g_check_autos_at_hour", 0) < here + 500 then
+        sv("g_check_autos_at_hour", here + 1000)
+      end
+    elseif gv("g_check_autos_at_hour", 0) > here then
+      sv("g_check_autos_at_hour", here)
+      status("captivity: world hour " .. world .. " reached, check now")
+    end
+  elseif clock.cap and gv("g_player_is_captive", 0) ~= 1 then
+    clock.cap = nil
+  end
+  local t = now_ms()
+  if t - clock.at < 1000 then
+    return
+  end
+  clock.at = t
+  local here = lhs("store_current_hours") or 0
+  local behind = world - here
+  if is_host() and behind < CLOCK_NOTE_HOURS then
+    -- 12.12.2026: the world host owns the clock. Only the start-up catch-up
+    -- to the saved world hour (a day or more) is taken; its small catch-ups
+    -- to a server clock a moment ahead were +15 h jumps every ~25 s, the
+    -- whole map lurched and every follower with it.
+    if behind >= 2 and t - (clock.host_note or 0) > 60000 then
+      clock.host_note = t
+      status("world host: server clock " .. world .. " is " .. behind .. " h ahead, ignored")
+    end
+    return
+  end
+  if behind > CLOCK_LAG_HOURS then
+    local ok = pcall(game.set_campaign_time, world * 100000)
+    if behind >= CLOCK_NOTE_HOURS then
+      status("clock: +" .. behind .. "h to world hour " .. world .. " ok=" .. tostring(ok))
+      pcall(game.display_message, "[WoR] World time: day " .. (math.floor(world / 24) + 1) .. ".")
+    end
+  end
+  if clock.cap_rest then
+    -- the catch-up also ends Native's captivity rest: sit out the rest
+    clock.cap_rest = nil
+    -- at the map's own pace (Native's rest runs the local clock fast)
+    pcall(game.rest_for_hours, 1000, 1, 0)
+  end
+end
+
+-- ---- Player state on the server (section 2 step 6) ----
+-- The server keeps each player's position, gold and army. When this game
+-- starts it answers our HELLO with PRESTORE (that state, or "none"); it is
+-- applied once the starter kit is in, and only then do we start sending our
+-- own state (PSAVE), so a fresh game never overwrites the saved one.
+local pstate = { pending = nil, done = false, started_at = nil, save_at = 0, last = nil, SAVE_MS = 10000, POS = 9, S_REL = 22 }
+link_on("PRESTORE", function(data)
+  if not pstate.done then
+    pstate.pending = data
+  end
+end)
+
+function pstate.exists(name)
+  local ok, f = pcall(io.open, name, "r")
+  if ok and f then
+    f:close()
+    return true
+  end
+  return false
+end
+
+-- Inventory of the player troop (slots 0-9 are the equipment):
+-- slot:item:modifier:amount/... ("-" empty)
+function pstate.inv_str()
+  local parts = {}
+  for i = 0, (lhs("troop_get_inventory_capacity", 0) or 0) - 1 do
+    local it = lhs("troop_get_inventory_slot", 0, i) or -1
+    if it >= 0 then
+      parts[#parts + 1] = string.format("%d:%d:%d:%d", i, it, lhs("troop_get_inventory_slot_modifier", 0, i) or 0,
+        lhs("troop_inventory_slot_get_item_amount", 0, i) or 0)
+    end
+  end
+  return #parts > 0 and table.concat(parts, "/") or "-"
+end
+
+-- Companions (hero stacks of the main party except the player himself).
+function pstate.heroes()
+  local list = {}
+  for i = 0, (lhs("party_get_num_companion_stacks", 0) or 0) - 1 do
+    local tid = lhs("party_stack_get_troop_id", 0, i)
+    if tid and tid > 0 and cf("troop_is_hero", tid) then
+      list[#list + 1] = tid
+    end
+  end
+  return list
+end
+
+-- The player's relation with each lord (troop slot 22, this client's own
+-- player): tid:value/... for the non-zero ones.
+function pstate.rel_str()
+  local parts = {}
+  for i = 1, #npc.lords do
+    local v = lhs("troop_get_slot", npc.lords[i], pstate.S_REL) or 0
+    if v ~= 0 then
+      parts[#parts + 1] = npc.lords[i] .. ":" .. v
+    end
+  end
+  return #parts > 0 and table.concat(parts, "/") or "-"
+end
+
+-- Prisoners (12.12.2026): "tid:n/..." or "-".
+function pstate.pris_str()
+  local parts = {}
+  for i = 0, (lhs("party_get_num_prisoner_stacks", 0) or 0) - 1 do
+    local tid = lhs("party_prisoner_stack_get_troop_id", 0, i) or -1
+    local n = lhs("party_prisoner_stack_get_size", 0, i) or 0
+    -- captured lords come back from the world (NL), not from this save
+    if tid >= 0 and n > 0 and not cf("troop_is_hero", tid) then
+      parts[#parts + 1] = tid .. ":" .. n
+    end
+  end
+  return #parts > 0 and table.concat(parts, "/") or "-"
+end
+
+function pstate.apply_pris(pris)
+  for i = (lhs("party_get_num_prisoner_stacks", 0) or 0) - 1, 0, -1 do
+    local tid = lhs("party_prisoner_stack_get_troop_id", 0, i) or -1
+    local n = lhs("party_prisoner_stack_get_size", 0, i) or 0
+    if tid >= 0 and n > 0 and not cf("troop_is_hero", tid) then
+      pcall(game.party_remove_prisoners, 0, tid, n)
+    end
+  end
+  local k = 0
+  for tid, n in tostring(pris):gmatch("(%d+):(%d+)") do
+    pcall(game.party_add_prisoners, 0, tonumber(tid), tonumber(n))
+    k = k + tonumber(n)
+  end
+  return "prisoners " .. k
+end
+
+-- Characters (12.12.2026): the player and companions keep their experience,
+-- attributes, skills, weapon skills and unspent points across restarts:
+-- "tid:xp:attr pts:skill pts:wpn pts:a,a,a,a:s,...(42):p,...(7)" joined by "~".
+pstate.N_ATTR, pstate.N_SKILL, pstate.N_PROF = 4, 42, 7
+function pstate.chars_str()
+  local out = {}
+  local list = { 0 }
+  for _, tid in ipairs(pstate.heroes()) do
+    list[#list + 1] = tid
+  end
+  for _, tid in ipairs(list) do
+    local a, s, w = {}, {}, {}
+    for i = 0, pstate.N_ATTR - 1 do
+      a[#a + 1] = lhs("store_attribute_level", tid, i) or 0
+    end
+    for i = 0, pstate.N_SKILL - 1 do
+      s[#s + 1] = lhs("store_skill_level", i, tid) or 0
+    end
+    for i = 0, pstate.N_PROF - 1 do
+      w[#w + 1] = lhs("store_proficiency_level", tid, i) or 0
+    end
+    out[#out + 1] = string.format("%d:%d:%d:%d:%d:%s:%s:%s", tid, lhs("troop_get_xp", tid) or 0,
+      lhs("troop_get_attribute_points", tid) or 0, lhs("troop_get_skill_points", tid) or 0,
+      lhs("troop_get_proficiency_points", tid) or 0,
+      table.concat(a, ","), table.concat(s, ","), table.concat(w, ","))
+  end
+  return table.concat(out, "~")
+end
+
+function pstate.apply_chars(chars)
+  local n = 0
+  for tid, xp, ap, sp, pp, a, s, w in tostring(chars):gmatch("(%d+):(%d+):(%d+):(%d+):(%d+):([%d,]+):([%d,]+):([%d,]+)") do
+    tid, xp = tonumber(tid), tonumber(xp)
+    local have = lhs("troop_get_xp", tid) or 0
+    if xp > have then
+      pcall(game.add_xp_to_troop, xp - have, tid)
+    end
+    local i = 0
+    for v in a:gmatch("%d+") do
+      pcall(game.troop_set_attribute, tid, i, tonumber(v))
+      i = i + 1
+    end
+    i = 0
+    for v in s:gmatch("%d+") do
+      pcall(game.troop_set_skill, tid, i, tonumber(v))
+      i = i + 1
+    end
+    i = 0
+    for v in w:gmatch("%d+") do
+      pcall(game.troop_set_proficiency, tid, i, tonumber(v))
+      i = i + 1
+    end
+    pcall(game.troop_set_attribute_points, tid, tonumber(ap))
+    pcall(game.troop_set_skill_points, tid, tonumber(sp))
+    pcall(game.troop_set_proficiency_points, tid, tonumber(pp))
+    n = n + 1
+  end
+  return "characters " .. n
+end
+
+-- Soldier experience per stack (toward upgrades): "tid:xp/...".
+function pstate.sxp_str()
+  local parts = {}
+  for i = 0, (lhs("party_get_num_companion_stacks", 0) or 0) - 1 do
+    local tid = lhs("party_stack_get_troop_id", 0, i) or -1
+    if tid > 0 and not cf("troop_is_hero", tid) then
+      parts[#parts + 1] = tid .. ":" .. (lhs("party_stack_get_experience", 0, i) or 0)
+    end
+  end
+  return #parts > 0 and table.concat(parts, "/") or "-"
+end
+
+function pstate.apply_sxp(sxp)
+  local want = {}
+  for tid, xp in tostring(sxp):gmatch("(%d+):(%d+)") do
+    want[tonumber(tid)] = tonumber(xp)
+  end
+  local n = 0
+  for i = 0, (lhs("party_get_num_companion_stacks", 0) or 0) - 1 do
+    local tid = lhs("party_stack_get_troop_id", 0, i) or -1
+    local have = lhs("party_stack_get_experience", 0, i) or 0
+    if want[tid] and want[tid] > have then
+      pcall(game.party_add_xp_to_stack, 0, i, want[tid] - have)
+      n = n + 1
+    end
+  end
+  return "soldier xp " .. n
+end
+
+function pstate.read()
+  pcall(game.set_fixed_point_multiplier, 1000)
+  pcall(game.party_get_position, pstate.POS, 0)
+  local x, y = lhs("position_get_x", pstate.POS), lhs("position_get_y", pstate.POS)
+  local h = pstate.heroes()
+  return string.format("%d|%d|%d|%s|%s|%s|%s|%s|%s|%s", x or 0, y or 0, lhs("store_troop_gold", 0) or 0, lord_stacks_str(0),
+    pstate.inv_str(), #h > 0 and table.concat(h, "/") or "-", npc.ready and pstate.rel_str() or "?", pstate.pris_str(),
+    pstate.chars_str(), pstate.sxp_str())
+end
+
+function pstate.apply_more(inv, heroes, rel)
+  local out = {}
+  if inv and inv ~= "" then
+    for i = 0, (lhs("troop_get_inventory_capacity", 0) or 0) - 1 do
+      pcall(game.troop_set_inventory_slot, 0, i, -1)
+    end
+    local n = 0
+    for i, it, imod, amt in inv:gmatch("(%d+):(%d+):(%d+):(%d+)") do
+      i, it, imod, amt = tonumber(i), tonumber(it), tonumber(imod), tonumber(amt)
+      pcall(game.troop_set_inventory_slot, 0, i, it)
+      pcall(game.troop_set_inventory_slot_modifier, 0, i, imod)
+      if amt > 0 then
+        pcall(game.troop_inventory_slot_set_item_amount, 0, i, amt)
+      end
+      n = n + 1
+    end
+    out[#out + 1] = "items " .. n
+  end
+  if heroes and heroes ~= "" then
+    local want, have = {}, {}
+    for tid in heroes:gmatch("%d+") do
+      want[tonumber(tid)] = true
+    end
+    for _, tid in ipairs(pstate.heroes()) do
+      have[tid] = true
+      if not want[tid] then
+        pcall(game.party_remove_members, 0, tid, 1)
+      end
+    end
+    local added = 0
+    for tid in pairs(want) do
+      if not have[tid] then
+        pcall(game.party_add_members, 0, tid, 1)
+        added = added + 1
+      end
+    end
+    out[#out + 1] = "companions +" .. added
+  end
+  if rel and rel ~= "" and rel ~= "?" and npc.ready then
+    local want = {}
+    for tid, v in rel:gmatch("(%d+):(-?%d+)") do
+      want[tonumber(tid)] = tonumber(v)
+    end
+    local n = 0
+    for i = 1, #npc.lords do
+      local tid = npc.lords[i]
+      local v = want[tid] or 0
+      if (lhs("troop_get_slot", tid, pstate.S_REL) or 0) ~= v then
+        pcall(game.troop_set_slot, tid, pstate.S_REL, v)
+        n = n + 1
+      end
+    end
+    out[#out + 1] = "relations " .. n
+  end
+  return table.concat(out, ", ")
+end
+
+function pstate.apply(data)
+  -- x|y|gold|stacks[|inventory|companions|relations] (the last three since 12.12.2026 evening)
+  local x, y, gold, stacks, more = data:match("^(-?%d+)|(-?%d+)|(-?%d+)|([%d:/%-]*)(.*)$")
+  if not x then
+    return "bad data " .. data:sub(1, 60)
+  end
+  x, y, gold = tonumber(x), tonumber(y), tonumber(gold)
+  pcall(game.set_fixed_point_multiplier, 1000)
+  pcall(game.position_set_x, pstate.POS, x)
+  pcall(game.position_set_y, pstate.POS, y)
+  pcall(game.party_set_position, 0, pstate.POS)
+  local have = lhs("store_troop_gold", 0) or 0
+  if gold > have then
+    pcall(game.troop_add_gold, 0, gold - have)
+  elseif gold < have then
+    pcall(game.troop_remove_gold, 0, have - gold)
+  end
+  local n = lord_apply_stacks(0, stacks)
+  local inv, heroes, rel, tail = (more or ""):match("^|([^|]*)|([^|]*)|([^|]*)(.*)$")
+  local extra = inv and pstate.apply_more(inv, heroes, rel) or "no inventory data"
+  -- Restored before the prisoners: the prisoner limit depends on a skill.
+  local pris, chars, sxp = (tail or ""):match("^|([^|]*)|?([^|]*)|?([^|]*)$")
+  if chars and chars ~= "" then
+    extra = extra .. ", " .. pstate.apply_chars(chars)
+  end
+  if sxp and sxp ~= "" then
+    extra = extra .. ", " .. pstate.apply_sxp(sxp)
+  end
+  if pris then
+    extra = extra .. ", " .. pstate.apply_pris(pris)
+  end
+  return string.format("pos %d,%d gold %d->%d army %d changes, %s", x, y, have, gold, n, extra)
+end
+
+function pstate.tick()
+  local t = now_ms()
+  pstate.started_at = pstate.started_at or t
+  if not pstate.done then
+    if not pstate.pending or t - pstate.started_at < 3000 then
+      return
+    end
+    -- the starter kit (gold, army) goes in first, or it would add on top
+    if pstate.exists(CHAR_FILE) and not pstate.exists("kit_applied.txt") and t - pstate.started_at < 15000 then
+      return
+    end
+    -- relations are per lord: wait for the lord list (a few seconds at most)
+    if not npc.ready and t - pstate.started_at < 20000 then
+      return
+    end
+    if pstate.pending ~= "none" then
+      status("player state restored from the server: " .. pstate.apply(pstate.pending))
+      pcall(game.display_message, "[WoR] Your position, gold and army were restored from the server.")
+    else
+      status("player state: none on the server (new player)")
+    end
+    pstate.done, pstate.pending, pstate.save_at = true, nil, t
+    return
+  end
+  if t - pstate.save_at >= pstate.SAVE_MS then
+    pstate.save_at = t
+    local s = npc.ready and pstate.read() or nil
+    if s and s ~= pstate.last then
+      pstate.last = s
+      link_send_event("PSAVE", s)
+    end
+  end
+end
+
+-- PvE against world parties (12.12.2026). With a world owner every lord,
+-- caravan and bandit a player meets is a stand-in, so a battle fought on the
+-- player's own client only changed the stand-in and the next table put it
+-- back. Now the encounter menu ("send troops") sets $g_rp_pve_mode and goes
+-- back to the map; the player's Lua names the world party to the server
+-- (PVE), the server adds the army it stored for the player and asks the
+-- world owner (PVQ). The owner fights it out with the real party and real
+-- troop levels, applies the enemy's losses there and returns the player's
+-- (PVR): only killed soldiers leave the army, wounded ones stay wounded.
+local pve = { KILL_PCT = 35, ROUNDS = 40, waiting = nil, seeded = false }
+
+function pve.is_lord(tid)
+  for i = 1, #npc.lords do
+    if npc.lords[i] == tid then
+      return true
+    end
+  end
+  return false
+end
+
+-- Player side: the menu asked for a fight against $g_rp_pve_party.
+function pve.tick()
+  local mode = gv("g_rp_pve_mode", 0)
+  if mode <= 0 then
+    return
+  end
+  sv("g_rp_pve_mode", 0)
+  local p = gv("g_rp_pve_party", -1)
+  local kind, id
+  if p > 0 and cf("party_is_active", p) then
+    local lead = lhs("party_stack_get_troop_id", p, 0) or -1
+    if lead > 0 and pve.is_lord(lead) and npc_party(lead) == p then
+      kind, id = "L", lead
+    elseif nq.nid_of[p] then
+      kind, id = "Q", nq.nid_of[p]
+    end
+  end
+  if not kind then
+    pcall(game.display_message, "[WoR] That party is not part of the shared world; nothing happened.", 0xFFFFAAAA)
+    status("pve: party " .. tostring(p) .. " is not a world party")
+    return
+  end
+  if pve.waiting and now_ms() - pve.waiting < (mode == 1 and 60000 or 15000) then
+    pcall(game.display_message, "[WoR] Your last battle is still being decided.", 0xFFFFAAAA)
+    return
+  end
+  pve.waiting = now_ms()
+  pve.target = p
+  link_send_event("PVE", mode .. "|" .. kind .. "|" .. id)
+  status("pve: request mode " .. mode .. " against " .. kind .. " " .. id .. " (party " .. p .. ")")
+  pcall(game.display_message, mode == 1 and "[WoR] Preparing the battle on the battle server..."
+    or "[WoR] Your troops attack. The world server decides the battle...", 0xFF66FFCC)
+end
+
+function pve.parse(s)
+  local list = {}
+  for tid, n, w in tostring(s or ""):gmatch("(%d+):(%d+):?(%d*)") do
+    tid, n, w = tonumber(tid), tonumber(n), tonumber(w) or 0
+    if n - w > 0 then
+      list[#list + 1] = { tid = tid, n = n - w, lvl = lhs("store_character_level", tid) or 1, k = 0, w = 0 }
+    end
+  end
+  return list
+end
+
+function pve.alive(list)
+  local n, pw = 0, 0
+  for _, s in ipairs(list) do
+    n = n + s.n
+    pw = pw + s.n * (s.lvl + 10)
+  end
+  return n, pw
+end
+
+-- One casualty on a random healthy soldier of the list.
+function pve.hit(list, n_alive)
+  local r = math.random(1, n_alive)
+  for _, s in ipairs(list) do
+    if r <= s.n then
+      s.n = s.n - 1
+      if math.random(1, 100) <= pve.KILL_PCT then
+        s.k = s.k + 1
+      else
+        s.w = s.w + 1
+      end
+      return
+    end
+    r = r - s.n
+  end
+end
+
+function pve.str(list, field)
+  local parts = {}
+  for _, s in ipairs(list) do
+    if s[field] > 0 then
+      parts[#parts + 1] = s.tid .. ":" .. s[field]
+    end
+  end
+  return table.concat(parts, "/")
+end
+
+function pve.sum(list, field)
+  local n = 0
+  for _, s in ipairs(list) do
+    n = n + s[field]
+  end
+  return n
+end
+
+-- World owner: "req|slot|mode|kind|id|player stacks".
+link_on("PVQ", function(data)
+  local req, slot, mode, kind, id, stacks = tostring(data):match("^([^|]*)|(%d+)|(%d+)|(%a)|(%d+)|(.*)$")
+  local function reply(winner, pl, en, defeated, note)
+    link_send_event("PVR", table.concat({ req or "?", slot or "-1", winner,
+      pl and pve.str(pl, "k") or "", pl and pve.str(pl, "w") or "",
+      en and pve.sum(en, "k") or 0, en and pve.sum(en, "w") or 0, defeated and 1 or 0, note or "",
+      en and pve.str(en, "k") or "", en and pve.str(en, "w") or "", pve.capt_note or "" }, "|"))
+    pve.capt_note = nil
+  end
+  if not npc.mine then
+    reply("X", nil, nil, false, "this instance does not own the world")
+    return
+  end
+  id = tonumber(id)
+  local p = kind == "L" and npc_party(id) or nq.pid_of[id]
+  if not p or not cf("party_is_active", p) then
+    reply("X", nil, nil, false, "the party is gone")
+    return
+  end
+  if mode == "1" then
+    -- Attack: the fight runs on the battle server; it needs the real army.
+    local parts = {}
+    for _, s in ipairs(lord_stack_list(p)) do
+      if s[2] - s[3] > 0 then
+        parts[#parts + 1] = s[1] .. ":" .. (s[2] - s[3])
+      end
+    end
+    link_send_event("PVS", table.concat({ req, slot, kind, id, table.concat(parts, "/") }, "|"))
+    status("pve " .. tostring(req) .. ": army of " .. kind .. " " .. id .. " (party " .. p .. ") sent for a battle-server fight")
+    return
+  end
+  if not pve.seeded then
+    pve.seeded = true
+    math.randomseed(os.time())
+  end
+  local pl = pve.parse(stacks)
+  local en = {}
+  for _, s in ipairs(lord_stack_list(p)) do
+    if s[2] - s[3] > 0 then
+      en[#en + 1] = { tid = s[1], n = s[2] - s[3], lvl = lhs("store_character_level", s[1]) or 1, k = 0, w = 0 }
+    end
+  end
+  local rounds = 0
+  while rounds < pve.ROUNDS do
+    local na, pa = pve.alive(pl)
+    local ne, pe = pve.alive(en)
+    if na == 0 or ne == 0 then
+      break
+    end
+    rounds = rounds + 1
+    -- Each side takes casualties in proportion to the other side's strength.
+    local on_en = math.min(ne, math.floor(ne * 0.15 * pa / pe * (0.6 + math.random() * 0.8) + math.random()))
+    local on_pl = math.min(na, math.floor(na * 0.15 * pe / pa * (0.6 + math.random() * 0.8) + math.random()))
+    for _ = 1, on_en do
+      pve.hit(en, pve.alive(en))
+    end
+    for _ = 1, on_pl do
+      pve.hit(pl, pve.alive(pl))
+    end
+  end
+  local na, pa = pve.alive(pl)
+  local ne, pe = pve.alive(en)
+  local winner = (ne == 0 and na > 0) and "P" or ((na == 0 and ne > 0) and "E" or (pa >= pe and "P" or "E"))
+  for _, s in ipairs(en) do
+    -- The winner takes the enemy's wounded as prisoners: they leave the party.
+    local gone = s.k + ((winner == "P") and s.w or 0)
+    if gone > 0 then
+      pcall(game.party_remove_members, p, s.tid, gone)
+    end
+    if s.w > 0 and winner ~= "P" then
+      pcall(game.party_wound_members, p, s.tid, s.w)
+    end
+  end
+  local defeated = winner == "P" and ne == 0
+  if defeated then
+    -- Routed: the party leaves the map (a lord's own AI raises a new one).
+    pcall(game.remove_party, p)
+    if kind == "L" then
+      pcall(game.troop_set_slot, id, S_TROOP_PARTY, -1)
+      pve.capt_note = lordcap.decide(id, tonumber(slot))
+    end
+  end
+  status(string.format("pve %s: slot %s vs %s %d (party %d) rounds %d winner %s, player killed %d wounded %d, enemy killed %d wounded %d%s",
+    tostring(req), tostring(slot), kind, id, p, rounds, winner, pve.sum(pl, "k"), pve.sum(pl, "w"),
+    pve.sum(en, "k"), pve.sum(en, "w"), defeated and ", party routed" or ""))
+  reply(winner, pl, en, defeated, "")
+end)
+
+-- World owner: a routed lord escapes or is taken by the player.
+function lordcap.decide(tid, slot)
+  if not pve.seeded then
+    pve.seeded = true
+    math.randomseed(os.time())
+  end
+  if math.random(100) <= lordcap.ESCAPE_PCT then
+    status("lord " .. tid .. " escaped after the defeat")
+    return "E" .. tid
+  end
+  pcall(game.party_add_prisoners, 0, tid, 1)
+  pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, 0)
+  lordcap.by[tid] = slot
+  status("lord " .. tid .. " taken prisoner by player slot " .. tostring(slot))
+  return "C" .. tid
+end
+
+-- World owner: "slot|tid" -- that player let his prisoner go.
+link_on("PLX", function(data)
+  local slot, tid = tostring(data):match("^(%d+)|(%d+)$")
+  slot, tid = tonumber(slot), tonumber(tid)
+  if not tid or not npc.mine or lordcap.by[tid] ~= slot then
+    status("lord release from slot " .. tostring(slot) .. " for " .. tostring(tid) .. " ignored")
+    return
+  end
+  lordcap.by[tid] = nil
+  pcall(game.party_remove_prisoners, 0, tid, 1)
+  if not nc.call("remove_troop_from_prison", tid) then
+    pcall(game.troop_set_slot, tid, S_TROOP_PRISONER_OF, -1)
+  end
+  status("lord " .. tid .. " released by player slot " .. slot)
+end)
+
+-- Player: a captured lord that left our prisoners (ransom, release, our
+-- own defeat) is reported so the world lets him go.
+function lordcap.check()
+  local t = now_ms()
+  if t - lordcap.check_at < 2000 then
+    return
+  end
+  lordcap.check_at = t
+  for tid in pairs(lordcap.mine) do
+    if (lhs("troop_get_slot", tid, S_TROOP_PRISONER_OF) or -1) ~= 0
+      or (lhs("party_count_prisoners_of_type", 0, tid) or 0) == 0 then
+      lordcap.mine[tid] = nil
+      lordcap.releasing[tid] = t
+      link_send_event("PLX", tostring(tid))
+      status("our prisoner lord " .. tid .. " is gone: told the world")
+    end
+  end
+end
+
+-- Player beaten on the battle server (12.12.2026): Native's own defeat, then
+-- captivity in the wilderness with the winning party (menus total_defeat 47
+-- -> captivity_start_wilderness 153; the ids follow module_game_menus).
+local MNU_TOTAL_DEFEAT, MNU_CAPTIVITY_WILDERNESS, P_TEMP_PARTY_2 = 47, 153, 3
+function pve.captured()
+  local enemy = pve.target
+  if not enemy or not cf("party_is_active", enemy) then
+    pcall(game.party_clear, P_TEMP_PARTY_2)
+    enemy = P_TEMP_PARTY_2
+  end
+  sv("g_enemy_party", enemy)
+  sv("g_encountered_party", enemy)
+  sv("g_ally_party", -1)
+  sv("g_player_surrenders", 0)
+  sv("g_next_menu", MNU_CAPTIVITY_WILDERNESS)
+  local ok, err = pcall(game.jump_to_menu, MNU_TOTAL_DEFEAT)
+  status("pve: defeated, taken prisoner by party " .. enemy .. " menu ok=" .. tostring(ok) .. " " .. tostring(err or ""))
+end
+
+-- World owner, after a battle-server fight: "kind|id|dead tid:n/...|player
+-- won|enemy soldiers left" -> the real party loses its dead; beaten with no
+-- one left standing, it leaves the map.
+link_on("PVA", function(data)
+  local kind, id, dead, won, left, wnd, pslot = tostring(data):match("^(%a)|(%d+)|([^|]*)|(%d)|(%d+)|?([^|]*)|?(%d*)")
+  pve.pva_slot = pslot
+  if not kind or not npc.mine then
+    return
+  end
+  id = tonumber(id)
+  local p = kind == "L" and npc_party(id) or nq.pid_of[id]
+  if not p or not cf("party_is_active", p) then
+    status("pve battle result for " .. kind .. " " .. id .. ": the party is gone")
+    return
+  end
+  local n = 0
+  for tid, k in tostring(dead):gmatch("(%d+):(%d+)") do
+    pcall(game.party_remove_members, p, tonumber(tid), tonumber(k))
+    n = n + tonumber(k)
+  end
+  -- Wounded: taken prisoner by a winning player, else they stay wounded.
+  local w = 0
+  for tid, k in tostring(wnd or ""):gmatch("(%d+):(%d+)") do
+    if won == "1" then
+      pcall(game.party_remove_members, p, tonumber(tid), tonumber(k))
+    else
+      pcall(game.party_wound_members, p, tonumber(tid), tonumber(k))
+    end
+    w = w + tonumber(k)
+  end
+  local routed = won == "1" and tonumber(left) == 0
+  local capt = ""
+  if routed then
+    pcall(game.remove_party, p)
+    if kind == "L" then
+      pcall(game.troop_set_slot, id, S_TROOP_PARTY, -1)
+      local s = tonumber((pve.pva_slot or "0"))
+      capt = ", lord " .. lordcap.decide(id, s)
+    end
+  end
+  status(string.format("pve battle result for %s %d (party %d): %d killed, %d wounded%s%s", kind, id, p, n, w,
+    routed and ", routed" or (won == "1" and ", wounded taken prisoner" or ""), capt))
+end)
+
+-- Player, after winning against a world party (12.12.2026): Native's own
+-- scripts give experience, gold and loot from the enemy casualties the world
+-- server decided; the enemy's wounded become prisoners. Returns a summary.
+local P_TEMP_PARTY, P_CASUALTIES, TRP_TEMP = 1, 18, 3 -- TRP_TEMP is a troop id
+function pve.reward(killed, wounded)
+  pcall(game.party_clear, P_CASUALTIES)
+  local any = false
+  for _, list in ipairs({ killed, wounded }) do
+    for tid, n in tostring(list or ""):gmatch("(%d+):(%d+)") do
+      pcall(game.party_add_members, P_CASUALTIES, tonumber(tid), tonumber(n))
+      any = true
+    end
+  end
+  if not any then
+    return ""
+  end
+  local enemy = pve.target
+  if not enemy or not cf("party_is_active", enemy) then
+    pcall(game.party_clear, P_TEMP_PARTY)
+    enemy = P_TEMP_PARTY
+  end
+  local old_enemy, old_contrib = gv("g_enemy_party", 0), gv("g_strength_contribution_of_player", 100)
+  sv("g_enemy_party", enemy)
+  sv("g_strength_contribution_of_player", 100)
+  local gold0 = lhs("store_troop_gold", 0) or 0
+  nc.call("party_give_xp_and_gold", P_CASUALTIES)
+  local gold = (lhs("store_troop_gold", 0) or 0) - gold0
+  -- Loot: Native fills the temp troop; what fits goes to the player's bags.
+  pcall(game.troop_clear_inventory, TRP_TEMP)
+  -- Native divides by the enemy's goods prices (party slots 250..283, items
+  -- itm_spice 91 .. itm_siege_supply 125). This copy of a world party has
+  -- none (the owner keeps them): use a neutral price for the calculation.
+  local zeroed = {}
+  for s = 250, 283 do
+    if (lhs("party_get_slot", enemy, s) or 0) <= 0 then
+      pcall(game.party_set_slot, enemy, s, 1000)
+      zeroed[#zeroed + 1] = s
+    end
+  end
+  nc.call("party_calculate_loot", P_CASUALTIES)
+  for _, s in ipairs(zeroed) do
+    pcall(game.party_set_slot, enemy, s, 0)
+  end
+  local items, left_behind = 0, 0
+  local cap = lhs("troop_get_inventory_capacity", TRP_TEMP) or 0
+  for i = 0, cap - 1 do
+    local it = lhs("troop_get_inventory_slot", TRP_TEMP, i) or -1
+    if it >= 0 then
+      if (lhs("store_free_inventory_capacity", 0) or 0) > 0 then
+        pcall(game.troop_add_item, 0, it, lhs("troop_get_inventory_slot_modifier", TRP_TEMP, i) or 0)
+        items = items + 1
+      else
+        left_behind = left_behind + 1
+      end
+    end
+  end
+  pcall(game.troop_clear_inventory, TRP_TEMP)
+  pcall(game.party_clear, P_CASUALTIES)
+  sv("g_enemy_party", old_enemy)
+  sv("g_strength_contribution_of_player", old_contrib)
+  -- Prisoners, up to the party's prisoner limit.
+  local pris = 0
+  for tid, n in tostring(wounded or ""):gmatch("(%d+):(%d+)") do
+    local room = lhs("party_get_free_prisoners_capacity", 0) or 0
+    local k = math.min(tonumber(n), room)
+    if k > 0 then
+      pcall(game.party_add_prisoners, 0, tonumber(tid), k)
+      pris = pris + k
+    end
+  end
+  return string.format(" Loot: %d gold, %d items%s, %d prisoners.", gold, items,
+    left_behind > 0 and (" (" .. left_behind .. " left behind, bags full)") or "", pris)
+end
+
+-- Player, after a battle-server fight against a world party:
+-- "won|dead tid:n/...|enemy left standing|wounded tid:n/...".
+link_on("PVM", function(data)
+  local won, dead, left, wnd = tostring(data):match("^(%d)|([^|]*)|(%d+)|?([^|]*)")
+  local n = 0
+  for _, k in tostring(dead):gmatch("(%d+):(%d+)") do
+    n = n + tonumber(k)
+  end
+  local text = string.format("[WoR] Battle %s. Enemy killed: %d%s.", won == "1" and "won" or "lost", n,
+    (won == "1" and left == "0") and ", the enemy was routed" or "")
+  if won == "1" then
+    local ok, more = pcall(pve.reward, dead, wnd)
+    text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
+  end
+  if won ~= "1" then
+    pcall(game.display_message, text, 0xFFFFAAAA)
+    pve.waiting = nil
+    status("pve battle: " .. text)
+    pcall(pve.captured)
+    return
+  end
+  pcall(game.display_message, text, won == "1" and 0xFF66FFCC or 0xFFFFAAAA)
+  pve.waiting = nil
+  status("pve battle: " .. text)
+end)
+
+-- Player: "req|slot|winner|killed|wounded|enemy killed|enemy wounded|defeated|note".
+link_on("PVR", function(data)
+  local f = {}
+  for v in (tostring(data) .. "|"):gmatch("([^|]*)|") do
+    f[#f + 1] = v
+  end
+  pve.waiting = nil
+  local winner = f[3]
+  if winner == "X" then
+    pcall(game.display_message, "[WoR] The battle could not be fought: " .. tostring(f[9]), 0xFFFFAAAA)
+    status("pve result " .. tostring(f[1]) .. ": none (" .. tostring(f[9]) .. ")")
+    return
+  end
+  local killed, wounded = 0, 0
+  for tid, n in tostring(f[4]):gmatch("(%d+):(%d+)") do
+    pcall(game.party_remove_members, 0, tonumber(tid), tonumber(n))
+    killed = killed + tonumber(n)
+  end
+  for tid, n in tostring(f[5]):gmatch("(%d+):(%d+)") do
+    pcall(game.party_wound_members, 0, tonumber(tid), tonumber(n))
+    wounded = wounded + tonumber(n)
+  end
+  local text = string.format("[WoR] Battle %s. Your losses: %d killed, %d wounded. Enemy: %s killed, %s wounded%s.",
+    winner == "P" and "won" or "lost", killed, wounded, tostring(f[6]), tostring(f[7]),
+    f[8] == "1" and ", the enemy was routed" or "")
+  if f[12] and f[12] ~= "" then
+    text = text .. (f[12]:sub(1, 1) == "C" and " The enemy lord was taken prisoner." or " The enemy lord escaped.")
+  end
+  if winner == "P" then
+    local ok, more = pcall(pve.reward, f[10], f[11])
+    text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
+  end
+  pcall(game.display_message, text, winner == "P" and 0xFF66FFCC or 0xFFFFAAAA)
+  status("pve result " .. tostring(f[1]) .. ": " .. text)
+end)
+
+_G.wor_pve_near = function()
+  pcall(game.set_fixed_point_multiplier, 1000)
+  pcall(game.party_get_position, 6, 0)
+  local px, py = lhs("position_get_x", 6) or 0, lhs("position_get_y", 6) or 0
+  local list = {}
+  local function add(p, what)
+    if p and cf("party_is_active", p) then
+      pcall(game.party_get_position, 7, p)
+      local x, y = lhs("position_get_x", 7) or 0, lhs("position_get_y", 7) or 0
+      list[#list + 1] = { d = math.sqrt((x - px) ^ 2 + (y - py) ^ 2), p = p, what = what }
+    end
+  end
+  for i = 1, #npc.lords do
+    add(npc_party(npc.lords[i]), "L" .. npc.lords[i])
+  end
+  for p, nid in pairs(nq.nid_of) do
+    add(p, "Q" .. nid)
+  end
+  table.sort(list, function(u, v) return u.d < v.d end)
+  local out = {}
+  for i = 1, math.min(6, #list) do
+    local e = list[i]
+    out[#out + 1] = string.format("%s party %d dist %.1f size %d", e.what, e.p, e.d / 1000, lhs("party_get_num_companions", e.p) or 0)
+  end
+  return table.concat(out, "\n")
+end
+
+function game.OnWorldTrigger(date)
+  if is_dedicated() then
+    return
+  end
+  if not (host.checked and host.on) then
+    pcall(function()
+      if type(location_update_presence) == "function" then
+        location_update_presence()
+      end
+    end)
+  end
+  local members = lhs("party_get_num_companions", 0)
+  if not members or members < 1 then
+    return
+  end
+  if not world_started then
+    world_started = true
+    if _G.wor_report_screen then
+      pcall(_G.wor_report_screen) -- pushes before this were not reported
+    end
+  end
+  if _G.wor_panel_key_tick then
+    pcall(_G.wor_panel_key_tick)
+  end
+  local t0 = os.clock()
+  local link_ok, link_err = pcall(link_tick)
+  if not link_ok and not link_err_logged then
+    link_err_logged = true
+    status("link_tick ERROR " .. tostring(link_err))
+  end
+  pcall(clock_sync)
+  if is_host() then
+    local ok, err = pcall(host_tick)
+    if not ok and not host.err_logged then
+      host.err_logged = true
+      status("world host ERROR " .. tostring(err))
+    end
+    return -- no battles, casualties or stack dumps: the host has no player
+  end
+  local pv_ok, pv_err = pcall(pve.tick)
+  pcall(lordcap.check)
+  if not pv_ok and not pve.err_logged then
+    pve.err_logged = true
+    status("pve ERROR " .. tostring(pv_err))
+  end
+  local ps_ok, ps_err = pcall(pstate.tick)
+  if not ps_ok and not pstate.err_logged then
+    pstate.err_logged = true
+    status("player state ERROR " .. tostring(ps_err))
+  end
+  dump_n = dump_n + 1
+  if dump_n == 1 or dump_n % 8 == 0 then
+    dump_stacks()
+  end
+  apply_casualties()
+  tick_n_native = tick_n_native + 1
+  tick_ms_sum = tick_ms_sum + (os.clock() - t0) * 1000
+  if tick_n_native % 4096 == 0 then
+    status(string.format("tick avg %.2f ms over 4096 (jit=%s)", tick_ms_sum / 4096,
+      tostring(jit and jit.status and jit.status())))
+    tick_ms_sum = 0
+  end
+end
+
+-- WoR native layer (FFI lua51.dll + wor_native.lua): screen API, our own
+-- message box, screen-change log, native_cmd.txt for no-click tests / admin,
+-- and BOX events from the server (/warband/event/<slot|all>/BOX/<text>,
+-- "\n" = new line). The server keeps the stock DLL: native stays off there.
+tick_n_native = 0
+tick_ms_sum = 0
+local WOR_TITLE = "War of Realms"
+local NATIVE_CMD_FILE = "native_cmd.txt"
+local NATIVE_OUT_FILE = "native_out.txt"
+local N_ = nil
+local native_cmd_last = nil
+local native_cmd_next = 0
+local box_close_at = nil
+
+local function wor_box(text, auto_close)
+  if not N_ then
+    pcall(game.display_message, tostring(text))
+    return false
+  end
+  local ok, r, err = pcall(N_.msgbox, WOR_TITLE, text)
+  status("WOR BOX ok=" .. tostring(ok and r) .. " " .. tostring(err or (not ok and r) or "") .. " : " .. tostring(text))
+  box_close_at = (ok and r and auto_close) and (os.time() + auto_close) or nil
+  return ok and r
+end
+_G.wor_box = wor_box
+
+-- WoR panel: our own window, drawn with WSE2 game.addPrsnt (overlays), not a
+-- module presentation. F9 on the map toggles it; the server can open it with
+-- its own content: /warband/event/<slot|all>/PANEL/<title>|<line>\n<line>...
+-- Constants (header_triggers / header_presentations / ID_meshes of LitdumSrc):
+local TI_PRSNT_LOAD, TI_PRSNT_RUN, TI_PRSNT_STATE = -60, -61, -62
+local PRSNTF_MANUAL_END_ONLY = 2
+local TF_LEFT_ALIGN, TF_CENTER_JUSTIFY = 0x4, 0x10
+local MESH_WHITE_PLANE = 75 -- 0.02 x 0.02 screen units at size 1
+local KEY_F9, KEY_ESCAPE = 0x43, 0x01
+local PANEL_ROWS = 12
+local panel = { idx = nil, ov = {}, rows = {}, last_run = -1e9, next_draw = 0,
+  log = {}, title = nil, server_lines = nil, want_close = false }
+
+local function panel_note(text)
+  local ts = "?"
+  pcall(function()
+    ts = os.date("%H:%M")
+  end)
+  table.insert(panel.log, ts .. "  " .. tostring(text):gsub("\n", " "))
+  while #panel.log > 6 do
+    table.remove(panel.log, 1)
+  end
+end
+
+_G.wor_panel_note = panel_note
+
+local function panel_is_open()
+  return now_ms() - panel.last_run < 600
+end
+
+local function ppos(x, y)
+  local p = game.pos.new()
+  p.o.x, p.o.y = x, y
+  return p
+end
+
+local function ov_rect(x, y, w, h, color, alpha)
+  local id = game.create_mesh_overlay(0, MESH_WHITE_PLANE)
+  game.overlay_set_position(id, ppos(x, y))
+  game.overlay_set_size(id, ppos(w * 50, h * 50))
+  game.overlay_set_color(id, color)
+  game.overlay_set_alpha(id, alpha)
+  return id
+end
+
+local function ov_text(text, x, y, flags, size, color)
+  local id = game.create_text_overlay(0, text, flags)
+  game.overlay_set_position(id, ppos(x, y))
+  game.overlay_set_size(id, ppos(size, size))
+  game.overlay_set_color(id, color or 0xFFFFFF)
+  return id
+end
+
+local function panel_lines()
+  local out = {}
+  local age = math.floor(now_ms() - link.last_in)
+  out[#out + 1] = "Server link: " .. (link.up and "connected" or "DOWN")
+    .. "   (last data " .. (age < 100000 and (age .. " ms") or "never") .. " ago)"
+  local top = nil
+  if N_ then
+    for _, i in ipairs(N_.screen_stack()) do
+      if N_.screen_name(i) ~= "presentation" then
+        top = i -- the screen under our own window
+      end
+    end
+  end
+  out[#out + 1] = "World: " .. (world_started and "running" or "loading")
+    .. "   screen: " .. tostring(top) .. " " .. tostring(N_ and top and N_.screen_name(top) or "")
+  out[#out + 1] = "Duel invite open: " .. ((gv("g_rp_fight_ui", 0) == 1) and "yes" or "no")
+    .. "   armed: " .. tostring(armed and true or false)
+  out[#out + 1] = ""
+  if panel.server_lines then
+    for _, l in ipairs(panel.server_lines) do
+      out[#out + 1] = l
+    end
+  else
+    out[#out + 1] = "Server messages:"
+    if #panel.log == 0 then
+      out[#out + 1] = "  (none yet)"
+    end
+    for _, l in ipairs(panel.log) do
+      out[#out + 1] = "  " .. l
+    end
+  end
+  return out
+end
+
+local function panel_draw()
+  local lines = panel_lines()
+  for i = 1, PANEL_ROWS do
+    local text = lines[i] or ""
+    if panel.rows[i] ~= text and panel.ov["row" .. i] then
+      panel.rows[i] = text
+      game.overlay_set_text(panel.ov["row" .. i], text)
+    end
+  end
+end
+
+local function panel_on_load()
+  panel.ov, panel.rows = {}, {}
+  panel.last_run = now_ms()
+  game.presentation_set_duration(999999)
+  -- window: dark body, gold title bar, thin gold frame
+  ov_rect(0.18, 0.12, 0.64, 0.56, 0x000000, 0xD0)
+  ov_rect(0.18, 0.62, 0.64, 0.06, 0x6B4A16, 0xF0)
+  ov_rect(0.18, 0.12, 0.64, 0.004, 0xC9A04A, 0xFF)
+  ov_rect(0.18, 0.676, 0.64, 0.004, 0xC9A04A, 0xFF)
+  ov_rect(0.18, 0.12, 0.003, 0.56, 0xC9A04A, 0xFF)
+  ov_rect(0.817, 0.12, 0.003, 0.56, 0xC9A04A, 0xFF)
+  panel.ov.title = ov_text(panel.title or "War of Realms", 0.5, 0.637, TF_CENTER_JUSTIFY, 1.3, 0xF5E2B0)
+  panel.shown_title = panel.title
+  for i = 1, PANEL_ROWS do
+    panel.ov["row" .. i] = ov_text("", 0.21, 0.585 - (i - 1) * 0.034, TF_LEFT_ALIGN, 0.9,
+      i <= 3 and 0xE8E8E8 or 0xC8C8C8)
+  end
+  panel.ov.close = game.create_game_button_overlay(0, "Close")
+  game.overlay_set_position(panel.ov.close, ppos(0.5, 0.14))
+  ov_text("F9 / Esc", 0.79, 0.135, 0x8, 0.7, 0x9A9A9A)
+  panel_draw()
+end
+
+local function panel_on_run()
+  local t = now_ms()
+  panel.last_run = t
+  if panel.want_close or cf("key_clicked", KEY_ESCAPE) or cf("key_clicked", KEY_F9) then
+    panel.want_close = false
+    game.presentation_set_duration(0)
+    return
+  end
+  if t >= panel.next_draw then
+    panel.next_draw = t + 250
+    if panel.shown_title ~= panel.title then
+      panel.shown_title = panel.title
+      game.overlay_set_text(panel.ov.title, panel.title or "War of Realms")
+    end
+    panel_draw()
+  end
+end
+
+local function panel_on_state()
+  local obj = game.store_trigger_param_1(0)
+  if obj == panel.ov.close then
+    game.presentation_set_duration(0)
+  end
+end
+
+local panel_err_logged = false
+local function guard(f)
+  return function()
+    local ok, err = pcall(f)
+    if not ok and not panel_err_logged then
+      panel_err_logged = true
+      status("PANEL ERROR " .. tostring(err))
+    end
+  end
+end
+
+local function panel_open()
+  if panel_is_open() then
+    return "already open"
+  end
+  if not panel.idx then
+    panel.idx = game.addPrsnt({
+      id = "wor_panel",
+      flags = { PRSNTF_MANUAL_END_ONLY },
+      triggers = {
+        [TI_PRSNT_LOAD] = guard(panel_on_load),
+        [TI_PRSNT_RUN] = guard(panel_on_run),
+        [TI_PRSNT_STATE] = guard(panel_on_state),
+      },
+    })
+    status("PANEL addPrsnt idx=" .. tostring(panel.idx))
+  end
+  game.start_presentation(panel.idx)
+  panel.last_run = now_ms() -- the first key press must not reopen it
+  status("PANEL open")
+  return "open " .. tostring(panel.idx)
+end
+
+local function panel_close()
+  if panel_is_open() then
+    panel.want_close = true
+    return "closing"
+  end
+  return "not open"
+end
+
+local panel_key_block = 0
+local function panel_key_tick()
+  if panel_is_open() or now_ms() < panel_key_block then
+    return
+  end
+  if cf("key_clicked", KEY_F9) then
+    panel_key_block = now_ms() + 400
+    local ok, r = pcall(panel_open)
+    if not ok then
+      status("PANEL open ERROR " .. tostring(r))
+    end
+  end
+end
+
+_G.wor_panel_key_tick = panel_key_tick
+
+link_on("PANEL", function(data)
+  local d = tostring(data or "")
+  local title, body = d:match("^([^|]*)|(.*)$")
+  panel.title = (title and title ~= "") and title or nil
+  panel.server_lines = {}
+  for l in ((body or d):gsub("\\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
+    panel.server_lines[#panel.server_lines + 1] = l
+  end
+  if #panel.server_lines == 0 then
+    panel.server_lines, panel.title = nil, nil
+  end
+  if panel_is_open() then
+    panel.next_draw = 0 -- the run trigger redraws title and rows
+  else
+    local ok, r = pcall(panel_open)
+    status("PANEL from server ok=" .. tostring(ok) .. " " .. tostring(r))
+  end
+end)
+
+local function native_cmd_poll()
+  local now = os.time()
+  if now < native_cmd_next then
+    return
+  end
+  native_cmd_next = now + 1
+  local f = io.open(NATIVE_CMD_FILE, "r")
+  if not f then
+    return
+  end
+  local line = f:read("*l")
+  f:close()
+  if not line or line == "" or line == native_cmd_last then
+    return
+  end
+  native_cmd_last = line
+  local id, cmd, a, b = line:match("^([^|]*)|([^|]*)|?([^|]*)|?(.*)$")
+  local okc, out = pcall(function()
+    if cmd == "dump" then
+      return N_.dump_screens()
+    elseif cmd == "nqdump" then
+      -- nqdump: every shared map party (nid) with its type, position and
+      -- attachment, to nqdump.txt, for comparing the clients
+      local f = io.open("nqdump.txt", "w")
+      local n = 0
+      pcall(game.set_fixed_point_multiplier, 1000)
+      for nid, p in pairs(nq.pid_of) do
+        if cf("party_is_active", p) then
+          pcall(game.party_get_position, 7, p)
+          f:write(string.format("%d,%d,%d,%d,%d,%d,%d\n", nid, p, lhs("party_get_slot", p, nq.s_type) or -1,
+            lhs("position_get_x", 7) or 0, lhs("position_get_y", 7) or 0,
+            lhs("party_get_attached_to", p) or -1, lhs("party_get_slot", p, 1001) or 0))
+          n = n + 1
+        end
+      end
+      f:close()
+      return "nqdump " .. n .. " at " .. now_ms()
+    elseif cmd == "gv" then
+      -- gv|<global variable name without $>
+      return "gv " .. a .. " = " .. tostring(gv(a, nil))
+    elseif cmd == "msgbox" then
+      local text = (b or ""):gsub("\\n", "\n")
+      return tostring(N_.msgbox(a ~= "" and a or WOR_TITLE, text))
+    elseif cmd == "push" or cmd == "push!" then
+      -- push!|n skips the safety list (screens that need data crash when pushed bare)
+      local n = tonumber(a)
+      if cmd == "push" and not (N_.SAFE_PUSH and N_.SAFE_PUSH[n]) then
+        return "refused: screen " .. tostring(a) .. " not in SAFE_PUSH (use push!)"
+      end
+      N_.push_screen(n)
+      return "pushed " .. a
+    elseif cmd == "set" then
+      N_.set_screen(tonumber(a))
+      return "set " .. a
+    elseif cmd == "pop" then
+      return tostring(N_.pop_screen())
+    elseif cmd == "op" then
+      -- op|<game function>|n,n,... : e.g. op|change_screen_view_character|
+      local fn = game[a]
+      if type(fn) ~= "function" then
+        return "no op " .. tostring(a)
+      end
+      local args = {}
+      for v in (b or ""):gmatch("[^,]+") do
+        args[#args + 1] = tonumber(v)
+      end
+      local r = { pcall(fn, unpack(args)) }
+      return "op " .. a .. " -> " .. tostring(r[1]) .. " " .. tostring(r[2])
+    elseif cmd == "stacks" then
+      -- stacks|<lord troop id>: party and army as this client has it
+      local tid = tonumber(a)
+      local p = tid and _G.wor_npc_party and _G.wor_npc_party(tid)
+      return "lord " .. tostring(tid) .. " party " .. tostring(p) .. " "
+        .. ((p and p > 0) and _G.wor_lord_stacks_str(p) or "none")
+        .. " fixes=" .. tostring(_G.wor_npc_stack_fixes and _G.wor_npc_stack_fixes() or "?")
+    elseif cmd == "lordstate" then
+      -- lordstate|<lord tid>: faction and prisoner slot here
+      local tid = tonumber(a)
+      return "lord " .. tostring(tid) .. " fac=" .. tostring(lhs("store_troop_faction", tid))
+        .. " prisoner_of=" .. tostring(lhs("troop_get_slot", tid, 8)) .. " party=" .. tostring(_G.wor_npc_party(tid))
+        .. " applied=" .. _G.wor_nl.applied .. " changes=" .. _G.wor_nl.changes
+    elseif cmd == "pve" then
+      -- pve|<party>|<mode>: what the encounter menu option sets (tests)
+      sv("g_encountered_party", tonumber(a))
+      sv("g_rp_pve_party", tonumber(a))
+      sv("g_rp_pve_mode", tonumber(b) or 2)
+      return "pve flag set for party " .. tostring(a)
+    elseif cmd == "capt" then
+      -- capt|<escape %>: a lord's escape chance after his defeat (tests; Native 70)
+      local L = _G.wor_lordcap
+      if L and tonumber(a) then
+        L.ESCAPE_PCT = tonumber(a)
+      end
+      return "lord escape pct " .. tostring(L and L.ESCAPE_PCT)
+    elseif cmd == "near" then
+      -- near: the closest world parties (lords and stand-ins) to the player
+      local W = _G.wor_pve_near
+      return W and W() or "n/a"
+    elseif cmd == "facrel" then
+      -- facrel|<faction a>|<faction b>: relation and treaty slots here
+      local fa, fb = tonumber(a), tonumber(b)
+      local f = _G.wor_nf
+      local s = {}
+      for _, base in ipairs(f.BASES) do
+        s[#s + 1] = string.format("s%d=%d/%d", base, f.fslot(fa, f.pslot(base, fb)), f.fslot(fb, f.pslot(base, fa)))
+      end
+      return string.format("%d-%d relation=%s %s applied=%d changes=%d", fa, fb,
+        tostring(lhs("store_relation", fa, fb)), table.concat(s, " "), f.applied, f.changes)
+    elseif cmd == "center" then
+      -- center|<party id>: this client's row for it, and the apply counters
+      local n = _G.wor_nc
+      return "center " .. tostring(a) .. " " .. n.row(tonumber(a)) .. " applied=" .. n.applied .. " changes=" .. n.changes
+    elseif cmd == "script" then
+      -- script|<module script name>|n,n,..: run a module script (tests, admin)
+      local no = game.script and game.script[a]
+      local args = {}
+      for v in tostring(b or ""):gmatch("-?%d+") do
+        args[#args + 1] = tonumber(v)
+      end
+      local ok, err = false, "no such script"
+      if no then
+        ok, err = pcall(game.call_script, no, unpack(args))
+      end
+      return "script " .. tostring(a) .. " ok=" .. tostring(ok) .. (ok and "" or (" " .. tostring(err))) .. " reg0=" .. tostring(game.reg[0])
+    elseif cmd == "spawnlord" then
+      -- spawnlord|<lord tid>|<center>: the game's own lord party script (tests)
+      local no = game.script and game.script["create_kingdom_hero_party"]
+      local ok = no and pcall(game.call_script, no, tonumber(a), tonumber(b))
+      return "spawnlord " .. tostring(a) .. " at " .. tostring(b) .. " ok=" .. tostring(ok)
+        .. " party=" .. tostring(_G.wor_npc_party and _G.wor_npc_party(tonumber(a)))
+    elseif cmd == "stackdiff" then
+      -- lords whose army here differs from the owner's last table
+      return _G.wor_stackdiff and _G.wor_stackdiff() or "n/a"
+    elseif cmd == "panel" then
+      if a == "close" then
+        return panel_close()
+      end
+      panel.server_lines, panel.title = nil, nil
+      return panel_open()
+    end
+    return "unknown cmd " .. tostring(cmd)
+  end)
+  status("NATIVE CMD " .. line .. " -> ok=" .. tostring(okc))
+  local fo = io.open(NATIVE_OUT_FILE, "w")
+  if fo then
+    fo:write(tostring(id) .. "\n" .. (okc and "ok\n" or "error\n") .. tostring(out)
+      .. "\nstack=" .. table.concat(N_.screen_stack(), ",") .. "\n")
+    fo:close()
+  end
+end
+
+local MAP_SCREEN = 6
+local link_io_err_logged = false
+local HOST_SCREEN_MS = 1500
+local host_screen_idx, host_screen_since = nil, 0
+local function native_on_frame(idx)
+  native_cmd_poll()
+  if idx ~= MAP_SCREEN then
+    local ok, err = pcall(link_io_tick)
+    if not ok and not link_io_err_logged then
+      link_io_err_logged = true
+      status("menu link ERROR " .. tostring(err))
+    end
+  end
+  if box_close_at and idx == 0 and os.time() >= box_close_at then
+    box_close_at = nil
+    N_.pop_screen()
+    return true
+  end
+  -- World host: nobody can answer a menu or a dialog, and the world stops
+  -- while one is open. Back to the map after HOST_SCREEN_MS (loading, mission
+  -- and the start screens are left alone; a message box is popped).
+  if world_started and _G.wor_is_host and _G.wor_is_host() and idx ~= MAP_SCREEN then
+    local name = N_.screen_name(idx)
+    if name ~= "loading" and name ~= "mission" and name ~= "main_menu" and name ~= "splash" then
+      local t = now_ms()
+      if host_screen_idx ~= idx then
+        host_screen_idx, host_screen_since = idx, t
+      elseif t - host_screen_since > HOST_SCREEN_MS then
+        host_screen_idx = nil
+        if name == "message_box" then
+          N_.pop_screen()
+        else
+          pcall(game.change_screen_return)
+          N_.set_screen(MAP_SCREEN)
+        end
+        status("world host: closed screen " .. tostring(idx) .. " " .. tostring(name))
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Screen routing: every push is logged and, once the world runs, reported to
+-- the server (link status "screen"), so it knows what each player has open
+-- (map, game_menu, inventory, party, character, esc_menu...). Per-screen WoR
+-- rules go in SCREEN_ROUTES[name](idx).
+local SCREEN_ROUTES = {}
+-- 15.12.2026: once the world runs, the engine main menu (Load Game, Custom
+-- Battle, Multiplayer ...) is never shown: Save & Exit / Quit close the game.
+-- The world is saved on the server (PSAVE), not in a local save.
+SCREEN_ROUTES.main_menu = function(idx)
+  if world_started and not (_G.wor_is_host and _G.wor_is_host()) then
+    status("WOR main menu after the world started, exit")
+    os.exit(0)
+  end
+end
+_G.wor_report_screen = function()
+  local top = N_ and N_.top_screen()
+  if top then
+    link_send_event("SCREEN", tostring(top) .. " " .. (N_.screen_name(top) or "?"))
+  end
+end
+local function native_on_push(idx)
+  local name = N_ and N_.screen_name(idx) or ""
+  status("SCREEN push " .. tostring(idx) .. " " .. tostring(name))
+  if world_started then
+    pcall(link_send_event, "SCREEN", tostring(idx) .. " " .. (name ~= "" and name or "?"))
+  end
+  local route = SCREEN_ROUTES[name]
+  if route then
+    local ok, err = pcall(route, idx)
+    if not ok then
+      status("SCREEN route " .. name .. " ERROR " .. tostring(err))
+    end
+  end
+end
+
+local function install_native()
+  if is_dedicated() then
+    return
+  end
+  local okn, N = pcall(dofile, "wor_native.lua")
+  if not okn or type(N) ~= "table" or not N.available then
+    status("native off: " .. tostring(okn and type(N) == "table" and N.err or N))
+    return
+  end
+  N.log = status
+  _G.__wor_native = N
+  N_ = N
+  local fc = io.open(NATIVE_CMD_FILE, "r")
+  if fc then
+    native_cmd_last = fc:read("*l")
+    fc:close()
+  end
+  local hp, perr = N.hook_screen_push(native_on_push)
+  local okf, nf = pcall(N.hook_frames, native_on_frame)
+  status(string.format("native ui: base=0x%x push=%s err=%s frames=%s top=%s",
+    N.base, tostring(hp and hp.name), tostring(perr), tostring(nf), tostring(N.top_screen())))
+end
+
+local okni, errni = pcall(install_native)
+if not okni then
+  status("native install failed: " .. tostring(errni))
+end
+
+-- Server-side duel state (controller note_duel): "accepted" goes to the
+-- defender, "closed" (declined / battle over) to both. If the invite menu is
+-- still open (accepted elsewhere, cancelled, battle already over) close it
+-- WITHOUT uploading anything: the server already decided.
+link_on("DUEL", function(data)
+  local d = tostring(data or "")
+  local ui = gv("g_rp_fight_ui", 0)
+  status("DUEL " .. d .. " fight_ui=" .. tostring(ui))
+  if ui ~= 1 then
+    return
+  end
+  sv("g_rp_fight_ui", 0)
+  if d == "closed" then
+    sv("g_rp_lua_armed", 0)
+  end
+  local ok, err = pcall(game.change_screen_return)
+  status("DUEL invite menu closed ok=" .. tostring(ok) .. " " .. tostring(err or ""))
+  pcall(game.display_message, d == "accepted" and "[WoR] Battle accepted." or "[WoR] The battle invitation has ended.")
+end)
+
+link_on("BOX", function(data)
+  local text = tostring(data or ""):gsub("\\n", "\n")
+  panel_note(text)
+  wor_box(text)
+end)
+
+if read_armed() then
+  armed = true
+  status("armed restored from file")
+end
+
+local SKILL_ID = {
+  trade = 0,
+  leadership = 1,
+  prisoner_management = 2,
+  persuasion = 7,
+  engineer = 8,
+  first_aid = 9,
+  surgery = 10,
+  wound_treatment = 11,
+  inventory_management = 12,
+  spotting = 13,
+  pathfinding = 14,
+  tactics = 15,
+  tracking = 16,
+  trainer = 17,
+  looting = 22,
+  horse_archery = 23,
+  riding = 24,
+  athletics = 25,
+  shield = 26,
+  weapon_master = 27,
+  power_draw = 33,
+  power_throw = 34,
+  power_strike = 35,
+  ironflesh = 36,
+}
+
+local PROF_ID = {
+  one_handed = 0,
+  two_handed = 1,
+  polearms = 2,
+  archery = 3,
+  crossbows = 4,
+  throwing = 5,
+}
+
+local ATTR_ID = { str = 0, agi = 1, int = 2, cha = 3 }
+
+local function read_char()
+  local ok, f = pcall(io.open, CHAR_FILE, "r")
+  if not ok or not f then
+    return nil
+  end
+  local data = {}
+  for line in f:lines() do
+    local key, val = line:match("^([%w_]+)=(.*)$")
+    if key then
+      data[key] = val
+    end
+  end
+  f:close()
+  return data
+end
+
+local function num(data, key, default)
+  return tonumber(data[key]) or default
+end
+
+local function try_op(fn)
+  pcall(fn)
+end
+
+function poc_apply_character()
+  local data = read_char()
+  if not data then
+    return
+  end
+  local troop = 0
+  local gender = num(data, "gender", 0)
+  try_op(function()
+    game.troop_set_type(troop, gender)
+  end)
+  try_op(function()
+    game.troop_set_attribute(troop, ATTR_ID.str, num(data, "str", 4))
+    game.troop_set_attribute(troop, ATTR_ID.agi, num(data, "agi", 4))
+    game.troop_set_attribute(troop, ATTR_ID.int, num(data, "int", 4))
+    game.troop_set_attribute(troop, ATTR_ID.cha, num(data, "cha", 4))
+  end)
+  try_op(function()
+    -- Always clear creation leftovers (file may still list 4/4/10).
+    game.troop_set_attribute_points(troop, 0)
+    game.troop_set_skill_points(troop, 0)
+    game.troop_set_proficiency_points(troop, 0)
+  end)
+  for key, sid in pairs(SKILL_ID) do
+    local v = num(data, key, 0)
+    try_op(function()
+      game.troop_set_skill(troop, sid, v)
+    end)
+  end
+  for key, pid in pairs(PROF_ID) do
+    local v = num(data, key, 15)
+    try_op(function()
+      game.troop_set_proficiency(troop, pid, v)
+    end)
+  end
+  local name = data.name
+  if name and name ~= "" then
+    try_op(function()
+      game.troop_set_name(troop, name)
+    end)
+    try_op(function()
+      -- p_main_party is 0; skip until the party exists (avoids Invalid Party ID: 0).
+      if game.party_is_active and game.party_is_active(0) then
+        game.party_set_name(0, name)
+      end
+    end)
+  end
+  if type(apply_starter_kit) == "function" then
+    apply_starter_kit(data)
+  end
+end
+
+status("lua ready (Litdum dual + location presence + LitdumBattle)")

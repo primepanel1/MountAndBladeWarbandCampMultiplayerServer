@@ -1,0 +1,1503 @@
+# -*- coding: utf-8 -*-
+##############################################################################
+# module_remote_player.py  -- Phase 7 (campaign challenge -> WSE2 Native Battle)
+#
+#
+# THIS FILE IS MODULE SYSTEM SOURCE (Python 2.7).
+# It is compiled into scripts.txt / menus.txt / simple_triggers.txt.
+#
+# Phase 4 (untouched) snaps the remote party with party_set_position every poll.
+# Phase 5 walks when close, and SNAPS (party_set_position) when first seen or
+# when dist > 2000 — pause-resume / lag catch-up so the remote party pops to
+# the last server x/y instead of walking across the map.
+# Unfocus Pause overlay cannot be cleared from Module System (triggers freeze).
+#
+# Vanilla CAN: send_message_to_url (HTTP GET), parse pipe-separated integers
+# in script_game_receive_url_response, party_set_position, party_set_name,
+# party_add_members / party_clear, party_set_icon, party_set_ai_behavior,
+# party_set_ai_target_position (ai_bhvr_travel_to_point).
+#
+# Vanilla CANNOT: HTTP POST, TCP from the executable, two processes sharing
+# memory. Each Warband only reports its own p_main_party in the GET path
+# and applies the OTHER player's state from the response body.
+#
+# This module is compiled TWICE:
+#   build_a.bat  ->  Modules/RemotePlayerPhase5A  (rp_local_slot = 0)
+#   build_b.bat  ->  Modules/RemotePlayerPhase5B  (rp_local_slot = 1)
+##############################################################################
+
+from header_common import *
+from header_operations import *
+from header_parties import *
+from header_game_menus import *
+from module_constants import *
+from header_rp_slots import *
+from module_rp_slot import rp_local_slot, rp_enabled
+from module_litdum_map_rules import LITDUM_SLOT_SPEED_MULT, LITDUM_PLAYER_SPEED_MULT
+
+rp_msg_color = 0xFF66FFCC
+
+# Simple-trigger ticks the poll loop idles after a reply before asking again.
+# This is the whole map-sync latency for the other player, so keep it small; it
+# must stay well under rp_poll_timeout_ticks or a slow reply reads as a timeout.
+rp_poll_gap_ticks = 4
+rp_poll_timeout_ticks = 45
+
+# Drift (fixed-point map units) the other player's party may accumulate before we
+# teleport it instead of letting it walk to the last reported spot. Walking keeps
+# motion smooth, but a party that is slower than the real player never catches up,
+# so the threshold has to be tight enough to feel live.
+rp_snap_dist = 2500
+
+# Closed-loop speed for the other player's party (Warband Coop main.lua:3380):
+# the further it lags the reported position, the faster it walks.
+# percent of base = 100 + lag_units * 300, capped at rp_catchup_max_pct.
+# Base is the local player's multiplier so both parties share a pace at rest.
+rp_catchup_pct_per_unit = 300
+
+# Presence of the other player (reply int 6, judged by the controller).
+rp_presence_live = 0
+rp_presence_away = 1
+rp_presence_offline = 2
+rp_presence_location = 3
+rp_presence_battle = 4
+# What this client reports (URL segment 6).
+rp_report_map = 0
+rp_report_location = 3
+rp_catchup_max_pct = 350
+
+# Hours a client may lag the world clock before it is jumped forward.
+rp_clock_max_lag_hours = 2
+
+
+remote_player_scripts = [
+
+  ("remote_player_on_game_start",
+   [
+     (assign, "$g_rp_local_slot", rp_local_slot),
+     (assign, "$g_rp_other_party", -1),
+     (assign, "$g_rp_battle_marker", -1),
+     (assign, "$g_rp_npc_rep", 0),
+     # Inputs that Lua writes before calling the npc_* scripts. They must be
+     # assigned somewhere in the module: a global that is only ever read gets
+     # compiled as a new, separate variable at every use (seen 11.12.2026).
+     (assign, "$g_rp_nq_tpl", -1),
+     (assign, "$g_rp_nq_x", 0),
+     (assign, "$g_rp_nq_y", 0),
+     (assign, "$g_rp_nq_fac", 0),
+     (assign, "$g_rp_nq_type", 0),
+     (assign, "$g_rp_nq_party", -1),
+     # 1 = this client runs the NPC world (owner, or no link); Lua sets 0 on
+     # a follower. See module_rp_quiet RP_WORLD_SCRIPTS.
+     (assign, "$g_rp_world_sim", 1),
+     (assign, "$g_rp_other_spawned", 0),
+     (assign, "$g_rp_work_party", -1),
+     (assign, "$g_rp_work_slot", 0),
+     (assign, "$g_remote_player_party", -1),
+     (assign, "$g_remote_player_party_b", -1),
+     (assign, "$g_remote_player_spawned", 0),
+     (assign, "$g_remote_player_spawned_b", 0),
+     (assign, "$g_rp_poll_slot", 0),
+     (assign, "$g_remote_player_controller_enabled", 1),
+     (assign, "$g_remote_player_url_pending", 0),
+     (assign, "$g_remote_player_poll_wait", 0),
+     (assign, "$g_remote_player_url_variant", 0),
+     (assign, "$g_remote_player_names_tagged", 0),
+     (assign, "$g_rp_autostart_done", 0),
+     (assign, "$g_remote_player_poll_log", 0),
+     (assign, "$g_remote_player_got_reply", 0),
+     (assign, "$g_rp_cleanup_done", 0),
+     (assign, "$g_rp_session_poll_reset", 0),
+     (assign, "$g_rp_other_seen", 0),
+     (assign, "$g_rp_other_x", 0),
+     (assign, "$g_rp_other_y", 0),
+     (assign, "$g_rp_other_n", 0),
+     (assign, "$g_rp_walk_set", 0),
+     (assign, "$g_rp_walk_tx", 0),
+     (assign, "$g_rp_walk_ty", 0),
+     (assign, "$g_rp_last_px", 0),
+     (assign, "$g_rp_last_py", 0),
+     (assign, "$g_rp_lord_cursor", 0),
+     (assign, "$g_rp_need_lord_upload", 0),
+     (assign, "$g_rp_world_hours", 0),
+     (assign, "$g_rp_local_state", rp_report_map),
+     (assign, "$g_rp_other_state", rp_presence_live),
+     (assign, "$g_rp_other_state_shown", -1),
+     (assign, "$g_rp_other_state_logged", rp_presence_live),
+     (assign, "$g_rp_other_hidden", 0),
+     (assign, "$g_rp_need_duel_upload", 0),
+     (assign, "$g_rp_duel_inflight", 0),
+     (assign, "$g_rp_duel_action", 1),
+     (assign, "$g_rp_fight_ui", 0),
+     (assign, "$g_rp_lua_armed", 0),
+     (assign, "$g_rp_quit_for_battle", 0),
+     (assign, "$g_rp_w_tid", 1),
+     (assign, "$g_rp_w_x", 0),
+     (assign, "$g_rp_w_y", 0),
+     (assign, "$g_rp_test_buff_done", 0),
+     (assign, "$g_rp_test_army_given", 0),
+     (assign, "$g_remote_player_ack_seq", 0),
+     (assign, "$g_remote_player_last_ack", 0),
+     (assign, "$g_remote_player_ack_seq_b", 0),
+     (assign, "$g_remote_player_last_ack_b", 0),
+     (try_for_range, ":faction_no", "fac_no_faction", "fac_remote_player"),
+       (set_relation, "fac_remote_player", ":faction_no", 100),
+     (try_end),
+     (display_log_message, "str_rp_log_init", rp_msg_color),
+   ]),
+
+  ("remote_player_apply_local_name",
+   [
+     (try_begin),
+       (party_is_active, "p_main_party"),
+       (try_begin),
+         (eq, "$g_rp_local_slot", 1),
+         (party_set_name, "p_main_party", "str_rp_name_local_b"),
+       (else_try),
+         (party_set_name, "p_main_party", "str_rp_name_local_a"),
+       (try_end),
+       (party_set_extra_text, "p_main_party", "str_rp_tag_player"),
+     (try_end),
+   ]),
+
+  ("cf_party_is_remote_player_entity",
+   [
+     (store_script_param_1, ":party_no"),
+     (gt, ":party_no", "p_spawn_points_end"),
+     (neq, ":party_no", "p_main_party"),
+     (party_is_active, ":party_no"),
+     (party_get_template_id, ":template", ":party_no"),
+     (store_faction_of_party, ":fac", ":party_no"),
+     (party_get_slot, ":ptype", ":party_no", slot_party_type),
+     (this_or_next|eq, ":template", "pt_remote_player"),
+     (this_or_next|eq, ":fac", "fac_remote_player"),
+     (eq, ":ptype", spt_remote_player),
+   ]),
+
+  ("cf_remote_player_is_active",
+   [
+     (ge, "$g_rp_other_party", 0),
+     (gt, "$g_rp_other_party", "p_spawn_points_end"),
+     (party_is_active, "$g_rp_other_party"),
+   ]),
+
+  # Spawn-idle only. Do not call this after every poll: hold kills walk.
+  ("remote_player_apply_neutral_ai",
+   [
+     (try_begin),
+       (call_script, "script_cf_remote_player_is_active"),
+       (le, "$g_rp_battle_marker", 0),
+       (party_set_ai_behavior, "$g_rp_other_party", ai_bhvr_hold),
+       (party_set_ai_initiative, "$g_rp_other_party", 0),
+       (party_set_aggressiveness, "$g_rp_other_party", 0),
+       (party_set_flags, "$g_rp_other_party", pf_default_behavior, 0),
+     (try_end),
+   ]),
+
+  # Second movement method: Native campaign AI walks toward last server coords.
+  # Do not reset ai_bhvr_travel_to_point every poll — that restarts the horse.
+  ("remote_player_steer_other_to_last",
+   [
+     (try_begin),
+       (call_script, "script_cf_remote_player_is_active"),
+       (le, "$g_rp_battle_marker", 0),
+       (set_fixed_point_multiplier, 1000),
+       (init_position, pos1),
+       (position_set_x, pos1, "$g_rp_other_x"),
+       (position_set_y, pos1, "$g_rp_other_y"),
+       (position_set_z, pos1, 0),
+       (assign, "$g_rp_walk_tx", "$g_rp_other_x"),
+       (assign, "$g_rp_walk_ty", "$g_rp_other_y"),
+       (assign, "$g_rp_walk_set", 1),
+       (get_party_ai_behavior, ":bhvr", "$g_rp_other_party"),
+       (try_begin),
+         (eq, ":bhvr", ai_bhvr_travel_to_point),
+         (party_set_ai_target_position, "$g_rp_other_party", pos1),
+       (else_try),
+         (party_set_ai_behavior, "$g_rp_other_party", ai_bhvr_travel_to_point),
+         (party_set_ai_target_position, "$g_rp_other_party", pos1),
+         (party_set_flags, "$g_rp_other_party", pf_default_behavior, 0),
+         (party_set_ai_initiative, "$g_rp_other_party", 100),
+         (party_set_aggressiveness, "$g_rp_other_party", 0),
+       (try_end),
+     (try_end),
+   ]),
+
+  # $g_rp_catchup_dist is fixed-point (1000 = 1 map unit); passed as a global
+  # because it is often 0. Writes the multiplier that
+  # game_get_party_speed_multiplier reads for the other player's party.
+  ("remote_player_set_catchup_speed",
+   [
+     (assign, ":dist", "$g_rp_catchup_dist"),
+     (try_begin),
+       # 12.12.2026: Lua steers this pace (speed match on the predicted spot).
+       (neq, "$g_rp_lua_speed", 1),
+       (call_script, "script_cf_remote_player_is_active"),
+       (store_mul, ":pct", ":dist", rp_catchup_pct_per_unit),
+       (val_div, ":pct", 1000),
+       (val_add, ":pct", 100),
+       (val_min, ":pct", rp_catchup_max_pct),
+       (store_mul, ":mult", ":pct", LITDUM_PLAYER_SPEED_MULT),
+       (val_div, ":mult", 100),
+       (party_set_slot, "$g_rp_other_party", LITDUM_SLOT_SPEED_MULT, ":mult"),
+     (try_end),
+   ]),
+
+  # Pause-resume / lag catch-up: snap to last server coords, then walk from there.
+  ("remote_player_catchup_other",
+   [
+     (try_begin),
+       (eq, "$g_rp_other_seen", 1),
+       (call_script, "script_cf_remote_player_is_active"),
+       (le, "$g_rp_battle_marker", 0),
+       (set_fixed_point_multiplier, 1000),
+       (init_position, pos1),
+       (position_set_x, pos1, "$g_rp_other_x"),
+       (position_set_y, pos1, "$g_rp_other_y"),
+       (position_set_z, pos1, 0),
+       (party_get_position, pos2, "$g_rp_other_party"),
+       (get_distance_between_positions, ":dist", pos1, pos2),
+       # Every frame, so the pace follows the gap between poll replies too.
+       (assign, "$g_rp_catchup_dist", ":dist"),
+       (call_script, "script_remote_player_set_catchup_speed"),
+       (gt, ":dist", rp_snap_dist),
+       (party_set_position, "$g_rp_other_party", pos1),
+       (assign, "$g_rp_walk_set", 0),
+       (call_script, "script_remote_player_steer_other_to_last"),
+     (try_end),
+   ]),
+
+  ("remote_player_apply_test_buffs",
+   [
+     (troop_get_slot, ":renown", "trp_player", slot_troop_renown),
+     (try_begin),
+       (lt, ":renown", 2500),
+       (troop_set_slot, "trp_player", slot_troop_renown, 2500),
+     (try_end),
+     (try_begin),
+       (party_is_active, "p_main_party"),
+       (party_set_bandit_attraction, "p_main_party", 0),
+       (try_begin),
+         (eq, "$g_rp_test_army_given", 0),
+         (party_get_num_companions, ":n", "p_main_party"),
+         (lt, ":n", 30),
+         (assign, "$g_rp_test_army_given", 1),
+         (party_add_members, "p_main_party", "trp_swadian_knight", 25),
+         (party_add_members, "p_main_party", "trp_swadian_sergeant", 20),
+       (try_end),
+     (try_end),
+     (try_begin),
+       (call_script, "script_cf_remote_player_is_active"),
+       (party_set_bandit_attraction, "$g_rp_other_party", 0),
+     (try_end),
+     (set_relation, "fac_player_faction", "fac_outlaws", 100),
+     (set_relation, "fac_outlaws", "fac_player_faction", 100),
+     (set_relation, "fac_player_faction", "fac_mountain_bandits", 100),
+     (set_relation, "fac_mountain_bandits", "fac_player_faction", 100),
+     (set_relation, "fac_player_faction", "fac_forest_bandits", 100),
+     (set_relation, "fac_forest_bandits", "fac_player_faction", 100),
+     (set_relation, "fac_player_faction", "fac_deserters", 100),
+     (set_relation, "fac_deserters", "fac_player_faction", 100),
+     (set_relation, "fac_player_supporters_faction", "fac_outlaws", 100),
+     (try_begin),
+       (eq, "$g_rp_test_buff_done", 0),
+       (assign, "$g_rp_test_buff_done", 1),
+       (display_log_message, "str_rp_log_test_buffs", rp_msg_color),
+     (try_end),
+   ]),
+
+  # Spawns the OTHER player as a remote party on THIS campaign map.
+  # Does not spawn a second copy of the local player.
+  ("remote_player_spawn_other",
+   [
+     (try_begin),
+       (eq, "$g_rp_other_spawned", 1),
+       (ge, "$g_rp_other_party", 0),
+       (gt, "$g_rp_other_party", "p_spawn_points_end"),
+       (party_is_active, "$g_rp_other_party"),
+       (call_script, "script_remote_player_apply_neutral_ai"),
+     (else_try),
+       # Reuse a copy left by an earlier spawn or the save instead of adding
+       # a second one (cleanup otherwise only runs on the first free map tick).
+       (call_script, "script_remote_player_cleanup_extras"),
+       (eq, "$g_rp_other_spawned", 1),
+       (call_script, "script_remote_player_apply_neutral_ai"),
+     (else_try),
+       (set_spawn_radius, 1),
+       (spawn_around_party, "p_main_party", "pt_remote_player"),
+       (assign, "$g_rp_other_party", reg0),
+       (assign, "$g_rp_other_spawned", 1),
+       (assign, "$g_rp_work_party", "$g_rp_other_party"),
+       (party_set_faction, "$g_rp_other_party", "fac_remote_player"),
+       (party_set_slot, "$g_rp_other_party", slot_party_type, spt_remote_player),
+       (party_set_slot, "$g_rp_other_party", slot_party_name_tagged, 1),
+       (party_set_extra_text, "$g_rp_other_party", "str_rp_tag_player"),
+       (party_set_flags, "$g_rp_other_party", pf_always_visible, 1),
+       (party_set_flags, "$g_rp_other_party", pf_default_behavior, 0),
+       (party_set_aggressiveness, "$g_rp_other_party", 0),
+       (try_begin),
+         (eq, "$g_rp_local_slot", 1),
+         (party_set_name, "$g_rp_other_party", "str_rp_name_local_a"),
+         (party_set_icon, "$g_rp_other_party", "icon_player_horseman"),
+       (else_try),
+         (party_set_name, "$g_rp_other_party", "str_rp_name_local_b"),
+         (party_set_icon, "$g_rp_other_party", "icon_gray_knight"),
+       (try_end),
+       (call_script, "script_remote_player_apply_neutral_ai"),
+       (display_log_message, "str_rp_log_spawned_other", rp_msg_color),
+     (try_end),
+   ]),
+
+  ("remote_player_cleanup_extras",
+   [
+     (assign, ":keep", -1),
+     (try_begin),
+       (ge, "$g_rp_other_party", 0),
+       (call_script, "script_cf_party_is_remote_player_entity", "$g_rp_other_party"),
+       (assign, ":keep", "$g_rp_other_party"),
+     (try_end),
+     (try_for_parties, ":party_no"),
+       (eq, ":keep", -1),
+       (neq, ":party_no", "p_main_party"),
+       (call_script, "script_cf_party_is_remote_player_entity", ":party_no"),
+       (assign, ":keep", ":party_no"),
+     (try_end),
+     (assign, ":removed", 0),
+     (try_for_parties, ":party_no"),
+       (neq, ":party_no", ":keep"),
+       (neq, ":party_no", "p_main_party"),
+       (call_script, "script_cf_party_is_remote_player_entity", ":party_no"),
+       (remove_party, ":party_no"),
+       (val_add, ":removed", 1),
+     (try_end),
+     (assign, "$g_rp_other_party", ":keep"),
+     (try_begin),
+       (ge, ":keep", 0),
+       (assign, "$g_rp_other_spawned", 1),
+     (else_try),
+       (assign, "$g_rp_other_spawned", 0),
+     (try_end),
+     (try_begin),
+       (gt, ":removed", 0),
+       (assign, reg1, ":removed"),
+       (display_log_message, "str_rp_log_cleanup", rp_msg_color),
+     (try_end),
+     # Dual-client 1v1: hide lords/bandits/caravans so only the two players show.
+     (call_script, "script_remote_player_hide_map_npcs"),
+   ]),
+
+  ("remote_player_hide_map_npcs",
+   [
+     (assign, ":hidden", 0),
+     # 1) Kingdom hero armies (lords) — AI re-enables these; force pf_disabled every pass.
+     (try_for_range, ":troop_no", active_npcs_begin, active_npcs_end),
+       (eq, "$g_rp_npc_rep", 0),
+       (troop_slot_eq, ":troop_no", slot_troop_occupation, slto_kingdom_hero),
+       (troop_get_slot, ":party_no", ":troop_no", slot_troop_leaded_party),
+       (gt, ":party_no", 0),
+       (neq, ":party_no", "p_main_party"),
+       (neq, ":party_no", "$g_rp_other_party"),
+       (disable_party, ":party_no"),
+       (party_set_flags, ":party_no", pf_disabled, 1),
+       (party_set_flags, ":party_no", pf_always_visible, 0),
+       (party_set_flags, ":party_no", pf_no_label, 1),
+       (val_add, ":hidden", 1),
+     (try_end),
+     # 2) Everything else on the map that is not a center / the two players.
+     (try_for_parties, ":party_no"),
+       (gt, ":party_no", 0),
+       (neq, ":party_no", "p_main_party"),
+       (neq, ":party_no", "$g_rp_other_party"),
+       (neq, ":party_no", "$g_rp_battle_marker"),
+       (neg|is_between, ":party_no", "p_town_1", "p_salt_mine"),
+       (assign, ":is_rep_lord", 0),
+       (try_begin),
+         (eq, "$g_rp_npc_rep", 1),
+         (this_or_next|party_slot_ge, ":party_no", slot_party_rp_rep, 1),
+         (party_slot_eq, ":party_no", slot_party_type, spt_kingdom_hero_party),
+         (assign, ":is_rep_lord", 1),
+       (try_end),
+       (eq, ":is_rep_lord", 0),
+       (neg|call_script, "script_cf_party_is_remote_player_entity", ":party_no"),
+       (disable_party, ":party_no"),
+       (party_set_flags, ":party_no", pf_disabled, 1),
+       (party_set_flags, ":party_no", pf_always_visible, 0),
+       (party_set_flags, ":party_no", pf_no_label, 1),
+       (val_add, ":hidden", 1),
+     (try_end),
+     (try_begin),
+       (eq, "$g_rp_npc_hide_logged", 0),
+       (gt, ":hidden", 0),
+       (assign, "$g_rp_npc_hide_logged", 1),
+       (assign, reg1, ":hidden"),
+       (display_log_message, "@[WoR] Hidden {reg1} map NPC parties (1v1 mode).", rp_msg_color),
+     (try_end),
+   ]),
+
+  # Uses $g_rp_other_x / _y / _n. Do not pass 0 as a script argument.
+  # Snap on first seen or large desync (pause/lag). Walk when close so the horse animates.
+  ("remote_player_apply_other_state",
+   [
+     (try_begin),
+       (neq, "$g_rp_other_hidden", 1),
+       (neg|call_script, "script_cf_remote_player_is_active"),
+       (call_script, "script_remote_player_spawn_other"),
+     (try_end),
+     (try_begin),
+       (call_script, "script_cf_remote_player_is_active"),
+       (le, "$g_rp_battle_marker", 0),
+       (set_fixed_point_multiplier, 1000),
+       (init_position, pos1),
+       (position_set_x, pos1, "$g_rp_other_x"),
+       (position_set_y, pos1, "$g_rp_other_y"),
+       (position_set_z, pos1, 0),
+       (party_get_position, pos2, "$g_rp_other_party"),
+       (get_distance_between_positions, ":dist", pos1, pos2),
+       (assign, "$g_rp_catchup_dist", ":dist"),
+       (call_script, "script_remote_player_set_catchup_speed"),
+       # Snap on first seen or large desync; walk when close (smooth map sync).
+       (assign, ":do_snap", 0),
+       (try_begin),
+         (eq, "$g_rp_other_seen", 0),
+         (assign, ":do_snap", 1),
+       (else_try),
+         (gt, ":dist", 12000),
+         (assign, ":do_snap", 1),
+       (try_end),
+       (try_begin),
+         (eq, ":do_snap", 1),
+         (party_set_position, "$g_rp_other_party", pos1),
+       (try_end),
+       (call_script, "script_remote_player_steer_other_to_last"),
+       (party_get_num_companions, ":cur", "$g_rp_other_party"),
+       (try_begin),
+         (neq, ":cur", "$g_rp_other_n"),
+         (party_clear, "$g_rp_other_party"),
+         (party_add_members, "$g_rp_other_party", "trp_remote_player", 1),
+         (try_begin),
+           (gt, "$g_rp_other_n", 1),
+           (store_sub, ":extra", "$g_rp_other_n", 1),
+           (party_add_members, "$g_rp_other_party", "trp_swadian_footman", ":extra"),
+         (try_end),
+       (try_end),
+       (try_begin),
+         (eq, "$g_rp_other_seen", 0),
+         (assign, "$g_rp_other_seen", 1),
+         (display_log_message, "str_rp_log_other_seen", rp_msg_color),
+       (try_end),
+     (try_end),
+   ]),
+
+  ("remote_player_apply_map_name_tags",
+   [
+     (call_script, "script_remote_player_apply_local_name"),
+     (try_begin),
+       (call_script, "script_cf_remote_player_is_active"),
+       (try_begin),
+         (eq, "$g_rp_local_slot", 1),
+         (party_set_name, "$g_rp_other_party", "str_rp_name_local_a"),
+       (else_try),
+         (party_set_name, "$g_rp_other_party", "str_rp_name_local_b"),
+       (try_end),
+       (party_set_extra_text, "$g_rp_other_party", "str_rp_tag_player"),
+       (assign, "$g_rp_other_state_shown", -1),
+     (try_end),
+     (try_for_parties, ":party_no"),
+       (neq, ":party_no", "p_main_party"),
+       (neq, ":party_no", "$g_rp_other_party"),
+       (party_is_active, ":party_no"),
+       (party_get_slot, ":already", ":party_no", slot_party_name_tagged),
+       (eq, ":already", 0),
+       (party_get_slot, ":ptype", ":party_no", slot_party_type),
+       (assign, ":tag_kind", 0),
+       (try_begin),
+         (eq, ":ptype", spt_town),
+         (assign, ":tag_kind", 1),
+       (else_try),
+         (eq, ":ptype", spt_castle),
+         (assign, ":tag_kind", 2),
+       (else_try),
+         (eq, ":ptype", spt_village),
+         (assign, ":tag_kind", 3),
+       (try_end),
+       (str_store_party_name, s1, ":party_no"),
+       (try_begin),
+         (eq, ":tag_kind", 1),
+         (str_store_string, s0, "str_rp_name_town_s1"),
+       (else_try),
+         (eq, ":tag_kind", 2),
+         (str_store_string, s0, "str_rp_name_castle_s1"),
+       (else_try),
+         (eq, ":tag_kind", 3),
+         (str_store_string, s0, "str_rp_name_village_s1"),
+       (else_try),
+         (str_store_string, s0, "str_rp_name_npc_s1"),
+       (try_end),
+       (party_set_name, ":party_no", s0),
+       (party_set_slot, ":party_no", slot_party_name_tagged, 1),
+     (try_end),
+     (assign, "$g_remote_player_names_tagged", 1),
+   ]),
+
+  # GET /warband/poll/{slot}/{x+bias}/{y+bias}/{n}
+  # Reports THIS instance's p_main_party. 4 extra segments (Phase 2 used 5).
+  ("remote_player_poll_controller",
+   [
+     (try_begin),
+       (eq, "$g_remote_player_controller_enabled", 1),
+       (set_fixed_point_multiplier, 1000),
+       (party_get_position, pos2, "p_main_party"),
+       (position_get_x, ":x", pos2),
+       (position_get_y, ":y", pos2),
+       (party_get_num_companions, ":n", "p_main_party"),
+       (assign, reg1, "$g_rp_local_slot"),
+       (store_add, reg2, ":x", 1000000),
+       (store_add, reg3, ":y", 1000000),
+       (assign, reg4, ":n"),
+       # Segment 5: this client's campaign hour. The controller answers with the
+       # world hour (latest live client) so a client that sat in a menu catches up.
+       (store_current_hours, reg5),
+       # Segment 6: what this client is doing. Location is sent once on entry
+       # (the location scene stops this loop); every later poll is "on map".
+       (assign, reg6, "$g_rp_local_state"),
+       (assign, "$g_rp_local_state", rp_report_map),
+       # Segment 7: what this client shows of the other player
+       # (0 no party, 1 on the map, 2 hidden) so the server log can tell.
+       (assign, reg7, 0),
+       (try_begin),
+         (call_script, "script_cf_remote_player_is_active"),
+         (assign, reg7, 1),
+         (eq, "$g_rp_other_hidden", 1),
+         (assign, reg7, 2),
+       (try_end),
+       (try_begin),
+         (eq, "$g_remote_player_url_variant", 1),
+         (str_store_string, s63, "str_rp_poll_url_lan80"),
+       (else_try),
+         (eq, "$g_remote_player_url_variant", 2),
+         (str_store_string, s63, "str_rp_poll_url_lan8080"),
+       (else_try),
+         (eq, "$g_remote_player_url_variant", 3),
+         (str_store_string, s63, "str_rp_poll_url_loopback"),
+       (else_try),
+         (eq, "$g_remote_player_url_variant", 4),
+         (str_store_string, s63, "str_rp_poll_url_short"),
+       (else_try),
+         (str_store_string, s63, "str_rp_poll_url"),
+       (try_end),
+       (assign, "$g_remote_player_url_pending", 1),
+       (assign, "$g_remote_player_poll_wait", 0),
+       (try_begin),
+         (eq, "$g_remote_player_poll_log", 1),
+         (display_message, "str_rp_log_polling", rp_msg_color),
+         (assign, "$g_remote_player_poll_log", 0),
+       (try_end),
+       (send_message_to_url, s63, 0),
+     (try_end),
+   ]),
+
+  ("remote_player_on_url_response",
+   [
+     (store_script_param_1, ":num_integers"),
+     (store_script_param_2, ":num_strings"),
+     (assign, "$g_remote_player_url_pending", 0),
+     # A reply means the challenge reached the controller, so stop retrying it.
+     (try_begin),
+       (eq, "$g_rp_duel_inflight", 1),
+       (assign, "$g_rp_duel_inflight", 0),
+       (assign, "$g_rp_need_duel_upload", 0),
+     (try_end),
+     (assign, ":command", reg0),
+     (assign, ":p1", reg1),
+     (assign, ":p2", reg2),
+     (assign, ":p3", reg3),
+     (assign, ":world_hours", reg4),
+     (assign, ":other_presence", reg5),
+     (try_begin),
+       (eq, "$g_remote_player_got_reply", 0),
+       (assign, "$g_remote_player_got_reply", 1),
+       (display_log_message, "str_rp_log_reply_ok", rp_msg_color),
+     (try_end),
+     # Presence first: an offline player must not be respawned by the apply below.
+     (try_begin),
+       (ge, ":num_integers", 6),
+       (assign, "$g_rp_other_state", ":other_presence"),
+       (call_script, "script_remote_player_apply_other_presence"),
+     (try_end),
+     (try_begin),
+       (gt, ":num_integers", 0),
+       (try_begin),
+         (this_or_next|eq, ":command", rp_cmd_apply_remote),
+         (this_or_next|eq, ":command", rp_cmd_fight_invite),
+         (eq, ":command", rp_cmd_fight_ready),
+         (ge, ":num_integers", 4),
+         (assign, "$g_rp_other_x", ":p1"),
+         (assign, "$g_rp_other_y", ":p2"),
+         (assign, "$g_rp_other_n", ":p3"),
+         (call_script, "script_remote_player_apply_other_state"),
+         # Label a party spawned by the apply above.
+         (call_script, "script_remote_player_apply_other_presence"),
+         (val_add, "$g_remote_player_ack_seq", 1),
+         (assign, "$g_remote_player_last_ack", ":command"),
+       (try_end),
+       (try_begin),
+         (eq, ":command", rp_cmd_fight_invite),
+         (neq, "$g_rp_fight_ui", 1),
+         (assign, "$g_rp_fight_ui", 1),
+         (jump_to_menu, "mnu_remote_player_fight_invite"),
+       (else_try),
+         (eq, ":command", rp_cmd_fight_ready),
+         (neq, "$g_rp_fight_ui", 2),
+         (assign, "$g_rp_fight_ui", 2),
+         (call_script, "script_remote_player_arm_battle_connect"),
+         # No menu here: a menu stops simple triggers, so the client would stop
+         # polling and stay parked after the battle until someone clicks.
+         (display_log_message, "str_rp_log_fight_ready", rp_msg_color),
+       (try_end),
+       # Reply int 5 = world campaign hour (controller: latest live client).
+       # The lord channel that used these slots was never applied on B.
+       (try_begin),
+         (ge, ":num_integers", 5),
+         (assign, "$g_rp_world_hours", ":world_hours"),
+         (call_script, "script_remote_player_sync_clock"),
+       (try_end),
+     (try_end),
+     (assign, ":unused_strings", ":num_strings"),
+     (val_add, ":unused_strings", 0),
+   ]),
+
+  # Native shows "Pause" and freezes campaign time while the player party is idle.
+  # Only nudge when we have barely moved since last tick, so a real click is not overwritten.
+  ("remote_player_keep_clock",
+   [
+     (try_begin),
+       (map_free),
+       (set_fixed_point_multiplier, 1000),
+       (party_get_position, pos1, "p_main_party"),
+       (position_get_x, ":x", pos1),
+       (position_get_y, ":y", pos1),
+       (store_sub, ":dx", ":x", "$g_rp_last_px"),
+       (val_abs, ":dx"),
+       (store_sub, ":dy", ":y", "$g_rp_last_py"),
+       (val_abs, ":dy"),
+       (try_begin),
+         (lt, ":dx", 80),
+         (lt, ":dy", 80),
+         (position_move_y, pos1, 180),
+         (party_set_ai_behavior, "p_main_party", ai_bhvr_travel_to_point),
+         (party_set_ai_target_position, "p_main_party", pos1),
+       (try_end),
+       (assign, "$g_rp_last_px", ":x"),
+       (assign, "$g_rp_last_py", ":y"),
+     (try_end),
+   ]),
+
+  # Coop-style status channel: show what the other player is doing, hide the
+  # party while the controller says they are offline, snap it back on return.
+  # Called from game_event_party_encounter (param 1: encountered party).
+  ("remote_player_report_encounter",
+   [
+     (try_begin),
+       (eq, rp_enabled, 1),
+       (store_script_param_1, ":party"),
+       (is_between, ":party", "p_town_1", "p_salt_mine"),
+       (assign, "$g_rp_local_state", rp_report_location),
+       (assign, "$g_remote_player_url_pending", 0),
+       (call_script, "script_remote_player_poll_controller"),
+     (try_end),
+   ]),
+
+  # PvE (12.12.2026): on a follower every map party is a stand-in of the
+  # world owner's, so a fight against it is decided there (Lua pve). Fails
+  # for parties of this player's own game (quest parties, rep slot 3).
+  ("cf_remote_player_pve_world_party",
+   [
+     (eq, rp_enabled, 1),
+     (eq, "$g_rp_world_sim", 0),
+     (store_script_param_1, ":party"),
+     (gt, ":party", "p_spawn_points_end"),
+     (this_or_next|party_slot_eq, ":party", slot_party_rp_rep, 1),
+     (party_slot_eq, ":party", slot_party_type, spt_kingdom_hero_party),
+   ]),
+
+  # In: param 1 = mode (2 send troops). Lua picks it up on the map.
+  ("remote_player_pve_request",
+   [
+     (store_script_param_1, ":mode"),
+     (assign, "$g_rp_pve_party", "$g_encountered_party"),
+     (assign, "$g_rp_pve_mode", ":mode"),
+     (change_screen_return),
+   ]),
+
+  # Coop main.lua:4717 (ghost_lutar): the other player's party "fights" a
+  # one-man marker party so the engine draws its map battle symbol. The fight
+  # is never simulated (module_rp_quiet patches game_event_simulate_battle).
+  ("remote_player_battle_marker_on",
+   [
+     (try_begin),
+       (le, "$g_rp_battle_marker", 0),
+       (call_script, "script_cf_remote_player_is_active"),
+       (set_spawn_radius, 0),
+       (spawn_around_party, "$g_rp_other_party", "pt_rp_battle_marker"),
+       (assign, "$g_rp_battle_marker", reg0),
+       (party_set_faction, "$g_rp_battle_marker", "fac_rp_battle"),
+       (set_relation, "fac_rp_battle", "fac_remote_player", -100),
+       (set_relation, "fac_rp_battle", "fac_player_faction", 0),
+       (set_relation, "fac_rp_battle", "fac_player_supporters_faction", 0),
+       (party_set_slot, "$g_rp_battle_marker", slot_party_name_tagged, 1),
+       (party_set_flags, "$g_rp_battle_marker", pf_always_visible, 1),
+       (party_set_ai_behavior, "$g_rp_battle_marker", ai_bhvr_hold),
+       (party_set_ai_initiative, "$g_rp_battle_marker", 0),
+       # Not 0: a party with no aggressiveness counts as a civilian, and the
+       # other player's party carries pf_dont_attack_civilians.
+       (party_set_aggressiveness, "$g_rp_battle_marker", 8),
+       (party_set_flags, "$g_rp_other_party", pf_dont_attack_civilians, 0),
+       (set_fixed_point_multiplier, 1000),
+       (party_get_position, pos1, "$g_rp_other_party"),
+       (position_move_x, pos1, 50),
+       (party_set_position, "$g_rp_battle_marker", pos1),
+       (party_set_ai_initiative, "$g_rp_other_party", 100),
+       (party_set_aggressiveness, "$g_rp_other_party", 15),
+       (party_set_ai_behavior, "$g_rp_other_party", ai_bhvr_attack_party),
+       (party_set_ai_object, "$g_rp_other_party", "$g_rp_battle_marker"),
+       (party_set_flags, "$g_rp_other_party", pf_default_behavior, 1),
+       (assign, "$g_rp_walk_set", 0),
+     (try_end),
+   ]),
+
+  # Leave the engine battle before removing the marker: a party removed while
+  # still in a battle leaves an orphan battle behind (coop main.lua:1023).
+  ("remote_player_battle_marker_off",
+   [
+     (try_begin),
+       (gt, "$g_rp_battle_marker", 0),
+       (try_begin),
+         (call_script, "script_cf_remote_player_is_active"),
+         (party_leave_cur_battle, "$g_rp_other_party"),
+         (party_set_ai_object, "$g_rp_other_party", -1),
+         (party_set_ai_behavior, "$g_rp_other_party", ai_bhvr_hold),
+         (party_set_ai_initiative, "$g_rp_other_party", 0),
+         (party_set_aggressiveness, "$g_rp_other_party", 0),
+         (party_set_flags, "$g_rp_other_party", pf_default_behavior, 0),
+         (party_set_flags, "$g_rp_other_party", pf_dont_attack_civilians, 1),
+       (try_end),
+       (try_begin),
+         (party_is_active, "$g_rp_battle_marker"),
+         (party_leave_cur_battle, "$g_rp_battle_marker"),
+         (remove_party, "$g_rp_battle_marker"),
+       (try_end),
+       (assign, "$g_rp_battle_marker", -1),
+       # Snap to the live position on the next apply instead of walking.
+       (assign, "$g_rp_other_seen", 0),
+     (try_end),
+   ]),
+
+  # NPC replication (lords). Lua walks the lords by leader troop id; these are
+  # the numbers it needs, so they stay defined in one place (the module).
+  ("remote_player_npc_consts",
+   [
+     (assign, reg0, active_npcs_begin),
+     (assign, reg1, active_npcs_end),
+     (assign, reg2, slot_troop_occupation),
+     (assign, reg3, slto_kingdom_hero),
+     (assign, reg4, slot_troop_leaded_party),
+     (assign, reg5, "p_town_1"),
+     (assign, reg6, "p_salt_mine"),
+     (assign, reg7, "p_spawn_points_end"),
+     (assign, reg8, "pt_remote_player"),
+     (assign, reg9, "pt_rp_battle_marker"),
+     (assign, reg10, slot_party_rp_rep),
+     (assign, reg11, slot_party_type),
+     (assign, reg12, spt_kingdom_hero_party),
+     (assign, reg13, spt_remote_player),
+     (assign, reg14, "p_castle_1"),
+     (assign, reg15, "pt_steppe_bandits"),
+     (assign, reg16, "pt_sea_raiders_ships"),
+   ]),
+
+  # In: $g_rp_nq_party. A party made for this player in a dialog or menu
+  # (quest targets): stays local, visible, and is not removed as a leftover.
+  ("remote_player_npc_keep_party",
+   [
+     (try_begin),
+       (gt, "$g_rp_nq_party", "p_spawn_points_end"),
+       (party_set_slot, "$g_rp_nq_party", slot_party_rp_rep, 3),
+       (party_set_flags, "$g_rp_nq_party", pf_disabled, 0),
+       (party_set_flags, "$g_rp_nq_party", pf_no_label, 0),
+       (enable_party, "$g_rp_nq_party"),
+     (try_end),
+   ]),
+
+  # Follower: a stand-in for one of the owner's map parties (caravan, bandit,
+  # ...). In: $g_rp_nq_tpl / _x / _y / _fac / _type. Out: reg0 = party, or -1.
+  # Spawned at a town, not at the player: spawning around a camped party fails.
+  ("remote_player_npc_proxy_spawn",
+   [
+     (assign, ":new", -1),
+     (try_begin),
+       (ge, "$g_rp_nq_tpl", 0),
+       (set_spawn_radius, 0),
+       (spawn_around_party, "p_town_1", "$g_rp_nq_tpl"),
+       (assign, ":new", reg0),
+       (gt, ":new", "p_spawn_points_end"),
+       (set_fixed_point_multiplier, 1000),
+       (init_position, pos1),
+       (position_set_x, pos1, "$g_rp_nq_x"),
+       (position_set_y, pos1, "$g_rp_nq_y"),
+       (position_set_z, pos1, 0),
+       (party_set_position, ":new", pos1),
+       (party_set_faction, ":new", "$g_rp_nq_fac"),
+       (party_set_slot, ":new", slot_party_type, "$g_rp_nq_type"),
+       (party_set_slot, ":new", slot_party_rp_rep, 1),
+       (party_set_slot, ":new", slot_party_name_tagged, 1),
+       (party_set_ai_initiative, ":new", 0),
+       (party_set_ai_behavior, ":new", ai_bhvr_hold),
+     (try_end),
+     (assign, reg0, ":new"),
+   ]),
+
+  # In: $g_rp_nq_party. Out of any engine battle first (coop main.lua:1023).
+  ("remote_player_npc_proxy_remove",
+   [
+     (try_begin),
+       (gt, "$g_rp_nq_party", "p_spawn_points_end"),
+       (party_is_active, "$g_rp_nq_party"),
+       (party_slot_eq, "$g_rp_nq_party", slot_party_rp_rep, 1),
+       (party_get_battle_opponent, ":opp", "$g_rp_nq_party"),
+       (party_leave_cur_battle, "$g_rp_nq_party"),
+       (try_begin),
+         (ge, ":opp", 0),
+         (party_leave_cur_battle, ":opp"),
+       (try_end),
+       (party_detach, "$g_rp_nq_party"),
+       (remove_party, "$g_rp_nq_party"),
+     (try_end),
+   ]),
+
+  # In: $g_rp_nq_party. A party this client's own game spawned and the owner
+  # does not have. Removed, not disabled: a disabled party reads inactive, so
+  # the 24-hour village trigger made a second farmer party for every village
+  # after a takeover (109 extra parties, 11.12.2026), and a disabled caravan
+  # would still be counted against its kingdom's caravan limit.
+  ("remote_player_npc_drop_party",
+   [
+     (try_begin),
+       (gt, "$g_rp_nq_party", "p_spawn_points_end"),
+       # No party_is_active test: the parties hide_map_npcs disabled at start
+       # read inactive and would stay forever.
+       (neg|party_slot_eq, "$g_rp_nq_party", slot_party_rp_rep, 1),
+       (party_get_battle_opponent, ":opp", "$g_rp_nq_party"),
+       (party_leave_cur_battle, "$g_rp_nq_party"),
+       (try_begin),
+         (ge, ":opp", 0),
+         (party_leave_cur_battle, ":opp"),
+       (try_end),
+       (party_detach, "$g_rp_nq_party"),
+       (remove_party, "$g_rp_nq_party"),
+     (try_end),
+   ]),
+
+  # In: $g_rp_nq_party. Owner: this party is simulated here and published.
+  ("remote_player_npc_show_party",
+   [
+     (try_begin),
+       (gt, "$g_rp_nq_party", "p_spawn_points_end"),
+       (party_set_slot, "$g_rp_nq_party", slot_party_rp_rep, 1),
+       (party_set_flags, "$g_rp_nq_party", pf_disabled, 0),
+       (party_set_flags, "$g_rp_nq_party", pf_no_label, 0),
+       (enable_party, "$g_rp_nq_party"),
+     (try_end),
+   ]),
+
+  # Lords are hidden in the 1v1 build; replication shows them again.
+  ("remote_player_npc_rep_enable",
+   [
+     (assign, "$g_rp_npc_rep", 1),
+     (assign, ":shown", 0),
+     (try_for_range, ":troop_no", active_npcs_begin, active_npcs_end),
+       (troop_slot_eq, ":troop_no", slot_troop_occupation, slto_kingdom_hero),
+       (troop_get_slot, ":party_no", ":troop_no", slot_troop_leaded_party),
+       (gt, ":party_no", 0),
+       # No party_is_active test: a disabled party reads as inactive.
+       (party_set_flags, ":party_no", pf_disabled, 0),
+       (party_set_flags, ":party_no", pf_no_label, 0),
+       (enable_party, ":party_no"),
+       (val_add, ":shown", 1),
+     (try_end),
+     (assign, reg0, ":shown"),
+   ]),
+
+  # Called from Lua when Ctrl+Space (time acceleration) is held on the map.
+  # A menu stops the world, so the fast clock cannot run (coop main.lua:3237).
+  ("remote_player_block_speedup",
+   [
+     (jump_to_menu, "mnu_remote_player_no_speedup"),
+   ]),
+
+  ("remote_player_apply_other_presence",
+   [
+     (try_begin),
+       # Offline: hide the party but keep it, so it comes back without a
+       # respawn (spawn_around_party fails while the local party is camped).
+       (eq, "$g_rp_other_state", rp_presence_offline),
+       (neq, "$g_rp_other_hidden", 1),
+       (assign, "$g_rp_other_hidden", 1),
+       (call_script, "script_remote_player_cleanup_extras"),
+       (try_begin),
+         (call_script, "script_cf_remote_player_is_active"),
+         (disable_party, "$g_rp_other_party"),
+         (party_set_flags, "$g_rp_other_party", pf_always_visible, 0),
+         (party_set_flags, "$g_rp_other_party", pf_disabled, 1),
+       (try_end),
+       (display_log_message, "@[WoR] Other player is not responding; party hidden.", rp_msg_color),
+     (else_try),
+       (neq, "$g_rp_other_state", rp_presence_offline),
+       (eq, "$g_rp_other_hidden", 1),
+       (assign, "$g_rp_other_hidden", 0),
+       # The next apply snaps it to the live position instead of walking.
+       (assign, "$g_rp_other_seen", 0),
+       (try_begin),
+         (call_script, "script_cf_remote_player_is_active"),
+         (party_set_flags, "$g_rp_other_party", pf_disabled, 0),
+         (party_set_flags, "$g_rp_other_party", pf_always_visible, 1),
+         (enable_party, "$g_rp_other_party"),
+       (try_end),
+       (assign, "$g_rp_other_state_shown", -1),
+       (display_log_message, "@[WoR] Other player is back.", rp_msg_color),
+     (try_end),
+     # Battle: the engine's own map battle symbol next to the party.
+     (try_begin),
+       (eq, "$g_rp_other_state", rp_presence_battle),
+       (neq, "$g_rp_other_hidden", 1),
+       (call_script, "script_remote_player_battle_marker_on"),
+     (else_try),
+       (gt, "$g_rp_battle_marker", 0),
+       (call_script, "script_remote_player_battle_marker_off"),
+     (try_end),
+     (try_begin),
+       (call_script, "script_cf_remote_player_is_active"),
+       (neq, "$g_rp_other_state", "$g_rp_other_state_shown"),
+       (assign, "$g_rp_other_state_shown", "$g_rp_other_state"),
+       (try_begin),
+         (eq, "$g_rp_other_state", rp_presence_away),
+         (party_set_extra_text, "$g_rp_other_party", "@(away)"),
+       (else_try),
+         (eq, "$g_rp_other_state", rp_presence_location),
+         (party_set_extra_text, "$g_rp_other_party", "@(in a location)"),
+       (else_try),
+         (eq, "$g_rp_other_state", rp_presence_battle),
+         (party_set_extra_text, "$g_rp_other_party", "@(in battle)"),
+       (else_try),
+         (party_set_extra_text, "$g_rp_other_party", "str_rp_tag_player"),
+       (try_end),
+     (try_end),
+     # Map labels show only the troop count, so say location/battle changes
+     # once in the log (not "away": every menu would print it).
+     (try_begin),
+       (neq, "$g_rp_other_state", "$g_rp_other_state_logged"),
+       (neq, "$g_rp_other_state", rp_presence_away),
+       (assign, ":prev", "$g_rp_other_state_logged"),
+       (assign, "$g_rp_other_state_logged", "$g_rp_other_state"),
+       (try_begin),
+         (eq, "$g_rp_other_state", rp_presence_location),
+         (display_log_message, "@[WoR] Other player entered a town/castle/village.", rp_msg_color),
+       (else_try),
+         (eq, "$g_rp_other_state", rp_presence_battle),
+         (display_log_message, "@[WoR] Other player is in a battle.", rp_msg_color),
+       (else_try),
+         (eq, "$g_rp_other_state", rp_presence_live),
+         (this_or_next|eq, ":prev", rp_presence_location),
+         (eq, ":prev", rp_presence_battle),
+         (display_log_message, "@[WoR] Other player is back on the map.", rp_msg_color),
+       (try_end),
+     (try_end),
+   ]),
+
+  # Jump this client's clock forward when it fell behind the world clock (menus,
+  # popups and battles stop campaign time on one client only). Never goes back.
+  ("remote_player_sync_clock",
+   [
+     (try_begin),
+       (gt, "$g_rp_world_hours", 0),
+       (store_current_hours, ":local"),
+       (store_sub, ":behind", "$g_rp_world_hours", ":local"),
+       (ge, ":behind", rp_clock_max_lag_hours),
+       (store_mul, ":ticks", "$g_rp_world_hours", 100000),
+       (set_campaign_time, ":ticks"),
+       (assign, reg1, ":behind"),
+       (display_log_message, "@[WoR] Clock synced +{reg1}h to world time.", rp_msg_color),
+     (try_end),
+   ]),
+
+  ("remote_player_skip_to_map",
+   [
+     (troop_set_type, "trp_player", 0),
+     (assign, "$character_gender", 0),
+     (assign, "$background_type", cb_noble),
+     (assign, "$current_town", "p_town_6"),
+     (assign, "$g_starting_town", "p_town_6"),
+     (assign, "$g_journey_string", "str_journey_to_praven"),
+     (assign, "$current_startup_quest_phase", 0),
+     (assign, "$g_killed_first_bandit", 1),
+     (call_script, "script_player_arrived"),
+     (assign, "$g_litdum_pending_map_place", 1),
+     (try_begin),
+       (party_is_active, "p_main_party"),
+       (party_relocate_near_party, "p_main_party", "p_town_6", 2),
+       (party_set_morale, "p_main_party", 100),
+       (call_script, "script_remote_player_apply_local_name"),
+       (assign, "$g_litdum_pending_map_place", 0),
+     (try_end),
+     (troop_add_item, "trp_player", "itm_saddle_horse", 0),
+     (troop_add_item, "trp_player", "itm_sword_medieval_a", 0),
+     (troop_add_gold, "trp_player", 400),
+     (troop_equip_items, "trp_player"),
+     (call_script, "script_remote_player_apply_test_buffs"),
+     (lua_set_top, 0),
+     (lua_call, "@poc_apply_character", 0),
+     (troop_set_attribute_points, "trp_player", 0),
+     (troop_set_skill_points, "trp_player", 0),
+     (troop_set_proficiency_points, "trp_player", 0),
+     (allow_ironman, 0),
+   ]),
+
+  ("remote_player_apply_one_lord",
+   [
+     # 1v1 dual-client: do not pull kingdom lords onto the shared map.
+   ]),
+
+  # Same URL length as poll (lord vs poll). Only Player A uploads. Do not pass 0 as a call_script arg.
+  ("remote_player_poll_one_lord",
+   [
+     (try_begin),
+       (eq, "$g_rp_local_slot", 0),
+       (eq, "$g_remote_player_controller_enabled", 1),
+       (assign, ":picked", -1),
+       (assign, ":party", -1),
+       (assign, ":i", 0),
+       (try_for_range, ":troop", active_npcs_begin, active_npcs_end),
+         (eq, ":picked", -1),
+         (troop_slot_eq, ":troop", slot_troop_occupation, slto_kingdom_hero),
+         (troop_get_slot, ":p", ":troop", slot_troop_leaded_party),
+         (gt, ":p", 0),
+         (party_is_active, ":p"),
+         (try_begin),
+           (eq, ":i", "$g_rp_lord_cursor"),
+           (assign, ":picked", ":troop"),
+           (assign, ":party", ":p"),
+         (else_try),
+           (val_add, ":i", 1),
+         (try_end),
+       (try_end),
+       (try_begin),
+         (eq, ":picked", -1),
+         (assign, "$g_rp_lord_cursor", 0),
+       (else_try),
+         (val_add, "$g_rp_lord_cursor", 1),
+         (set_fixed_point_multiplier, 1000),
+         (party_get_position, pos2, ":party"),
+         (position_get_x, ":x", pos2),
+         (position_get_y, ":y", pos2),
+         (assign, reg1, "$g_rp_local_slot"),
+         (store_add, reg2, ":picked", 1000000),
+         (store_add, reg3, ":x", 1000000),
+         (store_add, reg4, ":y", 1000000),
+         (str_store_string, s63, "str_rp_lord_url"),
+         (assign, "$g_remote_player_url_pending", 1),
+         (assign, "$g_remote_player_poll_wait", 0),
+         (send_message_to_url, s63, 0),
+       (try_end),
+     (try_end),
+   ]),
+
+  # Same URL length as poll (duel vs poll). action+bias in reg2. Do not pass 0 as a call_script arg.
+  ("remote_player_poll_duel",
+   [
+     (try_begin),
+       (eq, "$g_remote_player_controller_enabled", 1),
+       (party_get_num_companions, ":n", "p_main_party"),
+       (assign, reg1, "$g_rp_local_slot"),
+       (store_add, reg2, "$g_rp_duel_action", 1000000),
+       (store_add, reg3, ":n", 1000000),
+       (assign, reg4, 1000000),
+       (store_current_hours, reg5),
+       (assign, reg6, rp_report_map),
+       (assign, reg7, 0),
+       # Follow whichever host/port the poll loop proved reachable. A fixed URL
+       # here meant a challenge was dropped without a trace whenever the primary
+       # port was blocked, even though polling had already failed over.
+       (try_begin),
+         (eq, "$g_remote_player_url_variant", 1),
+         (str_store_string, s63, "str_rp_duel_url_lan80"),
+       (else_try),
+         (eq, "$g_remote_player_url_variant", 2),
+         (str_store_string, s63, "str_rp_duel_url_lan8080"),
+       (else_try),
+         (eq, "$g_remote_player_url_variant", 3),
+         (str_store_string, s63, "str_rp_duel_url_loopback"),
+       (else_try),
+         (eq, "$g_remote_player_url_variant", 4),
+         (str_store_string, s63, "str_rp_duel_url_short"),
+       (else_try),
+         (str_store_string, s63, "str_rp_duel_url"),
+       (try_end),
+       (assign, "$g_remote_player_url_pending", 1),
+       (assign, "$g_remote_player_poll_wait", 0),
+       (assign, "$g_rp_duel_inflight", 1),
+         (send_message_to_url, s63, 0),
+       # need_duel_upload stays set until a reply lands, so a challenge lost to
+       # a dead port is retried on the next variant instead of vanishing.
+     (try_end),
+   ]),
+
+  ("remote_player_arm_battle_connect",
+   [
+     (try_begin),
+       (eq, "$g_rp_lua_armed", 0),
+       (assign, "$g_rp_lua_armed", 1),
+       (try_begin),
+         (lua_set_top, 0),
+         (lua_call, "@poc_arm_connect", 0),
+       (try_end),
+       (display_log_message, "str_rp_log_battle_connect", rp_msg_color),
+     (try_end),
+   ]),
+]
+
+
+remote_player_simple_triggers = [
+
+  (0,
+   [
+     (eq, rp_enabled, 1),
+     (map_free),
+     (try_begin),
+       (eq, "$g_rp_cleanup_done", 0),
+       (assign, "$g_rp_cleanup_done", 1),
+       (call_script, "script_remote_player_cleanup_extras"),
+     (try_end),
+     (try_begin),
+       (eq, "$g_rp_other_spawned", 0),
+       (neq, "$g_rp_other_hidden", 1),
+       (call_script, "script_remote_player_spawn_other"),
+     (try_end),
+     (try_begin),
+       (eq, "$g_remote_player_names_tagged", 0),
+       (call_script, "script_remote_player_apply_map_name_tags"),
+     (try_end),
+     (try_begin),
+       (eq, "$g_rp_session_poll_reset", 0),
+       (assign, "$g_rp_session_poll_reset", 1),
+       (assign, "$g_remote_player_got_reply", 0),
+       (assign, "$g_remote_player_url_pending", 0),
+       (assign, "$g_remote_player_controller_enabled", 1),
+       (assign, "$g_remote_player_poll_wait", 0),
+       (assign, "$g_remote_player_poll_log", 1),
+       (call_script, "script_remote_player_poll_controller"),
+     (try_end),
+   ]),
+
+  (0,
+   [
+     (eq, rp_enabled, 1),
+     (try_begin),
+       (eq, "$g_rp_session_poll_reset", 0),
+       (assign, "$g_rp_session_poll_reset", 1),
+       (assign, "$g_remote_player_got_reply", 0),
+       (assign, "$g_remote_player_url_pending", 0),
+       (assign, "$g_remote_player_controller_enabled", 1),
+       (assign, "$g_remote_player_poll_wait", 0),
+       (call_script, "script_remote_player_poll_controller"),
+     (try_end),
+     (try_begin),
+       (eq, "$g_remote_player_got_reply", 0),
+       (assign, "$g_remote_player_controller_enabled", 1),
+     (try_end),
+     (try_begin),
+       (eq, "$g_remote_player_controller_enabled", 1),
+       (val_add, "$g_remote_player_poll_wait", 1),
+       (try_begin),
+         (eq, "$g_remote_player_url_pending", 1),
+         (gt, "$g_remote_player_poll_wait", rp_poll_timeout_ticks),
+         (assign, "$g_remote_player_url_pending", 0),
+         (assign, "$g_remote_player_poll_wait", 0),
+         (val_add, "$g_remote_player_url_variant", 1),
+         (try_begin),
+           (gt, "$g_remote_player_url_variant", 4),
+           (assign, "$g_remote_player_url_variant", 0),
+         (try_end),
+         # Drop the in-flight marker but keep need_duel_upload set: the next
+         # pass resends the challenge on the variant we just rotated to.
+         (assign, "$g_rp_duel_inflight", 0),
+       (else_try),
+         (eq, "$g_remote_player_url_pending", 0),
+         (eq, "$g_rp_need_duel_upload", 1),
+         (call_script, "script_remote_player_poll_duel"),
+       (else_try),
+         (eq, "$g_remote_player_url_pending", 0),
+         (eq, "$g_rp_need_lord_upload", 1),
+         (eq, "$g_rp_local_slot", 0),
+         (assign, "$g_rp_need_lord_upload", 0),
+         (call_script, "script_remote_player_poll_one_lord"),
+       (else_try),
+         (eq, "$g_remote_player_url_pending", 0),
+         (gt, "$g_remote_player_poll_wait", rp_poll_gap_ticks),
+         (assign, "$g_remote_player_poll_wait", 0),
+         (call_script, "script_remote_player_poll_controller"),
+       (try_end),
+     (try_end),
+   ]),
+
+  (0,
+   [
+     (eq, rp_enabled, 1),
+     (try_begin),
+       (eq, "$g_rp_other_seen", 1),
+       (call_script, "script_remote_player_catchup_other"),
+     (try_end),
+   ]),
+
+  (0,
+   [
+     (eq, rp_enabled, 1),
+     (call_script, "script_remote_player_keep_clock"),
+   ]),
+
+  (1,
+   [
+     (eq, rp_enabled, 1),
+     (map_free),
+     (call_script, "script_remote_player_apply_map_name_tags"),
+     (try_begin),
+       (eq, "$g_rp_test_buff_done", 0),
+       (call_script, "script_remote_player_apply_test_buffs"),
+     (try_end),
+   ]),
+
+  (0,
+   [
+     (eq, rp_enabled, 1),
+     # No map_free: auto-wait keeps the player camped (map_free false) and
+     # lords/bandits showed up on the map then (11.12.2026 test).
+     (party_is_active, "p_main_party"),
+     (party_set_bandit_attraction, "p_main_party", 0),
+     # Every map tick — vanilla AI re-enables lords; we re-disable after it.
+     (call_script, "script_remote_player_hide_map_npcs"),
+   ]),
+]
+
+
+remote_player_menus = [
+
+  ("remote_player_encounter", 0,
+   "You have encountered a remote-controlled party: {s1}.^Challenge to Battle sends a request. If they Accept, the battle starts.",
+   "none",
+   [
+     (try_begin),
+       (eq, "$g_rp_local_slot", 1),
+       (str_store_string, s1, "str_rp_name_local_a"),
+     (else_try),
+       (str_store_string, s1, "str_rp_name_local_b"),
+     (try_end),
+     # Notify the other client immediately — sitting on this menu freezes our
+     # simple triggers, so without an upfront duel POST they never see invite UI.
+     (assign, "$g_rp_duel_action", 1),
+     (assign, "$g_rp_need_duel_upload", 1),
+     (assign, "$g_rp_fight_ui", 0),
+     (call_script, "script_remote_player_poll_duel"),
+   ],
+   [
+     ("rp_enc_fight", [], "Challenge to Battle",
+      [
+        (assign, "$g_rp_duel_action", 1),
+        (assign, "$g_rp_need_duel_upload", 1),
+        (assign, "$g_rp_fight_ui", 0),
+        (assign, "$g_rp_lua_armed", 0),
+        # Send here instead of waiting for the poll loop: the jump below parks the
+        # player in a menu, where game time stops and simple triggers stop with it,
+        # so a queued-only challenge is never uploaded at all.
+        (call_script, "script_remote_player_poll_duel"),
+        (display_log_message, "str_rp_log_fight_sent", rp_msg_color),
+        (leave_encounter),
+        # Map return so defender can still poll and get invite UI.
+        (change_screen_return),
+      ]),
+     ("rp_enc_leave", [], "Leave.",
+      [
+        (assign, "$g_rp_duel_action", 3),
+        (assign, "$g_rp_need_duel_upload", 1),
+        (call_script, "script_remote_player_poll_duel"),
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+   ]),
+
+  ("remote_player_fight_wait", 0,
+   "Challenge sent.^Waiting for the other player to Accept.^Controller should show BATTLE pending, then accepted.",
+   "none",
+   [],
+   [
+     ("rp_wait_cancel", [], "Cancel challenge.",
+      [
+        (assign, "$g_rp_duel_action", 3),
+        (assign, "$g_rp_need_duel_upload", 1),
+        (assign, "$g_rp_fight_ui", 0),
+        (assign, "$g_rp_lua_armed", 0),
+        (call_script, "script_remote_player_poll_duel"),
+        (display_log_message, "str_rp_log_fight_decline", rp_msg_color),
+        (change_screen_return),
+      ]),
+     ("rp_wait_map", [], "Return to map (keep waiting).",
+      [
+        (change_screen_return),
+      ]),
+   ]),
+
+  ("remote_player_fight_invite", 0,
+   "{s1} has challenged you to battle.",
+   "none",
+   [
+     (try_begin),
+       (eq, "$g_rp_local_slot", 1),
+       (str_store_string, s1, "str_rp_challenger_a"),
+     (else_try),
+       (str_store_string, s1, "str_rp_challenger_b"),
+     (try_end),
+   ],
+   [
+     ("rp_inv_accept", [], "Accept",
+      [
+        (assign, "$g_rp_duel_action", 2),
+        (assign, "$g_rp_need_duel_upload", 1),
+        (assign, "$g_rp_fight_ui", 0),
+        (call_script, "script_remote_player_poll_duel"),
+        (display_log_message, "str_rp_log_fight_accept", rp_msg_color),
+        # Back to the map so polling continues; the battle bridge hides this
+        # window while the battle client runs.
+        (change_screen_return),
+      ]),
+     ("rp_inv_decline", [], "Decline",
+      [
+        (assign, "$g_rp_duel_action", 3),
+        (assign, "$g_rp_need_duel_upload", 1),
+        (assign, "$g_rp_fight_ui", 0),
+        (assign, "$g_rp_lua_armed", 0),
+        (call_script, "script_remote_player_poll_duel"),
+        (display_log_message, "str_rp_log_fight_decline", rp_msg_color),
+        (change_screen_return),
+      ]),
+   ]),
+
+  ("remote_player_no_speedup", 0,
+   "Time acceleration (Ctrl+Space) is disabled in multiplayer.^Both players share one clock.",
+   "none",
+   [],
+   [
+     ("rp_nospeed_continue", [], "Continue.",
+      [
+        (change_screen_return),
+      ]),
+   ]),
+
+  ("remote_player_in_battle", 0,
+   "The other player is in a battle.",
+   "none",
+   [],
+   [
+     ("rp_inbattle_leave", [], "Leave.",
+      [
+        (leave_encounter),
+        (change_screen_return),
+      ]),
+   ]),
+
+  ("remote_player_fight_ready", 0,
+   "Battle accepted.^The battle is starting.^Stay here. Campaign hides, then returns after the fight.",
+   "none",
+   [],
+   [
+     ("rp_ready_map", [], "Return to map.",
+      [
+        (change_screen_return),
+      ]),
+   ]),
+
+  ("remote_player_debug", 0,
+   "War of Realms campaign.^This Warband is {s1}.^Polling {reg3}. Other party spawned {reg1}.^Walk close, then Camp -> Attack Player, or use Challenge below.",
+   "none",
+   [
+     (try_begin),
+       (eq, "$g_rp_local_slot", 1),
+       (str_store_string, s1, "str_rp_name_local_b"),
+     (else_try),
+       (str_store_string, s1, "str_rp_name_local_a"),
+     (try_end),
+     (assign, reg1, "$g_rp_other_spawned"),
+     (assign, reg3, "$g_remote_player_controller_enabled"),
+   ],
+   [
+     ("rp_dbg_spawn", [], "Spawn / keep the other player party.",
+      [
+        (call_script, "script_remote_player_spawn_other"),
+        (jump_to_menu, "mnu_remote_player_debug"),
+      ]),
+     ("rp_dbg_test_buffs", [], "Give 2500 renown and test army.",
+      [
+        (assign, "$g_rp_test_buff_done", 0),
+        (assign, "$g_rp_test_army_given", 0),
+        (call_script, "script_remote_player_apply_test_buffs"),
+        (jump_to_menu, "mnu_remote_player_debug"),
+      ]),
+     ("rp_dbg_snap", [], "Snap other party now (teleport method).",
+      [
+        (try_begin),
+          (call_script, "script_cf_remote_player_is_active"),
+          (set_fixed_point_multiplier, 1000),
+          (init_position, pos1),
+          (position_set_x, pos1, "$g_rp_other_x"),
+          (position_set_y, pos1, "$g_rp_other_y"),
+          (position_set_z, pos1, 0),
+          (party_set_position, "$g_rp_other_party", pos1),
+          (assign, "$g_rp_walk_set", 0),
+          (call_script, "script_remote_player_steer_other_to_last"),
+          (display_log_message, "str_rp_log_teleport", rp_msg_color),
+        (try_end),
+        (jump_to_menu, "mnu_remote_player_debug"),
+      ]),
+     ("rp_dbg_cleanup", [], "Remove extra remote parties.",
+      [
+        (call_script, "script_remote_player_cleanup_extras"),
+        (jump_to_menu, "mnu_remote_player_debug"),
+      ]),
+     ("rp_dbg_connect", [], "Connect / send HTTP poll NOW.",
+      [
+        (assign, "$g_remote_player_controller_enabled", 1),
+        (assign, "$g_remote_player_url_pending", 0),
+        (assign, "$g_remote_player_poll_log", 1),
+        (display_log_message, "str_rp_log_poll_on", rp_msg_color),
+        (call_script, "script_remote_player_poll_controller"),
+        (jump_to_menu, "mnu_remote_player_debug"),
+      ]),
+     ("rp_dbg_poll_on", [], "Keep polling ON.",
+      [
+        (assign, "$g_remote_player_controller_enabled", 1),
+        (assign, "$g_remote_player_url_pending", 0),
+        (display_log_message, "str_rp_log_poll_on", rp_msg_color),
+        (jump_to_menu, "mnu_remote_player_debug"),
+      ]),
+     ("rp_dbg_fight", [], "Attack Player / Challenge to Battle.",
+      [
+        (assign, "$g_rp_duel_action", 1),
+        (assign, "$g_rp_need_duel_upload", 1),
+        (assign, "$g_rp_fight_ui", 0),
+        (assign, "$g_rp_lua_armed", 0),
+        (call_script, "script_remote_player_poll_duel"),
+        (display_log_message, "str_rp_log_fight_sent", rp_msg_color),
+        (jump_to_menu, "mnu_remote_player_fight_wait"),
+      ]),
+     ("rp_dbg_back", [], "Back to camp.",
+      [
+        (jump_to_menu, "mnu_camp"),
+      ]),
+   ]),
+]

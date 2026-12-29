@@ -1,0 +1,22 @@
+diff --git a/header_common.py b/header_common.py
+index ac5ab07..d61a26a 100644
+--- a/header_common.py
++++ b/header_common.py
+@@ -501,6 +501,11 @@ pos61 = 61
+ pos62 = 62
+ pos63 = 63
+ pos_belfry_begin = 64
++# Decompiler emits pos64 (Native alias pos_belfry_begin) and
++# tutorial_message pixel coords as pos500/pos650/etc.
++pos64 = 64
++for _n in range(65, 701):
++    globals()["pos%d" % _n] = _n
+ 
+ reg0   = opmask_register| 0
+ reg1   = opmask_register| 1
+@@ -582,3 +587,5 @@ spf_team_0_walkers_spawn_at_high_points      = 0x00000200,
+ spf_team_1_walkers_spawn_at_high_points      = 0x00000400,
+ spf_try_to_spawn_close_to_at_least_one_enemy = 0x00000800,
+ spf_care_agent_to_agent_distances_less       = 0x00001000,
++
++from header_common_addon import *

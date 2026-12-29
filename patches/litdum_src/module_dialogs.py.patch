@@ -1,0 +1,14 @@
+diff --git a/module_dialogs.py b/module_dialogs.py
+index 3571ef2..f8f4175 100644
+--- a/module_dialogs.py
++++ b/module_dialogs.py
+@@ -13,6 +13,9 @@ from header_skills import *
+ from header_triggers import *
+ from ID_troops import *
+ from ID_party_templates import *
++from header_troops import *
++from header_terrain_types import *
++from header_items import *
+ 
+ from module_constants import *
+ 

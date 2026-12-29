@@ -1,0 +1,59 @@
+{
+  "mode": "hybrid",
+  "ipc_host": "127.0.0.1",
+  "ipc_port": 8765,
+  "base_port": 7250,
+  "port_span": 500,
+  "max_players_default": 50,
+  "max_players_by_kind": {
+    "keep": 50,
+    "keep_alt": 50,
+    "town_center": 50,
+    "tavern": 30,
+    "arena": 20,
+    "arena_alt": 20,
+    "village": 40,
+    "prison": 20,
+    "store": 20,
+    "walls": 40,
+    "alley": 20
+  },
+  "prewarm_kinds": [
+    "keep",
+    "town_center",
+    "tavern"
+  ],
+  "on_demand_kinds": [
+    "village",
+    "prison",
+    "walls",
+    "alley",
+    "store",
+    "arena",
+    "arena_alt",
+    "castle_interior",
+    "castle_interiora",
+    "castle_prison"
+  ],
+  "prewarm_mp_scenes": [
+    "town_6_castle"
+  ],
+  "auto_restart": true,
+  "restart_delay_sec": 5,
+  "max_restarts": 3,
+  "ready_timeout_sec": 45,
+  "poll_interval_sec": 1.0,
+  "category_order": [
+    "keep",
+    "town_center",
+    "tavern",
+    "arena",
+    "village",
+    "prison",
+    "store",
+    "walls",
+    "alley",
+    "castle_interior",
+    "other"
+  ]
+}

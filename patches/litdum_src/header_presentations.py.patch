@@ -1,0 +1,10 @@
+diff --git a/header_presentations.py b/header_presentations.py
+index 92b7013..45df491 100644
+--- a/header_presentations.py
++++ b/header_presentations.py
+@@ -18,3 +18,5 @@ tf_scrollable_style_2    = 0x00020000
+ 
+ prsntf_read_only         = 0x00000001
+ prsntf_manual_end_only   = 0x00000002
++
++from header_presentations_addon import *

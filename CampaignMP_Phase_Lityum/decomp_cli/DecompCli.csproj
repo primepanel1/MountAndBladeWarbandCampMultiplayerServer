@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>DecompCli</RootNamespace>
+    <AssemblyName>DecompCli</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\decomp_tool\Core\**\*.cs"
+             Exclude="..\decomp_tool\Core\Decompiler.cs;..\decomp_tool\Core\Shaders\**;..\decomp_tool\Core\WSE2\**" />
+  </ItemGroup>
+</Project>

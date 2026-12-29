@@ -1,0 +1,27 @@
+# Contributing
+
+1. Fork the repo, clone your fork into the game folder as `dev` and follow the setup in the [README](README.md).
+2. Create a branch: `git switch -c short-topic-name`
+3. Make your change and try it with two clients.
+4. If you changed anything in `litdum_src`, update the patches:
+
+   ```bat
+   py -3 tools/wor_patches.py export
+   ```
+
+   `litdum_src` is not in git; your change shows up in the PR as `patches\litdum_src\*.patch`. If you wrote a
+   completely new file, add it to the `OWN` list in `tools/wor_patches.py` and to `.gitignore`.
+5. Commit, push to your fork and open a PR. Say what changed and how you tested it.
+
+When `main` moves on: first `export` and commit your own `litdum_src` changes, `git pull`, then run
+`py -3 tools/wor_patches.py apply --force` and `py -3 tools/setup_dev.py --rebuild`.
+`--force` deletes `litdum_src` changes that were not exported.
+
+## Rules
+
+- Do not add game, WSE2 or Workshop files, saves, logs or personal settings. `.gitignore` only lets allowed file
+  types in; do not use `git add -f`.
+- Do not write your own IP address into the source, use `127.0.0.1`. The real address comes from `config.json`.
+- Open an issue before touching the map motion settings (`SPD` and `NPC_*` in `lua_dual.lua`); they took long tuning.
+- The server decides: never change a battle result or the world state by trusting data sent by a client.
+- Never hard-code script ids. They shift when a script is added; read them from the compiled `scripts.txt`.

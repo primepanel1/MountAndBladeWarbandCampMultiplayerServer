@@ -1,0 +1,10 @@
+diff --git a/header_sounds.py b/header_sounds.py
+index 8592dc8..3ffe9e0 100644
+--- a/header_sounds.py
++++ b/header_sounds.py
+@@ -42,3 +42,5 @@ sf_vol_3          = 0x00000300
+ sf_vol_2          = 0x00000200
+ sf_vol_1          = 0x00000100
+ 
++
++from header_sounds_addon import *

@@ -1,0 +1,66 @@
+CampaignMP_Phase_Lityum — Diplomacy 4 + Native pause/hire denemesi
+================================================================
+
+Native test agaclari (PausePoC / Phase7 / Phase8 / LAUNCHER_PRIME)
+BU KLASORDE DEGIL. Dokunulmadi. Workshop Litdum'a yazilmaz.
+
+Ne kullaniyoruz
+---------------
+Litdum 1.7 bire bir DEGIL. Elimizdeki Diplomacy 4 Module System:
+
+  root\trunk\src\
+
+Buna Native'deki pause wait 1x + talim Hire soldiers eklendi.
+Derleme cikisi:
+
+  runtime\Modules\Diplomacy4PoC\
+
+Native Resource/Textures/SceneObj buraya junction. Litdum BRF yok.
+Diplomacy rapor UI mesh'leri (longer_button vs.) Native'de yoksa
+o ekranlar eksik gorunebilir; kampanya haritasi + talim hire icin
+yeter.
+
+Komut
+-----
+  Diplomacy 4.3 Plus (diegoami, OSP extra; Native gorunum):
+    py -3 build_d43plus.py
+    py -3 start_lityum.py
+
+  Diplomacy 4 trunk (onceki deneme):
+    py -3 build_lityum.py
+    py -3 start_lityum.py Diplomacy4PoC
+
+Kaynak: https://github.com/diegoami/diplomacy-plus-for-warband
+Bu da Litdum DEGIL. Bodyguard/taunt/formasyon script; ayni Native silah/model.
+
+start_lityum Phase7 WSE2 exe kullanir, A7/B7'ye dokunmaz.
+Launcher HARITAYA CIK / dual campaign bu modul DEGIL.
+
+Litdum 1.7 (Workshop, gercek art)
+--------------------------------
+Acmak (WSE2, A/B dokunulmaz, Workshop'a yazilmaz):
+  py -3 start_litdum.py
+
+Kaynak .py (cuellius/decomp CLI, decompile):
+  py -3 decompile_litdum.py
+  cikti: litdum_src\  (module_scripts.py ~76k satir, 989 script)
+  header/process Diplomacy 4 + WSE2 header addon. Slot isimleri sayi.
+  Bu Waihti orijinali DEGIL. Derleme calisiyor:
+    py -3 build_litdum_src.py
+    py -3 start_litdum_campaign.py
+  Cikti: runtime\Modules\LitdumSrc (Workshop BRF junction).
+  Adim 1: pause wait 1x + talim Hire soldiers (trp_watchman=31).
+  Adim 2: launcher HARITAYA CIK -> LitdumSrc (skip wizard, loading overlay).
+  HARITAYA CIK tek pencere. Dual icin Litdum A+B.
+
+Adim 3: LitdumSrcA/B HTTP remote party + Attack/Accept.
+    py -3 build_litdum_dual.py
+    py -3 start_litdum_dual.py
+  veya launcher ghost: Litdum A+B
+
+Adim 4: Accept savasi LitdumBattle (Litdum art + Litdum troop ID).
+  Native A7+B7 / Phase8Battle durur. Dedicated -r LitdumBattle.txt, UDP 7248.
+    py -3 setup_litdum_battle.py
+  Accept otomatik start_litdum_battle.py calistirir.
+
+watchman Litdum'da trp 31 (Native 27). Talim menusunde Hire soldiers var.

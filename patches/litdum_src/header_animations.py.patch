@@ -1,0 +1,10 @@
+diff --git a/header_animations.py b/header_animations.py
+index 9835f3f..6705a8d 100644
+--- a/header_animations.py
++++ b/header_animations.py
+@@ -148,3 +148,5 @@ def pack4f(a,b,c,d):
+   ci = get_byte(c)
+   di = get_byte(d)
+   return ((di << 24) | (ci << 16) | (bi << 8) | ai)
++
++from header_animations_addon import *

@@ -1,0 +1,68 @@
+"""Phase 7 shared-world protocol (Python 3 runtime). Poll path identical to Phase 5.
+
+NOT Module System source.
+
+Vanilla Warband can only HTTP GET via send_message_to_url.
+Each instance reports its local player in the path:
+
+  /warband/poll/{slot}/{x+bias}/{y+bias}/{n}
+
+Response body (pipe-separated integers -> reg0+):
+
+  15|other_x_fixed|other_y_fixed|other_n     apply remote party
+  0                                       heartbeat, other not seen yet
+
+CMD_APPLY_REMOTE must match module_constants.py rp_cmd_apply_remote.
+"""
+
+HTTP_HOST = "127.0.0.1"
+HTTP_PORT = 27100
+TCP_HOST = "127.0.0.1"
+TCP_PORT = 27000
+
+CMD_NONE = 0
+CMD_APPLY_REMOTE = 15
+CMD_FIGHT_INVITE = 16
+CMD_FIGHT_READY = 17
+
+DUEL_CHALLENGE = 1
+DUEL_ACCEPT = 2
+DUEL_DECLINE = 3
+
+BATTLE_HOST = "127.0.0.1"
+BATTLE_PORT = 7248
+STATUS_PENDING = "pending"
+STATUS_ACCEPTED = "accepted"
+STATUS_DECLINED = "declined"
+
+CMD_NAMES = {
+    CMD_NONE: "NONE",
+    CMD_APPLY_REMOTE: "APPLY_REMOTE",
+    CMD_FIGHT_INVITE: "FIGHT_INVITE",
+    CMD_FIGHT_READY: "FIGHT_READY",
+}
+
+POSITION_SCALE = 1000
+COORD_BIAS = 1000000
+POLL_PATH_SUFFIX = "/{reg1}/{reg2}/{reg3}/{reg4}/{reg5}/{reg6}/{reg7}"
+SLOT_A = 0
+SLOT_B = 1
+
+
+def slot_name(slot):
+    return "player_a" if int(slot) == 0 else "player_b"
+
+
+def encode_warband_body(integers, strings=None):
+    parts = [str(int(v)) for v in integers]
+    if strings:
+        parts.extend(str(s) for s in strings)
+    return "|".join(parts)
+
+
+def map_to_fixed(x, y):
+    return int(round(float(x) * POSITION_SCALE)), int(round(float(y) * POSITION_SCALE))
+
+
+def fixed_to_map(x, y):
+    return float(x) / POSITION_SCALE, float(y) / POSITION_SCALE

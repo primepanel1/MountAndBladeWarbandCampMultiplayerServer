@@ -1,0 +1,137 @@
+"""Copy the dual-client (LitdumSrcA/B) build and its sidecars into the live bundles.
+
+Faster than build_wor_bundles.py (which rebuilds whole bundles and rewrites
+their config.json). Only the files below are copied; bundle configs, saves and
+logs are left alone. Run after build_litdum_dual.py, with server and clients
+closed.
+
+Usage: py -3 deploy_dual_to_bundles.py [--dry-run]
+"""
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+DEV = Path(__file__).resolve().parent
+ROOT = DEV.parent
+BUNDLES = ("server", "client_a", "client_b")
+LIT = "CampaignMP_Phase_Lityum"
+
+# (source relative to dev, destination relative to bundle)
+FILES = (
+    (LIT + "/lua_dual.lua", LIT + "/lua_dual.lua"),
+    # Battle client/dedicated Lua; start_battle_bridge copies it to
+    # LitdumBattle/lua/main.lua when a battle client starts.
+    (LIT + "/lua_battle.lua", LIT + "/lua_battle.lua"),
+    (LIT + "/start_battle_bridge.py", LIT + "/start_battle_bridge.py"),
+    (LIT + "/start_net_link.py", LIT + "/start_net_link.py"),
+    (LIT + "/start_battle_stack_sync.py", LIT + "/start_battle_stack_sync.py"),
+    (LIT + "/join_battle.py", LIT + "/join_battle.py"),
+    (LIT + "/wor_console_hub.py", LIT + "/wor_console_hub.py"),
+    # World host (slot 2): installed into the server bundle by setup_world_host.py
+    (LIT + "/start_world_host.py", LIT + "/start_world_host.py"),
+    (LIT + "/setup_world_host.py", LIT + "/setup_world_host.py"),
+    (LIT + "/start_litdum_client.py", LIT + "/start_litdum_client.py"),
+    ("CampaignMP_Phase7/external_controller/link_server.py",
+     "CampaignMP_Phase7/external_controller/link_server.py"),
+    ("CampaignMP_Phase7/external_controller/controller.py",
+     "CampaignMP_Phase7/external_controller/controller.py"),
+    # Lityum wrapper (battle end -> DUEL closed); the hub runs this one.
+    (LIT + "/external_controller/controller.py", LIT + "/external_controller/controller.py"),
+    ("CampaignMP_Phase7/external_controller/protocol.py",
+     "CampaignMP_Phase7/external_controller/protocol.py"),
+    # Engine-menu clicker (waits for menu_ready.txt, 60 s since 12.12.2026)
+    ("CampaignMP_PausePoC/start_pause_poc.py", "CampaignMP_PausePoC/start_pause_poc.py"),
+    ("LAUNCHER_PRIME/mount_launcher/services/server_sync.py",
+     "LAUNCHER_PRIME/mount_launcher/services/server_sync.py"),
+)
+
+MODULES = ("LitdumSrcA", "LitdumSrcB")
+# Text of the engine's own screens (network error boxes, server list ...),
+# read by Warband from Modules/<mod>/languages/<lang>/ui.csv over the game's
+# languages folder. Checked live 12.12.2026 (ui_camp on the map bar).
+UI_TEXT = LIT + "/ui_text"
+UI_MODULES = ("LitdumSrcA", "LitdumSrcB", "LitdumBattle")
+UI_MODULE_HOMES = (LIT + "/runtime/Modules", "CampaignMP_Phase7/runtime/Modules", "CampaignMP_Phase8/runtime/Modules")
+MODULE_HOMES = (LIT + "/runtime/Modules", "CampaignMP_Phase7/runtime/Modules")
+# WSE2 native layer (12.12.2026): FFI-enabled LuaJIT built by
+# wse2_native/build_luajit_ffi.py (same commit + WSE2 sandbox as the stock
+# DLL) and wor_native.lua (hooks). Clients only; the dedicated server keeps
+# the stock DLL. The stock DLL is kept once as lua51.dll.wse2_orig.
+NATIVE_BUNDLES = ("client_a", "client_b")
+NATIVE_DLL = "wse2_native/out/lua51.dll"
+NATIVE_RUNTIMES = ("CampaignMP_Phase7/runtime",  # campaign (LitdumSrcA/B)
+                   "CampaignMP_Phase8/runtime")  # battle client (p8a/p8b exes)
+NATIVE_LUA = "wse2_native/wor_native.lua"
+
+
+def copy(src: Path, dst: Path, dry: bool) -> bool:
+    if not src.is_file():
+        print("  missing source", src)
+        return False
+    if not dst.parent.is_dir():
+        return False
+    if dst.is_file() and dst.read_bytes() == src.read_bytes():
+        return False
+    print("  ", dst.relative_to(ROOT))
+    if not dry:
+        shutil.copy2(str(src), str(dst))
+    return True
+
+
+def main() -> int:
+    dry = "--dry-run" in sys.argv
+    total = 0
+    for bundle in BUNDLES:
+        broot = ROOT / bundle
+        if not broot.is_dir():
+            continue
+        print("==", bundle)
+        for rel_src, rel_dst in FILES:
+            total += copy(DEV / rel_src, broot / rel_dst, dry)
+        for src_py in (DEV / LIT / "litdum_src").glob("module_*.py"):
+            total += copy(src_py, broot / LIT / "litdum_src" / src_py.name, dry)
+        for mod in MODULES:
+            src_mod = DEV / LIT / "runtime" / "Modules" / mod
+            for home in MODULE_HOMES:
+                dst_mod = broot / home / mod
+                if not dst_mod.is_dir():
+                    continue
+                # Compiled module text. game_variables.txt comes from the
+                # Workshop copy and differs per bundle; leave it.
+                for f in src_mod.glob("*.txt"):
+                    if f.name == "game_variables.txt":
+                        continue
+                    total += copy(f, dst_mod / f.name, dry)
+                # Only main.lua is ours (lua_dual.lua). The other lua files
+                # come from Phase 10/11 and are deployed with those phases.
+                total += copy(src_mod / "lua" / "main.lua", dst_mod / "lua" / "main.lua", dry)
+        for lang_dir in (DEV / UI_TEXT).iterdir():
+            for mod in UI_MODULES:
+                for home in sorted(set(UI_MODULE_HOMES)):
+                    dst_mod = broot / home / mod
+                    if not dst_mod.is_dir():
+                        continue
+                    (dst_mod / "languages" / lang_dir.name).mkdir(parents=True, exist_ok=True)
+                    total += copy(lang_dir / "ui.csv", dst_mod / "languages" / lang_dir.name / "ui.csv", dry)
+        if bundle in NATIVE_BUNDLES:
+            for rt in NATIVE_RUNTIMES:
+                dll = broot / rt / "lua51.dll"
+                if not dll.is_file():
+                    continue
+                keep = dll.with_name("lua51.dll.wse2_orig")
+                if not keep.is_file() and not dry:
+                    shutil.copy2(str(dll), str(keep))
+                total += copy(DEV / NATIVE_DLL, dll, dry)
+            for mod in UI_MODULES:
+                for home in sorted(set(UI_MODULE_HOMES)):
+                    lua_dir = broot / home / mod / "lua"
+                    if lua_dir.is_dir():
+                        total += copy(DEV / NATIVE_LUA, lua_dir / "wor_native.lua", dry)
+    print("files %s: %d" % ("to copy" if dry else "copied", total))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

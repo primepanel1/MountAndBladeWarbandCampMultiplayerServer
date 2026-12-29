@@ -1,0 +1,60 @@
+diff --git a/variables.txt b/variables.txt
+index ea669cd..acafffd 100644
+--- a/variables.txt
++++ b/variables.txt
+@@ -1340,3 +1340,55 @@ g_bound_top
+ g_bound_left
+ g_bound_bottom
+ g_next_pay_time
++g_pause_poc_waiting
++g_pause_poc_still
++g_pause_poc_armed
++g_pause_poc_grace
++g_pause_poc_last_x
++g_pause_poc_last_y
++g_rp_enabled
++g_rp_local_slot
++g_rp_other_party
++g_rp_other_spawned
++g_rp_work_party
++g_rp_work_slot
++g_remote_player_party
++g_remote_player_party_b
++g_remote_player_spawned
++g_remote_player_spawned_b
++g_rp_poll_slot
++g_remote_player_controller_enabled
++g_remote_player_url_pending
++g_remote_player_poll_wait
++g_remote_player_url_variant
++g_remote_player_names_tagged
++g_rp_autostart_done
++g_remote_player_poll_log
++g_remote_player_got_reply
++g_rp_cleanup_done
++g_rp_session_poll_reset
++g_rp_other_seen
++g_rp_other_x
++g_rp_other_y
++g_rp_other_n
++g_rp_walk_set
++g_rp_walk_tx
++g_rp_walk_ty
++g_rp_last_px
++g_rp_last_py
++g_rp_lord_cursor
++g_rp_need_lord_upload
++g_rp_need_duel_upload
++g_rp_duel_action
++g_rp_fight_ui
++g_rp_lua_armed
++g_rp_quit_for_battle
++g_rp_w_tid
++g_rp_w_x
++g_rp_w_y
++g_remote_player_ack_seq
++g_remote_player_last_ack
++g_remote_player_ack_seq_b
++g_remote_player_last_ack_b
++g_rp_test_buff_done
++g_rp_test_army_given

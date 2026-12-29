@@ -1,0 +1,10 @@
+diff --git a/header_items.py b/header_items.py
+index 3e9e963..b181690 100644
+--- a/header_items.py
++++ b/header_items.py
+@@ -400,3 +400,5 @@ ixmesh_inventory   = 0x1000000000000000
+ ixmesh_flying_ammo = 0x2000000000000000
+ ixmesh_carry       = 0x3000000000000000
+ 
++
++from header_items_addon import *

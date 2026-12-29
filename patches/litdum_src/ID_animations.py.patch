@@ -1,0 +1,10 @@
+diff --git a/ID_animations.py b/ID_animations.py
+index 33506ed..dce0650 100644
+--- a/ID_animations.py
++++ b/ID_animations.py
+@@ -668,3 +668,5 @@ anim_unused_horse_anim_97 = 666
+ anim_unused_horse_anim_98 = 667
+ anim_unused_horse_anim_99 = 668
+ anim_unused_horse_anim_100 = 669
++
++
