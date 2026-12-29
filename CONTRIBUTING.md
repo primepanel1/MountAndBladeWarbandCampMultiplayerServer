@@ -2,7 +2,7 @@
 
 1. Fork the repo, clone your fork into the game folder as `dev` and follow the setup in the [README](README.md).
 2. Create a branch: `git switch -c short-topic-name`
-3. Make your change and try it with two clients.
+3. Make your change, run the tests and try it with two clients (see "Tests" below).
 4. If you changed anything in `litdum_src`, update the patches:
 
    ```bat
@@ -16,6 +16,27 @@
 When `main` moves on: first `export` and commit your own `litdum_src` changes, `git pull`, then run
 `py -3 tools/wor_patches.py apply --force` and `py -3 tools/setup_dev.py --rebuild`.
 `--force` deletes `litdum_src` changes that were not exported.
+
+## Tests
+
+```bat
+py -3 -m pip install -r requirements-dev.txt
+py -3 -m pytest tests -q
+```
+
+These take a few seconds and need no game: they run the real server code against fake players
+(`tests/fake_player.py`), and check the Python and Lua syntax, the patches and that nothing private is in the
+repo. GitHub runs them on every PR.
+
+```bat
+py -3 tools/smoke_test.py
+```
+
+This one needs the game, Steam running, and your change deployed to the bundles. It starts the server, the world
+host and both clients, checks that all three stay connected without script errors, and closes them again. Leave the
+mouse and keyboard alone while it runs.
+
+If you fix a bug in the server, add a test that fails without the fix.
 
 ## Rules
 
