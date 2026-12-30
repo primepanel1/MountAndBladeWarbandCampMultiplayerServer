@@ -97,6 +97,7 @@ remote_player_scripts = [
      (assign, "$g_rp_comp_troop", -1),
      (assign, "$g_rp_comp_paid", 0),
      (assign, "$g_rp_tournament_town", 0),
+     (assign, "$g_rp_arena_town", 0),
      # A lord this player let out of a prison, and quests put back by Lua.
      (assign, "$g_rp_freed_lord", 0),
      (assign, "$g_rp_freed_at", 0),

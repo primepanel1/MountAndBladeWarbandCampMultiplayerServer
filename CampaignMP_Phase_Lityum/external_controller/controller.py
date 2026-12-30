@@ -31,6 +31,8 @@ def pve_done(fight: dict) -> None:
     (PVA), which applies them to the real party; every player gets his share
     of the enemy's dead and wounded, by the soldiers he brought (PVM). The
     players' own dead are applied by their battle bridges as after a duel."""
+    if fight.get("tournament"):
+        p7c.tournament_over(fight)
     if not fight.get("npc"):
         return
     npc = fight["npc"]

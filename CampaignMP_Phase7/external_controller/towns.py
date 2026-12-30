@@ -155,12 +155,25 @@ class Towns:
     def _tournament(self, slot: int, _kind: str, data: str) -> None:
         if slot not in PLAYER_SLOTS or not re.fullmatch(r"\d{1,5}", data):
             return
-        town = int(data)
+        if self.tournament(int(data)):
+            self.play(slot, int(data))
+
+    def tournament(self, town: int) -> bool:
+        """Is one held there now?"""
         with self._lock:
             self._look()
             row = self._rows().get(town)
-            if row and row[-1] > 0 and slot not in self.played.get(town, []):
-                self.played.setdefault(town, []).append(slot)
+            return bool(row and row[-1] > 0)
+
+    def has_played(self, slot: int, town: int) -> bool:
+        return slot in self.played.get(town, [])
+
+    def play(self, slot: int, town: int, yes: bool = True) -> None:
+        """He has been in this one, or not after all (it was broken off)."""
+        with self._lock:
+            if self.has_played(slot, town) != yes:
+                who = self.played.setdefault(town, [])
+                (who.append if yes else who.remove)(slot)
                 self._changed()
 
     def _quests(self, slot: int, _kind: str, data: str) -> None:

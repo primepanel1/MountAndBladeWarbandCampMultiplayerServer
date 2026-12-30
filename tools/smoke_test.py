@@ -16,6 +16,8 @@
                                            server, player_a and player_b in D:\\WoR
     py -3 tools/smoke_test.py --quests     quests outlive a restart; a freed lord is free for all
     py -3 tools/smoke_test.py --siege      two allies take a castle, man it, and it outlives a restart (~15 min)
+    py -3 tools/smoke_test.py --tournament   a tournament together: three rounds and the prize (~6 min)
+    py -3 tools/smoke_test.py --kingdom    a kingdom, its wars, gold and lords; no Steam needed (~20 min)
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
@@ -217,7 +219,7 @@ def result_rows() -> dict:
     return rows
 
 
-def run_battle(before: dict, drop: int | None = None, retreat: int | None = None) -> None:
+def run_battle(before: dict, drop: int | None = None, retreat: int | None = None, look=None) -> None:
     """From the server's go to the soldiers each player has left; with drop,
     that player's battle window is killed once the fight is on; with retreat,
     that player leaves for good if it is still undecided after 75 s (nobody
@@ -230,6 +232,8 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
     at = battle_status()["last_result_at"]
     wait(lambda _st: battle_status()["state"] == "running", 40, "the battle server runs it")
     wait(lambda _st: "army spawn finished" in lua_log(), 150, "both joined and the soldiers are on the field")
+    if look:
+        look()
     if drop is not None:
         log = (LOGS / ("battle_bridge_%d.log" % drop)).read_text(encoding="utf-8", errors="replace")
         pid = re.findall(r"battle client team=\d+ pid=(\d+)", log)[-1]
@@ -245,7 +249,7 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
             say(NAMES[retreat] + " retreats")
     wait(lambda _st: battle_status()["last_result_at"] > at, 900, "the battle has a result")
     for ln in lua_log().splitlines():
-        if re.search(r"player \d+ is|now obeys|round over|has no player|is back", ln):
+        if re.search(r"player \d+ is|now obeys|round over|round \d|siege tower|stands at entry|has no player|is back", ln):
             say("      " + ln)
     rows = result_rows()
     wait(lambda _st: battle_status()["fight_state"] == "idle", 60, "the battle is closed")
@@ -747,20 +751,113 @@ def reborn() -> None:
     wait(lambda st: live(st, HOST) and all(live(st, s) for s in (0, 1)), 200, "everybody is back")
 
 
+def has_tower(center: int) -> bool:
+    sys.path.append(str(DEV / P7 / "external_controller"))
+    import siege as rules
+
+    return rules.tower(center) > 0
+
+
+def tournament() -> None:
+    """Two players enter one tournament; they win its three rounds, because
+    the test leaves one man of the other team in each."""
+    town = 22
+    if tavern_of(HOST, town)["row"].split(":")[0].split(",")[-1] == "0":
+        cmd(lua_dir(HOST), "op|party_set_slot|%d,156,9" % town)
+    for slot in (0, 1):
+        cmd(lua_dir(slot), "op|party_relocate_near_party|0,%d,1" % town)
+    time.sleep(16)
+    state = GAME / SLOTS[HOST] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "campaign_state.txt"
+    before, had, began = {s: army(s) for s in (0, 1)}, [saved_gold(s) for s in (0, 1)], time.time()
+    log = lambda s: (lua_dir(s) / "poc_status.txt").read_text(encoding="utf-8", errors="replace")      # noqa: E731
+    cmd(lua_dir(0), "town|%d|arena" % town)
+    wait(lambda _st: "enters the tournament of" in log(1), 15, "player B hears that player A waits in the arena")
+    cmd(lua_dir(1), "town|%d|arena" % town)
+    wait(lambda _st: battle_status()["fight_state"] != "idle", 15, "it begins when both are in")
+
+    def written(_st) -> bool:
+        return state.is_file() and state.stat().st_mtime > began and "round=3" in state.read_text(encoding="utf-8")
+
+    wait(written, 60, "the battle server has the three rounds")
+    text = re.sub(r"^(round=\d),1,(\d+),\d+\n(?:round=\d,1,.*\n)*", r"\1,1,\2,1\n", state.read_text(encoding="utf-8"), flags=re.M)
+    state.write_text(text, encoding="utf-8", newline="\n")
+    run_battle(before)
+    wait(lambda _st: all("You have won the tournament of" in log(s) for s in (0, 1)), 30, "both have won it")
+    wait(lambda _st: [saved_gold(s) - had[s] for s in (0, 1)] == [200, 200], 30, "and have their 200 denars")
+    wait(lambda _st: [tavern_of(s, town)["played"] for s in (0, 1)] == ["1", "1"], 15, "nobody enters it twice")
+
+
+def lords_join(order) -> None:
+    """Player A is king: a lord of the game joins him, in every game, and goes
+    back when he is sent away."""
+    cmd(lua_dir(0), "op|troop_add_gold|0,20000")
+    time.sleep(14)
+    order(0, "pay,20000")
+    wait(lambda _st: king(1)["treasury"] >= 20000, 30, "the treasury is full")
+    mine = lambda: re.findall(r"^(\d+) want=(\d+)", cmd(lua_dir(0), "king|lords"), re.M)       # noqa: E731
+    asked = 0
+    for lord in LORDS:
+        here = lord_of(HOST, lord)
+        if int(here["fac"]) >= 15 and king(0)["wars"][min(int(here["fac"]), 20) - 15] < 0:
+            continue            # he would attack
+        if here["party"] == "nil" or here["prisoner_of"] != "-1" or not 15 <= int(here["fac"]) <= 20:
+            continue
+        there = lord_of(0, lord)
+        if there["party"] == "nil":
+            continue
+        cmd(lua_dir(0), "op|party_relocate_near_party|0,%s,1" % there["party"])
+        time.sleep(3)
+        order(0, "lord,%d" % lord)
+        time.sleep(4)
+        asked += 1
+        if mine():
+            break
+        if asked == 15:
+            break
+    if not mine():
+        raise RuntimeError("%d lords were asked, nobody came" % asked)
+    say("      lord %d of faction %s came, %d asked" % (lord, here["fac"], asked))
+    sides = lambda: [lord_of(s, lord)["fac"] for s in (0, 1, HOST)]       # noqa: E731
+    wait(lambda _st: sides() == [str(KINGDOM)] * 3, 40, "he belongs to the kingdom in every game")
+    time.sleep(45)
+    say("      after a day: %s" % " / ".join(cmd(lua_dir(s), "king|lords").split("\n")[0] for s in (0, 1, HOST)))
+    if sides() != [str(KINGDOM)] * 3:
+        raise RuntimeError("he did not stay: %s" % sides())
+    order(0, "unlord,%d" % lord)
+    wait(lambda _st: sides() == [here["fac"]] * 3 and not mine(), 40, "sent away, he serves his old king again")
+
+
+def tower_rolls(center: int) -> None:
+    """The siege tower comes nearer to the wall on both players' screens."""
+    import siege as rules
+
+    ways = []
+    for _ in range(3):
+        row = []
+        for slot in (0, 1):
+            out = cmd(GAME / SLOTS[slot] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua", "prop|%d|0" % rules.tower(center))
+            row.append(int(re.search(r"from_start=(-?\d+)", out).group(1)))
+        ways.append(row)
+        time.sleep(12)
+    say("      the tower is this far from the wall (cm; player A, B): %s" % ways)
+    if any(a - b < 100 for one, two in zip(ways, ways[1:]) for a, b in zip(one, two)) or any(abs(a - b) > 100 for a, b in ways):
+        raise RuntimeError("the siege tower does not move alike for both")
+
+
 def siege() -> None:
     """Two allies take a castle; it stays the first one's in every game, also
     after the server, the world host and his own game were started again."""
     for slot, n in ((0, 80), (1, 60)):
         for troop in (50, 55):
             cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % (troop, n))
-    world = centers(HOST)
+    become_allies()
+    world = centers(HOST)           # chosen late: a lord's army may besiege it first
     castle = min((c for c, r in world.items() if c >= 44 and 15 <= r["faction"] <= 20 and r["state"] == 0
-                  and r["defenders"] >= 10), key=lambda c: world[c]["defenders"])
+                  and r["defenders"] >= 10 and has_tower(c)), key=lambda c: world[c]["defenders"])
     say("--- castle %d with %d defenders" % (castle, world[castle]["defenders"]))
     for slot in (0, 1):
         cmd(lua_dir(slot), "op|party_relocate_near_party|0,%d,1" % castle)
     time.sleep(14)
-    become_allies()
     seen = lambda what, *slots: [centers(s)[castle][what] for s in slots]      # noqa: E731
     cmd(lua_dir(0), "siege|1|%d" % castle)
     wait(lambda _st: seen("siege", 0, 1) == [3, 2] and seen("state", 0, 1, HOST) == [5, 5, 5], 20,
@@ -782,7 +879,7 @@ def siege() -> None:
     wait(lambda _st: battle_status()["fight_state"] == "gathering", 20, "player B is asked to come along")
     time.sleep(3)
     cmd(lua_dir(1), "help|1")
-    run_battle(before)
+    run_battle(before, look=lambda: tower_rolls(castle))
     wait(lambda _st: seen("owner", 0, 1, HOST) == [1, 2, 3], 30, "the castle belongs to player A")
 
     def everywhere(garrison: int) -> bool:
@@ -918,9 +1015,15 @@ def kingdom() -> None:
     order(0, "take,500")
     wait(lambda _st: king(1)["treasury"] == 2500 and saved_gold(0) == had[0] - 2500, 30, "500 of them come back")
 
+    had_men = seen("garrison", HOST)[0]
+    cmd(lua_dir(0), "siege|men|%d,%d,12" % (castle, next(t for t, n in army(0).items() if t in (50, 55) and n > 12)))
+    wait(lambda _st: seen("garrison", 0, 1, HOST) == [had_men + 12] * 3, 40, "12 more soldiers guard it in every game")
     order(0, "give,%d,1" % castle)
     wait(lambda _st: seen("owner", 0, 1) == [2, 1] and seen("lord", 0, 1, HOST) == [-1, 0, 0], 40, "the castle is player B's fief")
     reborn()
+    say("      its garrison, %d before the restart: %s" % (had_men + 12, seen("garrison", 0, 1, HOST)))
+    if seen("garrison", HOST) == [0]:
+        raise RuntimeError("the garrison is gone")
     restart(1)
     wait(lambda _st: all(king(s).get("members") == "0,1" and king(s)["treasury"] >= 2500 for s in (0, 1, HOST)), 40,
          "the kingdom is there after the restart")
@@ -929,11 +1032,12 @@ def kingdom() -> None:
     order(0, "peace,%d" % other)
     time.sleep(3)
     say("      too early for peace: war %s" % (king(0)["wars"][other - 15] == -40))
+    lords_join(order)
     # peace is possible after 20 game days (about 12 minutes)
     last = {}
 
     def peace(_st) -> bool:
-        now = king(0)
+        now = king(1)           # player A may stand in a menu by then: nobody plays him
         if now["wars"][other - 15] == 0:
             return True
         last.update(now)
@@ -949,6 +1053,7 @@ def kingdom() -> None:
         raise RuntimeError("no tax came in, or peace did not cost 1000 denars")
     if int(now["stand"].split(",")[other - 15]) < 0:
         raise RuntimeError("faction %d is still hostile to player B" % other)
+
 
 
 def others(slot: int) -> dict:
@@ -1060,7 +1165,7 @@ def two_battles() -> None:
 
 
 def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool, talk: bool,
-         inn: bool, tasks: bool, walls: bool, crown: bool, oath: bool) -> None:
+         inn: bool, tasks: bool, walls: bool, crown: bool, oath: bool, games: bool) -> None:
     say("starting the server")
     spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -1095,8 +1200,10 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
         quests()
     if visit:
         town()
-    if battle or lord or fight or two or talk or walls:
+    if battle or lord or fight or two or talk or walls or games:
         battle_helpers()
+    if games:
+        tournament()
     if walls:
         siege()
     if crown:
@@ -1156,6 +1263,7 @@ def main() -> int:
     ap.add_argument("--siege", action="store_true")
     ap.add_argument("--kingdom", action="store_true")
     ap.add_argument("--service", action="store_true")
+    ap.add_argument("--tournament", action="store_true")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--installed", type=Path)
     args = ap.parse_args()
@@ -1175,7 +1283,7 @@ def main() -> int:
         sys.exit("A server or a game is already running. Close it first.")
     if not running("steam.exe"):
         sys.exit("Steam is not running. Start it first.")
-    if any((args.battle, args.duel, args.lord, args.two, args.social, args.siege, args.town)) and not steam_online():
+    if any((args.battle, args.duel, args.lord, args.two, args.social, args.siege, args.town, args.tournament)) and not steam_online():
         sys.exit("Steam is not logged on (no connection, or this network blocks it). Games cannot join a battle then.")
     LOGS = DEV / "_smoke"
     LOGS.mkdir(exist_ok=True)
@@ -1190,7 +1298,7 @@ def main() -> int:
     error = ""
     try:
         play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social,
-             args.tavern, args.quests, args.siege, args.kingdom, args.service)
+             args.tavern, args.quests, args.siege, args.kingdom, args.service, args.tournament)
     except KeyboardInterrupt:
         error = "stopped by hand"
     except Exception as exc:        # whatever it was: the games must be closed and the files put back

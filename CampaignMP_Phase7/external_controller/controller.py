@@ -34,6 +34,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import arena
 import audit
 import battle
 import kingdom
@@ -504,6 +505,7 @@ class WorldState:
 
 WORLD = WorldState()
 LINK = None  # LinkHub, set in run_server
+ARENA = None      # arena.Arena
 TRADES = ALLIES = SIEGES = KINGDOMS = None  # trade.Trades, social.Alliances and siege.Sieges, set with it
 
 
@@ -1057,6 +1059,7 @@ def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
             if kind == "C":
                 fight["scene"] = siege.scene(int(pid))
                 fight["breach"] = int(pid) in siege.NO_LADDERS
+                fight["tower"] = siege.tower(int(pid))
             fight["invited"] = {s: None for s in friends}     # None: no answer yet
             fight["server"] = server
             WORLD.fights[fight["battle_id"]] = fight
@@ -1082,6 +1085,36 @@ def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
     timer.daemon = True
     timer.start()
     return ""
+
+
+def start_tournament(town: int, slots: list) -> str:
+    """These players fight in the arena of this town. "" or why not."""
+    events = []
+    with WORLD._lock:
+        why = ""
+        for s in slots:
+            closed, busy = WORLD.leave_challenge_locked(s)
+            events += closed
+            why = "%s is in a battle." % WORLD.name_of(s) if busy else why
+        server = -1 if why else WORLD.take_server_locked()
+        if server >= 0:
+            fight = battle.new(battle.ACCEPTED, WORLD.next_battle_id_locked(), slots, [])
+            fight["server"] = server
+            fight["scene"] = arena.scene(town)
+            fight["tournament"] = {"center": town, "town": town - arena.TOWNS.start + 1,
+                                   "rounds": arena.rounds(len(slots))}
+            WORLD.fights[fight["battle_id"]] = fight
+    send_duel_events(events)
+    if server < 0:
+        return why or "All battle servers are busy, try again in a few minutes."
+    begin_battle(fight)
+    return ""
+
+
+def tournament_over(fight: dict) -> None:
+    text, _at = fight_result(fight)
+    if ARENA is not None:
+        ARENA.over(fight["tournament"]["center"], battle.players(fight), battle.parse_result(text) if text else None)
 
 
 def settle_help(bid: int) -> None:
@@ -1202,12 +1235,14 @@ def faction_name(faction: int) -> str:
 
 
 def attach_link(hub) -> None:
-    global LINK, TRADES, ALLIES, SIEGES, KINGDOMS
+    global LINK, TRADES, ALLIES, SIEGES, KINGDOMS, ARENA
     LINK = hub
     TRADES = trade.Trades(hub, lambda s: WORLD.name_of(s), why_no_trade)
     ALLIES = social.Alliances(hub, lambda s: WORLD.name_of(s))
     social.Chat(hub, lambda s: WORLD.name_of(s))
     hub.towns = towns.Towns(hub)
+    ARENA = arena.Arena(hub, hub.towns, lambda s: WORLD.name_of(s), place_of,
+                        lambda s: in_battle(s) or TRADES.busy(s), start_tournament)
     SIEGES = siege.Sieges(hub, lambda s: WORLD.name_of(s), ALLIES.allied, place_of, in_battle)
     KINGDOMS = kingdom.Kingdoms(hub, lambda s: WORLD.name_of(s), SIEGES, ALLIES, faction_name,
                                 lambda s: in_battle(s) or TRADES.busy(s))

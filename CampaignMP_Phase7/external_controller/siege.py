@@ -37,6 +37,17 @@ GARRISON_SEC = 20.0          # until the world's table shows a changed garrison
 NO_LADDERS = (30, 53, 54, 78, 79)    # town 9, castles 10, 11, 35 and 36: no ladder leads up their walls
 
 
+# Where the campaign has a siege tower, by the kind of its scene prop
+# (spr_belfry_a, spr_belfry_b). Not where the attackers begin inside.
+TOWERS = {699: (34, 37, 44, 47, 49, 50, 51, 56, 59, 67, 72, 73, 77, 81, 85, 86),
+          700: (24, 40, 45, 52, 61, 64, 65, 68, 70, 74, 75, 83, 84, 89)}
+
+
+def tower(center: int) -> int:
+    """The siege tower of this place, 0 for none."""
+    return next((prop for prop, places in TOWERS.items() if center in places), 0)
+
+
 def walled(center: int) -> bool:
     return center in TOWNS or center in CASTLES
 
@@ -73,6 +84,7 @@ class Sieges:
         self._taker: Dict[int, int] = {}     # center -> who gets it: he began the siege
         self._moved: Dict[int, tuple] = {}   # center -> (time, garrison in the table then, troop -> change)
         self._table = None
+        self._kept: Dict[int, str] = {}      # a player's place -> its garrison when the world was last saved for it
         self._told: Dict[int, int] = {}
         self._version = int(time.time() * 1000)
         self._load()
@@ -125,6 +137,12 @@ class Sieges:
                 self.hub.send_event(slot, "SGE", "lost|%d" % center)
         if lost:
             self._changed()
+        # The soldiers have left his army for good: a server that dies now must
+        # not forget them until the next regular save.
+        kept = {c: rows[c][4] for c in self.owners if c in rows}
+        if kept != self._kept:
+            self._kept = kept
+            self.hub.save_state(force=True)
 
     # ---- what the games are told ----
     def news(self) -> str:

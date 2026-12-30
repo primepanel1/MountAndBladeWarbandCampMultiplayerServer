@@ -384,3 +384,110 @@ def test_his_standing_with_the_kingdoms_is_kept(server):
     controller.attach_link(server.hub)
     a.event("HELLO", "lua")
     wait_for(lambda: of(a, "STAND")[-1] == "0,-40,5,0,0,100|17|1|250", what="his standing")
+
+
+# ---- lords of the game ----
+LORD, KING_OF_THEM = 300, 256
+
+
+def lord(server, host, player, faction=16, jail=-1, x=12, troop=LORD, treasury=5000):
+    """A lord close to player 0, who stands at 10/10."""
+    player.x = player.y = 10000
+    wait_for(lambda: controller.place_of(0) == (10, 10), what="his place")
+    host.table("NL", host.epoch, "%d,%d,%d;299,16,-1" % (troop, faction, jail))
+    host.table("NP", host.epoch, "%d,%d,10000,-1,20:30" % (troop, x * 1000))
+    wait_for(lambda: server.hub.npc_tables["NP"]["table"].startswith("%d," % troop)
+             and server.hub.npc_tables["NL"]["table"].startswith("%d,%d,%d;" % (troop, faction, jail)), what="the tables")
+    kingdoms().all[0]["treasury"] = treasury
+    kingdoms().dice.randrange = lambda n: 0          # he says yes
+
+
+def test_a_lord_joins_and_is_paid(server):
+    host, (a, b) = king(server, 0, 1)
+    lord(server, host, a)
+    b.event("KING", "lord|%d" % LORD)
+    says(b, "Only a king")
+    a.event("KING", "lord|%d" % LORD)
+    wait_for(lambda: of(b, "KLORD") == ["yes|300|Rivendell"], what="the news")
+    v = kingdoms().all[0]
+    assert (v["treasury"], v["lords"]) == (3000, {LORD: 16})
+    wait_for(lambda: of(host, "KGT")[-1].endswith("|300.38"), what="the world host")
+    kingdoms().dice.randrange = lambda n: 1
+    after(server, 7)
+    assert v["treasury"] >= 3000 - kingdom.LORD_PAY and v["lords"]
+
+
+def test_an_unpaid_lord_goes_home(server):
+    host, (a,) = king(server, 0)
+    lord(server, host, a)
+    a.event("KING", "lord|%d" % LORD)
+    wait_for(lambda: kingdoms().all[0]["lords"], what="the lord")
+    host.table("NL", host.epoch, "%d,38,-1" % LORD)
+    wait_for(lambda: server.hub.npc_tables["NL"]["table"] == "%d,38,-1" % LORD, what="his new side")
+    kingdoms().dice.randrange = lambda n: 1
+    kingdoms().all[0]["treasury"] = kingdom.LORD_PAY - 1
+    after(server, 7)
+    assert not kingdoms().all[0]["lords"] and kingdoms().home == {LORD: 16}
+    wait_for(lambda: "left|300|Rivendell" in of(a, "KLORD"), what="the news")
+    wait_for(lambda: of(host, "KGT")[-1].endswith("|300.16"), what="the world host")
+    host.table("NL", host.epoch, "%d,16,-1" % LORD)
+    wait_for(lambda: not kingdoms().home, what="his return")
+
+
+def test_he_says_no_and_is_left_alone(server):
+    host, (a,) = king(server, 0)
+    lord(server, host, a)
+    kingdoms().dice.randrange = lambda n: 99
+    a.event("KING", "lord|%d" % LORD)
+    wait_for(lambda: of(a, "KLORD") == ["no|300|Rivendell"], what="the answer")
+    a.event("KING", "lord|%d" % LORD)
+    says(a, "Ask him again in")
+    assert kingdoms().all[0]["treasury"] == 5000
+
+
+@pytest.mark.parametrize("how,why", [
+    ({"x": 40}, "too far away"), ({"jail": 45}, "cannot join"), ({"faction": 38}, "cannot join"),
+    ({"treasury": 1999}, "wants 2000"), ({"troop": KING_OF_THEM}, "cannot join")])
+def test_not_every_lord(server, how, why):
+    host, (a,) = king(server, 0)
+    lord(server, host, a, **how)
+    a.event("KING", "lord|%d" % how.get("troop", LORD))
+    says(a, why)
+    assert not kingdoms().all[0]["lords"]
+
+
+def test_two_for_each_castle(server):
+    host, (a,) = king(server, 0)
+    lord(server, host, a)
+    kingdoms().all[0]["lords"] = {301: 16, 302: 16}
+    a.event("KING", "lord|%d" % LORD)
+    says(a, "at most 2 lords")
+
+
+def test_land_draws_lords(server):
+    host, (a,) = king(server, 0)
+    assert kingdoms().lord_odds(0, 300) == 50
+    assert kingdoms().lord_odds(0, 380) == 20            # he has the castle in the table
+
+
+def test_lords_outlive_a_restart_and_leave_with_the_kingdom(start_server):
+    server = start_server()
+    host, (a,) = king(server, 0)
+    lord(server, host, a)
+    a.event("KING", "lord|%d" % LORD)
+    wait_for(lambda: kingdoms().all[0]["lords"], what="the lord")
+    start_server()
+    assert kingdoms().all[0]["lords"] == {LORD: 16}
+    with kingdoms()._lock:
+        kingdoms()._out(0)
+    assert not kingdoms().all and kingdoms().home == {LORD: 16}
+
+
+def test_a_kingdom_from_before_there_were_lords(start_server):
+    server = start_server()
+    king(server, 0)
+    row = json.loads(server.db.load_world()["kingdoms"])
+    del row["home"], row["all"]["0"]["lords"], row["all"]["0"]["asked"]
+    server.db.save_world({"kingdoms": json.dumps(row)})
+    start_server()
+    assert kingdoms().all[0]["lords"] == {} == kingdoms().all[0]["asked"]

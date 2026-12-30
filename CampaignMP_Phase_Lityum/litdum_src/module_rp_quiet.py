@@ -297,14 +297,19 @@ def _castle_outside(menu):
     return tuple(menu[:4]) + (ops, options) + tuple(menu[6:])
 
 
-def _station_troops(menu):
-    # Lua compares the garrison before and after (wor_garrison).
+def _town(menu):
+    # Lua compares the garrison before and after (wor_garrison), and asks the
+    # server for a tournament together with others (g_rp_arena_town).
     options = []
     for o in menu[5]:
         if o[0] == "castle_station_troops":
             o = tuple(o[:3]) + ([(lua_set_top, 0), (lua_push_int, "$current_town"),
                                  (lua_call, "@wor_garrison", 1)] + list(o[3]),) + tuple(o[4:])
         options.append(o)
+        if o[0] == "join_tournament":
+            options.append(("rp_join_tournament_together", list(o[1]), "Enter_the_tournament_together_with_other_players.", [
+                (assign, "$g_rp_arena_town", "$current_town"),
+            ]))
     return tuple(menu[:5]) + (options,) + tuple(menu[6:])
 
 
@@ -329,7 +334,7 @@ def apply_game_menus(game_menus):
             game_menus[mi] = _castle_outside(menu)
             changed += 1
         elif menu[0] == "town":
-            game_menus[mi] = _station_troops(menu)
+            game_menus[mi] = _town(menu)
             changed += 1
         elif menu[0] == "camp":
             game_menus[mi] = _camp(menu)

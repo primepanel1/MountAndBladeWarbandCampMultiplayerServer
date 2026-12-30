@@ -111,7 +111,8 @@ trust.
   start. After breaking an alliance, neither can attack for one game day.
 - **Taverns** are the same for everybody. Mercenaries hired by one player are gone for the others, and a companion can
   only be with one player at a time.
-- **Tournaments** take place in the same towns for everybody. Each player fights his own, once per tournament.
+- **Tournaments** take place in the same towns for everybody. Each player fights once per tournament:
+  alone, or in one team with other players ("Enter the tournament together with other players" in the town menu).
 - **Sieges**: ride to a castle or a town and lay siege to it (six soldiers at least). The ladders take two game days;
   stay close to the walls meanwhile. Allies can join the camp, everybody else can go in and defend. Then whoever is in the
   camp orders the assault: fought by all of them on the battle server, or by the soldiers alone. Lords of that kingdom
@@ -147,7 +148,7 @@ Close the server and the games before running these.
 | Folder | Purpose |
 |---|---|
 | `CampaignMP_Phase_Lityum\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
-| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`) |
+| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`), tournaments together (`arena.py`) |
 | `CampaignMP_Phase8\`, `CampaignMP_Phase10\`, `CampaignMP_Phase11\` | Battle runtime, town/castle scenes, scene server manager |
 | `CampaignMP_PausePoC\`, `CampaignMP_WSE2_PoC\` | Helpers and early experiments |
 | `LAUNCHER_PRIME\` | Game launcher (PyQt5) |

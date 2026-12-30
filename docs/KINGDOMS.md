@@ -36,9 +36,19 @@ There is room for four. The rules are in `kingdom.py`; the map side is `wor_king
 - **Tax:** members owe a part (0 to 50 %) of their land's weekly income, counted as 1000 for a town, 300 for a castle and 200
   for a village. It is taken from their purse while they play. Unpaid tax grows to three weeks at most.
 
+## Lords of the game
+
+- The king can ask a lord close by to serve him ("Lords." in the menu). Kings, pretenders and prisoners cannot be asked.
+- A lord wants 2000 denars from the treasury when he joins and 300 every week. When the treasury cannot pay, he goes back.
+- His answer is a matter of chance: 10 %, and 10 % more for each castle or town of the kingdom (40 % at most), and 30 %
+  more when he has no land himself. Who said no can be asked again after 15 days.
+- A kingdom can have two lords for each of its castles and towns.
+- He brings his own men and acts as a lord of that faction in the world of the world host. The castles and villages he
+  had stay with his old kingdom, and he owns none in the new one.
+- The king can send him away. Lords also go back when the kingdom ends.
+
 ## Limits
 
-- Lords of the game do not join a kingdom of players.
 - A kingdom has a name and a colour, but no banner of its own.
 - There is no formal war between two kingdoms of players: whoever is not an ally can be attacked.
 - Relations with the six kingdoms, whom a player serves and until when are saved on the server. Land that a king of the game

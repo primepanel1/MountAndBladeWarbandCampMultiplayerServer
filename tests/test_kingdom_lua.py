@@ -139,7 +139,7 @@ def test_the_king_has_more_to_say_than_a_member(m):
     m.kingdoms(HIS)
     assert m.menu()[1] == ["Pay gold into the treasury.", "Leave the kingdom.", "Back."]
     m.kingdoms(MINE)
-    assert len(m.menu()[1]) == 9
+    assert len(m.menu()[1]) == 10
 
 
 def test_war_and_peace(m):
@@ -205,3 +205,61 @@ def test_the_module_calls_what_lua_has():
     called = set(re.findall(r'"@(wor_king_\w+)"', module))
     assert called == set(re.findall(r"_G\.(wor_king_\w+) = function", lua))
     assert int(re.search(r"RP_KING_ROWS = (\d+)", module)[1]) == 10
+
+
+# ---- lords of the game ----
+KNIGHT = 300
+LORDS = r"""
+troops, moved = {}, {}
+local L = game.op
+local slot, fac = L.troop_get_slot, L.store_troop_faction
+L.troop_get_slot = function(t, s)
+  if troops[t] then return troops[t][s] or 0 end
+  return slot and slot(t, s) or 0
+end
+L.store_troop_faction = function(t) return troops[t] and troops[t].fac or (fac and fac(t)) or 0 end
+W.scripts.change_troop_faction = function(t, f) troops[t].fac = f; moved[#moved + 1] = t .. ">" .. f end
+game.script.change_troop_faction = "change_troop_faction"
+"""
+
+
+def test_the_host_moves_a_lord_and_takes_him_back(host):
+    host.rt.execute(LORDS)
+    host.g.troops[KNIGHT] = host.rt.table_from({"fac": 16, 14: 16})
+    host.W.parties[CASTLE].slots[7] = KNIGHT
+    host.no += 1
+    host.say("KGT", "%d|120|%s||0|%d.38" % (host.no, MINE, KNIGHT))
+    host.later()
+    assert list(host.g.moved.values()) == ["%d>38" % KNIGHT]
+    assert host.W.parties[CASTLE].slots[7] == -1                  # his king keeps the castle
+    host.later()
+    assert len(host.g.moved) == 1
+    host.no += 1
+    host.say("KGT", "%d|120|%s||0|%d.16" % (host.no, MINE, KNIGHT))
+    host.later()
+    assert host.g.troops[KNIGHT].fac == 16
+
+
+def test_a_lord_nobody_speaks_of_goes_back(host):
+    host.rt.execute(LORDS)
+    host.g.troops[KNIGHT] = host.rt.table_from({"fac": 38, 14: 17})
+    host.kingdoms(MINE)
+    assert host.g.troops[KNIGHT].fac == 17
+
+
+def test_the_kings_page_for_lords(m):
+    m.no += 1
+    m.say("KGT", "%d|120|%s||0|%d.38,%d.39" % (m.no, MINE, KNIGHT, KNIGHT + 1))
+    m.later()
+    assert m.pick("Lords.")
+    text, rows = m.menu()
+    assert "You have 1." in text and len(rows) == 2               # the other one serves somebody else
+    m.pick("away.")
+    assert m.sent("KING") == ["unlord|%d" % KNIGHT]
+
+
+@pytest.mark.skipif(not (SRC / "ID_troops.py").is_file(), reason="needs the module system (tools/setup_dev.py)")
+def test_the_lords_are_where_the_server_thinks():
+    import kingdom
+    ids = dict(re.findall(r"trp_(\w+) = (\d+)", (SRC / "ID_troops.py").read_text(encoding="utf-8")))
+    assert kingdom.KNIGHTS == range(int(ids["knight_1_1"]), int(ids["kingdom_1_pretender"]))

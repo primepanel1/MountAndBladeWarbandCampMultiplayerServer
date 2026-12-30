@@ -57,7 +57,7 @@ return W
 
 
 class Field:
-    def __init__(self, folder, monkeypatch, sides, npc=(), armies=None, scene=None):
+    def __init__(self, folder, monkeypatch, sides, npc=(), armies=None, scene=None, **more):
         monkeypatch.chdir(folder)
         jb = load_module("lit_join_battle", LIT / "join_battle.py")
         monkeypatch.setattr(jb, "LIT", folder)
@@ -65,6 +65,7 @@ class Field:
         fight = jb.battle.new("accepted", 1, *sides, {"kind": "Q", "id": "1", "stacks": list(npc)} if npc or scene else None)
         if scene:
             fight["scene"] = scene
+        fight.update(more)
         fight["armies"] = armies
         jb.write_battle_file(fight, 3, "random_multi_plain_medium")
         self.jb, self.folder = jb, folder
@@ -301,3 +302,170 @@ def test_a_defending_player_alone_in_the_castle(tmp_path, monkeypatch):
     f.spawn_player(2)
     f.tick(6)
     assert (len(f.bots(team=0)), len(f.bots(team=1))) == (9, 7)
+
+
+# ---- the siege tower ----
+GROUND = r"""
+local W = ...
+local pos, props, entries = {}, {}, {}
+W.pos, W.props = pos, props
+for e = 0, 60 do entries[e] = { 5000, 5000, 0 } end
+for e = 50, 55 do entries[e] = { 0, (e - 55) * 600, 0 } end       -- 30 m to the wall
+local function copy(p) return { p[1], p[2], p[3], up = p.up } end
+local function prop(kind, n, x, y) props[kind * 10 + n] = { start = { x, y, 0 }, at = { x, y, 0 } } end
+prop(700, 0, 0, 0) prop(703, 0, 0, 100) prop(706, 0, 50, 0) prop(706, 1, -50, 0)
+local L = game.op
+L.scene_prop_get_instance = function(kind, n)         -- the engine says first whether there is one
+  if props[kind * 10 + n] then return true, kind * 10 + n end
+  return false, -1
+end
+L.get_distance_between_positions = function(a, b)
+  a, b = pos[a], pos[b]
+  return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2)
+end
+function game.entry_point_get_position(r, e) pos[r] = copy(entries[e]) end
+function game.prop_instance_get_starting_position(r, p) pos[r] = copy(props[p].start) end
+function game.prop_instance_get_position(r, p) pos[r] = copy(props[p].at) end
+function game.position_rotate_x(r, d) pos[r].up = d end
+function game.init_position(r) pos[r] = { 0, 0, 0 } end
+function game.position_move_x(r, n) pos[r][1] = pos[r][1] + n end
+function game.position_move_y(r, n) pos[r][2] = pos[r][2] + n end
+function game.position_transform_position_to_local(d, a, b)
+  pos[d] = { pos[b][1] - pos[a][1], pos[b][2] - pos[a][2], 0, up = pos[b].up }
+end
+function game.position_transform_position_to_parent(d, a, b)
+  pos[d] = { pos[b][1] + pos[a][1], pos[b][2] + pos[a][2], 0, up = pos[b].up }
+end
+function game.prop_instance_animate_to_position(p, r, t)
+  local o = props[p]
+  o.goal, o.from, o.left, o.time = copy(pos[r]), copy(o.at), t, t
+end
+function game.prop_instance_stop_animating(p) props[p].goal = nil end
+function game.agent_get_position(r, a) pos[r] = copy(W.agents[a].at or { 9000, 9000, 0 }) end
+function game.agent_set_position(a, r) W.agents[a].at = copy(pos[r]) end
+function game.agent_set_scripted_destination(a, r) W.agents[a].at = copy(pos[r]); W.agents[a].sent = true end
+function game.agent_clear_scripted_mode(a) W.agents[a].sent = false end
+function game.troop_is_guarantee_ranged(t) return t == 11 and 1 or 0 end
+function W.second()
+  for _, o in pairs(props) do
+    if o.goal then
+      o.left = math.max(0, o.left - 100)
+      local k = 1 - o.left / o.time
+      for i = 1, 2 do o.at[i] = o.from[i] + (o.goal[i] - o.from[i]) * k end
+      if o.left == 0 then o.at.up, o.goal = o.goal.up, nil end
+    end
+  end
+end
+"""
+
+
+class Tower(Field):
+    def __init__(self, folder, monkeypatch, army, **more):
+        super().__init__(folder, monkeypatch, ([0], []), [(21, 60)], {"0": army}, scene="castle_2_exterior", **more)
+        self.lua.execute(GROUND, self.w)
+        self.join(1, "PlayerA")
+        self.tick()
+        self.spawn_player(1)
+        self.seconds(3)
+
+    def seconds(self, n):
+        for _ in range(n):
+            self.w.second()
+            self.tick()
+
+    @property
+    def y(self):
+        return self.w.props[7000].at[2]
+
+
+def test_soldiers_push_the_tower_to_the_wall(tmp_path, monkeypatch):
+    f = Tower(tmp_path, monkeypatch, [[11, 10], [12, 20]], tower=700)
+    assert "belfry=700" in (tmp_path / "campaign_state.txt").read_text()
+    f.seconds(5)
+    assert f.w.props[7030].at.up == 90 and -3000 <= f.y < -2700          # far out, with its bridge up
+    crew = [a for a in f.bots(team=0) if a.sent]
+    assert [a.troop for a in crew] == [12] * 6                            # archers have better things to do
+    f.seconds(30)
+    assert -2700 < f.y < -600
+    f.seconds(90)
+    assert f.y == 0 and f.w.props[7030].at[2] == 100
+    assert not f.w.props[7030].at.up and not [a for a in f.bots(team=0) if a.sent]
+    assert "Climb it" in f.log()
+
+
+def test_nobody_pushes_nothing_moves(tmp_path, monkeypatch):
+    f = Tower(tmp_path, monkeypatch, [[12, 6]], tower=700)
+    f.seconds(20)
+    f.hit("killed", 6, team=0)
+    f.seconds(2)
+    at = f.y
+    f.seconds(20)
+    assert -3000 < f.y == at < 0
+    f.w.agents[f.w.players[1].agent].at = f.lua.table(0, at, 0)           # the player pushes alone
+    f.seconds(10)
+    assert f.y > at
+
+
+def test_a_siege_without_a_tower(tmp_path, monkeypatch):
+    f = Tower(tmp_path, monkeypatch, [[12, 6]])
+    f.seconds(20)
+    assert f.y == 0 and "belfry" not in (tmp_path / "campaign_state.txt").read_text()
+
+
+# ---- a tournament ----
+@pytest.fixture
+def games(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0, 1], []), armies={}, tournament={
+        "town": 1, "rounds": [[[0, 11, 6], [1, 11, 8]], [[0, 12, 3], [1, 12, 5]], [[0, 13, 1], [1, 13, 3]]]})
+    f.join(1, "PlayerA")
+    f.join(2, "PlayerB")
+    f.tick()
+    f.spawn_player(1)
+    f.spawn_player(2)
+    f.tick(14)
+    return f
+
+
+def new_round(f):
+    """What the engine does some seconds after the last one of a team fell."""
+    f.lua.globals().game.gvar.g_round_ended = 1
+    f.tick(4)
+    for i in list(f.w.agents):
+        f.w.agents[i] = None
+    f.lua.globals().game.gvar.g_round_ended = 0
+    for p in (1, 2):
+        f.spawn_player(p)
+    f.tick(14)
+
+
+def test_three_rounds_to_the_prize(games):
+    f = games
+    assert (len(f.bots(team=0, troop=11)), len(f.bots(team=1, troop=11))) == (6, 8)
+    assert {a.entry for a in f.bots(team=1)} == set(range(8, 16))
+    for troop, own, others in ((12, 3, 5), (13, 1, 3)):
+        f.hit("wounded", 9, team=1)
+        f.tick(2)
+        assert f.result is None
+        new_round(f)
+        assert (len(f.bots(team=0, troop=troop)), len(f.bots(team=1, troop=troop))) == (own, others)
+    f.hit("wounded", 9, team=1)
+    f.tick(2)
+    assert (f.result["winner"], f.result["rounds"]) == ("A", 3)
+
+
+def test_out_in_the_second_round(games):
+    f = games
+    f.hit("wounded", 9, team=1)
+    f.tick(2)
+    new_round(f)
+    f.hit("wounded", 9, team=0)
+    for p in (1, 2):
+        f.w.agents[f.w.players[p].agent].st = "wounded"
+    f.tick(2)
+    assert (f.result["winner"], f.result["rounds"]) == ("B", 1)
+
+
+def test_the_next_round_never_begins(games):
+    games.hit("wounded", 9, team=1)
+    games.tick(70)
+    assert (games.result["winner"], games.result["rounds"]) == ("draw", 1)

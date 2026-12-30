@@ -96,6 +96,8 @@ def parse_result(text: str) -> dict:
         key, _, val = line.strip().partition("=")
         if key == "winner":
             out["winner"] = val
+        elif key == "rounds" and val.isdigit():      # a tournament: how many the players won
+            out["rounds"] = int(val)
         elif key == "army":  # owner,team,troop,spawned,alive,dead,wounded
             try:
                 owner, _team, troop, _spawned, alive, dead, wounded = (int(v) for v in val.split(","))

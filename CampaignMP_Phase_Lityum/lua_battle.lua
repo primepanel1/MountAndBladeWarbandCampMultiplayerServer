@@ -80,8 +80,10 @@ local QUIT_FILE = "quit_now.txt"
 local function lhs(name, ...)
   local op = game.op and game.op[name]
   if op then
-    local ok, result = pcall(op, ...)
-    if ok then
+    local ok, result, value = pcall(op, ...)
+    if ok and type(result) == "boolean" then
+      return result and value or nil          -- one that can fail (scene_prop_get_instance): did it, then the value
+    elseif ok then
       return result
     end
     return nil
@@ -103,7 +105,7 @@ local function cf(name, arg)
     return false
   end
   local ok, did = pcall(fn, arg)
-  return ok and did and did ~= 0
+  return ok and did ~= nil and did ~= false and did ~= 0
 end
 
 local function status(msg)
@@ -185,6 +187,7 @@ local function load_state()
   end
   local a, b, humans, armies = {}, {}, {}, {}
   local siege, entries = false, {}
+  local rounds, fighters = {}, { [0] = {}, [1] = {} }
   for line in f:lines() do
     line = line:gsub("%s+", "")
     if line ~= "" and line:sub(1, 1) ~= "#" then
@@ -212,6 +215,19 @@ local function load_state()
             list[#list + 1] = tonumber(e)
           end
           entries[key] = list
+        elseif key == "round" then           -- a tournament: number,team,troop,count
+          local r, team, troop, n = val:match("^(%d+),(%d+),(%d+),(%d+)$")
+          r = tonumber(r)
+          if r then
+            rounds[r] = rounds[r] or {}
+            table.insert(rounds[r], { owner = NPC_OWNER, team = tonumber(team), troop = tonumber(troop), count = tonumber(n) })
+          end
+        elseif key == "fighter" then         -- and what its fighters carry: team,item,...
+          local kit = {}
+          for item in val:gmatch("%d+") do
+            kit[#kit + 1] = tonumber(item)
+          end
+          table.insert(fighters[table.remove(kit, 1)], kit)
         elseif key == "army" then
           local owner, team, troop, n = val:match("^(-?%d+),(%d+),(%d+),(%d+)$")
           if owner then
@@ -227,7 +243,11 @@ local function load_state()
   if siege then
     a.horse, b.horse = -1, -1      -- nobody rides up a ladder
   end
-  state = { a = a, b = b, humans = humans, armies = armies, siege = siege, entries = entries,
+  if rounds[1] then
+    armies = rounds[1]
+  end
+  state = { a = a, b = b, humans = humans, armies = armies, siege = siege, entries = entries, belfry = a.belfry,
+    rounds = rounds[1] and rounds, round = 1, fighters = fighters,
     most = { [0] = a.most0 or 1000, [1] = a.most1 or 1000 } }
   local who = {}
   for slot, h in pairs(humans) do
@@ -497,8 +517,9 @@ end
 
 -- A soldier who would come on horseback comes on foot to a siege. The server
 -- process runs for this one battle, so its troops may be changed.
+-- In a tournament he brings nothing of his own.
 local on_foot = {}
-local function dismount(troop)
+local function dismount(troop, everything)
   if on_foot[troop] then
     return
   end
@@ -506,7 +527,7 @@ local function dismount(troop)
   local ITP_HORSE = 1
   for i = 0, (lhs("troop_get_inventory_capacity", troop) or 0) - 1 do
     local item = lhs("troop_get_inventory_slot", troop, i) or -1
-    if item >= 0 and lhs("item_get_type", item) == ITP_HORSE then
+    if item >= 0 and (everything or lhs("item_get_type", item) == ITP_HORSE) then
       pcall(game.troop_set_inventory_slot, troop, i, -1)
     end
   end
@@ -519,8 +540,8 @@ end
 local function enqueue_armies(armies)
   spawn_begun = true
   for _, a in ipairs(armies) do
-    if load_state().siege then
-      dismount(a.troop)
+    if load_state().siege or load_state().rounds then
+      dismount(a.troop, load_state().rounds)
     end
     local q = spawn_queue[a.team]
     for _ = 1, a.count do
@@ -604,6 +625,31 @@ local function claim(st, team, troop, group)
   return free
 end
 
+-- A tournament's fighter gets the arena's own arms and the colour of his team.
+local kit_turn = { [0] = 0, [1] = 0 }
+local function dress(agent, st)
+  local team = lhs("agent_get_team", agent)
+  local kits, side = st.fighters[team], team == 1 and st.b or st.a
+  if not kits or #kits == 0 then
+    return
+  end
+  for slot = 0, 7 do
+    local have = lhs("agent_get_item_slot", agent, slot) or -1
+    if have >= 0 then
+      pcall(game.agent_unequip_item, agent, have, slot <= 3 and slot + 1 or nil)
+    end
+  end
+  kit_turn[team] = kit_turn[team] % #kits + 1
+  for i, item in ipairs(kits[kit_turn[team]]) do
+    pcall(game.agent_equip_item, agent, item, i)
+  end
+  for _, item in ipairs({ side.head or -1, side.body or -1, side.foot or -1 }) do
+    if item >= 0 then
+      pcall(game.agent_equip_item, agent, item)
+    end
+  end
+end
+
 local function count_team_humans(st)
   local seen = {}
   local function tally(agent)
@@ -622,6 +668,9 @@ local function count_team_humans(st)
       f.group = lhs("agent_get_group", agent) or -1
       f.row = claim(st, f.team, f.trp, f.group)
       fate[agent] = f
+      if st.rounds then
+        dress(agent, st)
+      end
     end
     if f.st == "alive" and not cf("agent_is_alive", agent) then
       -- Casualty rule (decided 2026-12-11): only soldiers actually killed come
@@ -695,6 +744,9 @@ local function write_battle_result(winner, st)
   end
   result_written = true
   local lines = { "winner=" .. winner, "vanished=" .. vanished_n }
+  if st.rounds then
+    lines[#lines + 1] = "rounds=" .. (winner == "A" and st.round or st.round - 1)
+  end
   for _, a in ipairs(st.armies) do
     local killed = math.min(a.killed or 0, a.count)
     local wounded = math.min(a.wounded or 0, a.count - killed)
@@ -765,6 +817,49 @@ local function log_armies()
   status("armies " .. table.concat(keys, " | "))
 end
 
+-- What the players of this battle read in the corner of their screen.
+local function tell(text)
+  status("told: " .. text)
+  for _, id in pairs(pid_of) do
+    pcall(function()
+      game.sreg[0] = text
+      game.multiplayer_send_string_to_player(id, 111, 0)     -- multiplayer_event_show_server_message
+    end)
+  end
+end
+
+-- A tournament goes on: the engine clears the arena some seconds after a round
+-- and brings the players back, then the next fighters come in.
+local ROUND_PAUSE_TICKS = 60
+local placed = {}                            -- player id -> agent brought to his place
+local function next_round(st)
+  st.round = st.round + 1
+  st.pause, st.cleared = tick_n, false
+  tell("You have won this round. Round " .. st.round .. " of " .. #st.rounds .. " begins in a moment.")
+end
+
+-- true while the arena is being cleared.
+local function between_rounds(st, list)
+  if not st.pause then
+    return false
+  end
+  if round_ended_flag() then
+    st.cleared = true
+  elseif st.cleared then
+    st.pause = nil
+    st.armies = st.rounds[st.round]
+    fate, equipped_agents, gear_ticks, placed = {}, {}, {}, {}
+    spawn_queue, spawn_begun = { [0] = {}, [1] = {} }, false
+    spawned, fallen, peak = { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }
+    army_done, army_done_tick = false, 0
+    status("round " .. st.round .. " begins")
+    return false
+  elseif tick_n - st.pause > ROUND_PAUSE_TICKS then
+    end_round("draw", st, list, "the next round did not begin")
+  end
+  return true
+end
+
 -- A side is beaten when neither its soldiers nor its players stand.
 local function maybe_finish_round(st, list, n)
   if result_written or not army_done then
@@ -801,7 +896,9 @@ local function maybe_finish_round(st, list, n)
   elseif ended and peak[0] > 0 and peak[1] > 0 then
     winner = "draw"
   end
-  if winner then
+  if winner == "A" and st.rounds and st.round < #st.rounds then
+    next_round(st)
+  elseif winner then
     end_round(winner, st, list, "score " .. score_a .. "-" .. score_b .. " standing " .. up[0] .. "-" .. up[1])
   end
 end
@@ -895,8 +992,9 @@ local function scene_ready()
   return false
 end
 
-local placed, siege_since = {}, nil     -- player id -> agent brought to his place
+local siege_since = nil
 local siege_tick
+local tower = {}
 local function check_reload()
   local ok, f = pcall(io.open, "reload_battle.txt", "r")
   if not ok or not f then
@@ -912,7 +1010,7 @@ local function check_reload()
   slot_of, pid_of = {}, {}
   spawn_queue, spawn_begun = { [0] = {}, [1] = {} }, false
   spawned, fallen = { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }
-  on_foot, placed, siege_since = {}, {}, nil
+  on_foot, placed, siege_since, tower = {}, {}, nil, {}
   scene_ok = false
   army_done_tick = 0
   result_written = false
@@ -931,18 +1029,189 @@ end
 -- in the campaign's own sieges.
 local SIEGE_CHARGE_TICKS = 360
 local GRC_EVERYONE, MORDR_CHARGE = 9, 2
+
+-- The siege tower. The scene has it standing at the wall with its bridge down,
+-- where the entry points 50 to 55 are its way there (50 far out, 55 the wall).
+-- It begins at 50 with the bridge up and moves while attackers push it: six
+-- soldiers take hold of it, players push by standing close. As in the
+-- campaign's own sieges (script_cf_siege_move_belfry), but on the server.
+local TOWER_WAY, TOWER_WALL = 50, 55
+local TOWER_PARTS = { { 703, 3 }, { 704, 3 }, { 706, 5 } }     -- spr_belfry_platform_a, _b, spr_belfry_wheel
+local TOWER_BRIDGE = 703
+local TOWER_PLACES = { { -600, 0 }, { -600, -200 }, { -600, -400 }, { 600, 0 }, { 600, -200 }, { 600, -400 } }
+local TOWER_PACE, TOWER_MOST = 15, 10        -- hundredths of a second for a cm and a man; men who count
+local function distance(a, b)
+  return lhs("get_distance_between_positions", a, b) or 1e9
+end
+
+-- Every part to where it is when the tower stands at this entry point.
+local function tower_to(entry, duration)
+  pcall(game.entry_point_get_position, 50, TOWER_WALL)
+  pcall(game.entry_point_get_position, 51, entry)
+  for _, part in ipairs(tower.parts) do
+    pcall(game.prop_instance_get_starting_position, 52, part.id)
+    if part.bridge then
+      pcall(game.position_rotate_x, 52, 90)
+    end
+    pcall(game.position_transform_position_to_local, 53, 50, 52)
+    pcall(game.position_transform_position_to_parent, 54, 51, 53)
+    pcall(game.prop_instance_animate_to_position, part.id, 54, duration)
+  end
+end
+
+local function tower_begin(st)
+  tower.parts = {}
+  local kinds = { { st.belfry, 3 } }
+  for _, k in ipairs(TOWER_PARTS) do
+    kinds[#kinds + 1] = k
+  end
+  for _, k in ipairs(kinds) do
+    for i = 0, k[2] - 1 do
+      local id = lhs("scene_prop_get_instance", k[1], i) or -1
+      if id >= 0 then
+        tower.parts[#tower.parts + 1] = { id = id, bridge = k[1] == TOWER_BRIDGE and i == 0 }
+      end
+    end
+  end
+  if (lhs("scene_prop_get_instance", st.belfry, 0) or -1) < 0 then
+    tower.state = "none"
+    status("no siege tower in this scene")
+    return
+  end
+  status("siege tower: prop " .. st.belfry .. " with " .. #tower.parts .. " parts")
+  tower.state, tower.at, tower.men, tower.push, tower.since = "way", TOWER_WAY, 0, {}, tick_n
+  tower_to(TOWER_WAY, 1)
+  tell("Push the siege tower to the wall: stay close to it. Your soldiers help.")
+end
+
+-- Its pushers: six living soldiers, archers only when there are no others (the
+-- army comes a few at a time, so not in the first seconds).
+local function tower_crew()
+  for i = 1, #TOWER_PLACES do
+    local a = tower.push[i]
+    if a and not (cf("agent_is_active", a) and cf("agent_is_alive", a)) then
+      tower.push[i] = nil
+    end
+  end
+  local busy = {}
+  for i = 1, #TOWER_PLACES do
+    busy[tower.push[i] or -1] = true
+  end
+  for _, archers in ipairs(tick_n - tower.since < 30 and { false } or { false, true }) do
+    for agent, f in pairs(fate) do
+      if f.st == "alive" and f.team == 0 and not busy[agent] and cf("troop_is_guarantee_ranged", f.trp) == archers then
+        for i = 1, #TOWER_PLACES do
+          if not tower.push[i] then
+            tower.push[i], busy[agent] = agent, true
+            break
+          end
+        end
+      end
+    end
+  end
+end
+
+local function tower_men(humans)
+  local men = 0
+  for i, place in ipairs(TOWER_PLACES) do
+    local a = tower.push[i]
+    if a then
+      pcall(game.init_position, 55)
+      pcall(game.position_move_x, 55, place[1])
+      pcall(game.position_move_y, 55, place[2])
+      pcall(game.position_transform_position_to_parent, 56, 57, 55)
+      pcall(game.agent_get_position, 58, a)
+      pcall(game.agent_set_scripted_destination, a, 56, 1)
+      men = men + (distance(58, 56) <= 300 and 1 or 0)
+    end
+  end
+  for _, info in ipairs(humans) do
+    if info.team == 0 and info.agent and info.agent >= 0 and cf("agent_is_alive", info.agent) then
+      pcall(game.agent_get_position, 58, info.agent)
+      men = men + (distance(58, 57) <= 900 and 1 or 0)
+    end
+  end
+  return math.min(men, TOWER_MOST)
+end
+
+local function tower_tick(st, humans)
+  if not st.belfry or tower.state == "none" or tower.state == "done" then
+    return
+  end
+  pcall(game.set_fixed_point_multiplier, 100)
+  if not tower.state then
+    tower_begin(st)
+    return
+  end
+  if tower.state == "bridge" then
+    if tick_n - tower.since >= 5 then
+      tower.state = "done"
+      tell("The siege tower stands at the wall. Climb it!")
+    end
+    return
+  end
+  local main = tower.parts[1].id
+  pcall(game.prop_instance_get_position, 57, main)
+  local function left(entry)                 -- cm from the tower to its place at an entry point
+    pcall(game.entry_point_get_position, 50, TOWER_WALL)
+    pcall(game.entry_point_get_position, 51, entry)
+    pcall(game.prop_instance_get_starting_position, 52, main)
+    pcall(game.position_transform_position_to_local, 53, 50, 52)
+    pcall(game.position_transform_position_to_parent, 54, 51, 53)
+    return distance(57, 54)
+  end
+  local way = left(tower.at)
+  local moved = way <= 15
+  if moved and tower.at == TOWER_WALL then
+    for i in pairs(tower.push) do
+      pcall(game.agent_clear_scripted_mode, tower.push[i])
+    end
+    for _, part in ipairs(tower.parts) do
+      if part.bridge then
+        pcall(game.prop_instance_get_starting_position, 52, part.id)
+        pcall(game.prop_instance_animate_to_position, part.id, 52, 400)
+      end
+    end
+    tower.state, tower.since = "bridge", tick_n
+    return
+  elseif moved then
+    tower.at = tower.at + 1
+    way = left(tower.at)
+  end
+  tower_crew()
+  local men = tower_men(humans)
+  if men == 0 and tower.men > 0 then
+    for _, part in ipairs(tower.parts) do
+      pcall(game.prop_instance_stop_animating, part.id)
+    end
+  elseif men > 0 and (moved or men ~= tower.men) then
+    tower_to(tower.at, math.max(1, math.floor(way * TOWER_PACE / men)))
+  end
+  tower.men = men
+  if tick_n % 10 == 0 then
+    status(string.format("siege tower: to entry %d, %.0f cm left, %d men push", tower.at, way, men))
+  end
+end
+
 function siege_tick(st, humans)
+  for i, info in ipairs(humans) do
+    local list = st.entries and st.entries["entries" .. info.team]
+    if list and info.agent and info.agent >= 0 and placed[info.id] ~= info.agent and cf("agent_is_alive", info.agent) then
+      local entry = list[st.siege and 1 or (i - 1) % #list + 1]
+      if pcall(game.entry_point_get_position, 13, entry) then
+        placed[info.id] = info.agent
+        pcall(game.agent_set_position, info.agent, 13)
+        status("player " .. info.id .. " stands at entry " .. entry)
+      end
+    end
+  end
   if not st.siege then
     return
   end
-  for _, info in ipairs(humans) do
-    local list = st.entries["entries" .. info.team]
-    if list and info.agent and info.agent >= 0 and placed[info.id] ~= info.agent
-      and cf("agent_is_alive", info.agent) and pcall(game.entry_point_get_position, 13, list[1]) then
-      placed[info.id] = info.agent
-      pcall(game.agent_set_position, info.agent, 13)
-      status("player " .. info.id .. " stands at entry " .. list[1])
-    end
+  local fine, err = xpcall(function() tower_tick(st, humans) end, debug and debug.traceback or tostring)
+  if not fine then                            -- the battle goes on without it
+    tower.state = "none"
+    status("siege tower: " .. tostring(err))
   end
   siege_since = siege_since or tick_n
   if tick_n - siege_since == SIEGE_CHARGE_TICKS then
@@ -1016,6 +1285,9 @@ local function dedicated_tick()
     end
   end
   bring_helpers(st)
+  if not result_written and between_rounds(st, humans) then
+    return
+  end
   -- Per side: how many players it should have, and how many are here.
   local want_n, here_n = { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }
   for slot, h in pairs(st.humans) do
@@ -1336,6 +1608,17 @@ local function native_cmd_poll()
         out[#out + 1] = string.format("team%d alive=%d down=%d [%s]", team, by[team].alive, by[team].down, table.concat(parts, " "))
       end
       return table.concat(out, " | ") .. " wounded_op=" .. tostring(game.agent_is_wounded ~= nil)
+    elseif cmd == "prop" then
+      -- prop|<scene prop kind>|<number>: where this client shows it (cm)
+      local prop = lhs("scene_prop_get_instance", tonumber(a), tonumber(b) or 0)
+      if not prop then
+        return "no such prop"
+      end
+      pcall(game.set_fixed_point_multiplier, 100)
+      pcall(game.prop_instance_get_position, 50, prop)
+      pcall(game.prop_instance_get_starting_position, 51, prop)
+      return string.format("prop x=%d y=%d from_start=%d", lhs("position_get_x", 50) or 0, lhs("position_get_y", 50) or 0,
+        lhs("get_distance_between_positions", 50, 51) or -1)
     elseif cmd == "retreat" then
       -- the escape menu's Quit
       _G.wor_battle_quit()

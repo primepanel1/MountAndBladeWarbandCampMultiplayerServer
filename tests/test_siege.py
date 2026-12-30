@@ -318,3 +318,13 @@ def test_scene_names():
         "town_1_walls", "town_22_walls", "castle_1_exterior", "castle_48_exterior"]
     assert [siege.scene(c) for c in siege.NO_LADDERS] == [
         "town_9_walls", "castle_10_exterior", "castle_11_exterior", "castle_35_exterior", "castle_36_exterior"]
+
+
+def test_a_garrison_outlives_a_crash(server):
+    """Saved when it changes, not at the next regular save (30 s)."""
+    host, _players = start(server, 0)
+    controller.SIEGES.owners[CASTLE] = [0, SWADIA, CASTLE, -1]
+    server.hub.state_saved_at = time.time() + 1000
+    for garrison in ("20:12:0", "20:9:0"):
+        host.table("NC", host.epoch, rows(faction=LANDS, garrison=garrison))
+        wait_for(lambda: garrison in str(server.db.load_world().get("table_NC", "")), what="the saved garrison")

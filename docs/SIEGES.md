@@ -25,7 +25,9 @@
 - Nobody rides: soldiers with horses come on foot.
 - Bots climb ladders by themselves. A few places have none (castles 10, 11, 35 and 36 and town 9 in
   `siege.NO_LADDERS`). There the attackers begin inside, as if the gate were broken.
-- There are no moving siege towers. Every place that has one has ladders or begins inside.
+- **Siege tower**: 30 castles and towns have one (`siege.TOWERS`). It begins far from the wall with its bridge up. Six
+  soldiers push it, and players who stay close to it help: more men make it faster (ten count at most), and it stops
+  when nobody pushes. At the wall the bridge comes down. Places without ladders have no moving tower.
 
 ## Land
 

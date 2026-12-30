@@ -86,6 +86,19 @@ BREACH = """entries0=15
 entries1=11,10
 """
 
+# A tournament (fight["tournament"]): the arena's own places, arms and colours.
+# The players are the red team; whoever fights beside or against them takes the
+# next set of arms in turn. Nobody is killed by these. Item numbers of Litdum.
+SWORD, GREAT_SWORD, DAGGER, AXE, BOW, ARROWS, BOOTS = 17, 18, 19, 20, 28, 34, 40
+ARENA = "".join("%s_head=%d\n%s_body=%d\n%s_gloves=-1\n%s_foot=%d\n%s_item0=%d\n%s_item1=%d\n%s_item2=%d\n%s_horse=-1\n" % (
+    t, helm, t, armor, t, t, BOOTS, t, SWORD, t, shield, t, GREAT_SWORD, t)
+    for t, helm, armor, shield in (("a", 73, 54, 49), ("b", 74, 55, 50))) + "".join(
+    "fighter=%d,%s\n" % (team, ",".join(map(str, kit)))
+    for team, shield in ((0, 49), (1, 50))
+    for kit in ((SWORD, shield), (GREAT_SWORD,), (AXE, shield), (BOW, ARROWS, DAGGER)))
+# Four groups of eight places: the second or the third is far from the first.
+FAR_THIRD = (10, 18, 19, 21, 22)
+
 DEFAULT_A = [(55, 10), (50, 20), (48, 30)]
 DEFAULT_B = [(69, 10), (67, 20), (61, 30)]
 
@@ -294,10 +307,18 @@ def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
         text += "human=%s,%d,%s\n" % (slot, team, PROFILE_NAMES[int(slot)])
     for row in battle.army_rows(fight):
         text += "army=%d,%d,%d,%d\n" % row
-    if fight.get("scene"):
+    if fight.get("tournament"):
+        far = 16 if fight["tournament"]["town"] in FAR_THIRD else 8
+        text += ARENA + "entries0=%s\nentries1=%s\n" % tuple(
+            ",".join(str(first + i) for i in range(8)) for first in (0, far))
+        for n, rows in enumerate(fight["tournament"]["rounds"], 1):
+            text += "".join("round=%d,%d,%d,%d\n" % (n, *row) for row in rows)
+    elif fight.get("scene"):
         text += SIEGE
         if fight.get("breach"):
             text += BREACH
+        elif fight.get("tower"):
+            text += "belfry=%d\n" % fight["tower"]
     battle_cache_dir()
     dst = battle_server.CAMPAIGN_STATE
     dst.write_text(text, encoding="utf-8")

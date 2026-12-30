@@ -56,7 +56,10 @@ may hold the captured one, and the beaten party must disappear from both maps.
 theirs, with its garrison, after the server, the world host and the owner's game were started again.
 
 `--kingdom` (about 25 minutes, works without a Steam login) takes a castle with "send troops", founds a kingdom with both
-players and tries war, peace, the treasury and a fief. All of it must survive a restart.
+players and tries war, peace, the treasury and a fief. All of it must survive a restart. Then a lord of the game joins and
+leaves it.
+
+`--tournament` (about 6 minutes) sends two players into one tournament on the battle server, through its three rounds.
 
 `--service` (about 5 minutes, no Steam login) lets player B join a kingdom of the game and starts his game again.
 

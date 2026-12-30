@@ -4603,6 +4603,9 @@ local HATED, DAY, DUE_MS = -40, 24, 30000
 local COLORS = { { "Red", 0xCC3333 }, { "Blue", 0x3366DD }, { "Green", 0x339944 }, { "Gold", 0xDDAA22 },
   { "Purple", 0x8844BB }, { "Orange", 0xEE7722 }, { "White", 0xEEEEEE }, { "Black", 0x555555 } }
 local FRIENDS = { 34, 36, 37 }               -- other players' parties and their land
+local KNIGHT_LO, KNIGHT_HI = 261, 380        -- the lords who can be won over
+local LORD_RANGE = 15000
+kg.lords = {}                                -- lord who changed sides -> his faction
 kg.version, kg.all, kg.of, kg.invited, kg.due, kg.at, kg.due_at = 0, {}, {}, {}, 0, 0, 0
 kg.page, kg.rows, kg.named = "main", {}, {}
 
@@ -4652,13 +4655,15 @@ local function pairs_of(text)
 end
 
 link_on("KGT", function(data)
-  local version, _hour, all, invited, due = tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([%d,]*)|(%d+)$")
+  local version, _hour, all, invited, due, lords =
+    tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([%d,]*)|(%d+)|?([%d%.,]*)$")
   version = tonumber(version or "")
   if not version or version < kg.version then
     return
   end
   local before = kg.mine()
   kg.version, kg.all, kg.of, kg.invited, kg.due = version, {}, {}, {}, tonumber(due)
+  kg.lords = pairs_of(lords)
   for row in all:gmatch("[^;]+") do
     local k, color, king, members, treasury, tax, wars, truces, offers, heir, name =
       row:match("^(%d+):(%d+):(%d+):([%d,]+):(%d+):(%d+):([%d%.,]*):([%d%.,]*):([%d%.,]*):(%-?%d+):(.+)$")
@@ -4688,10 +4693,54 @@ link_on("KGT", function(data)
   kg.at, sg.at = -1e9, -1e9
 end)
 
+-- ---- lords of the game who serve a kingdom ----
+local function lord_name(t)
+  pcall(game.str_store_troop_name, 1, t)
+  return tostring(game.sreg[1] or ("lord " .. t))
+end
+
+link_on("KLORD", function(data)
+  local what, t, name = tostring(data or ""):match("^(%a+)|(%d+)|(.+)$")
+  local text = ({ yes = "%s now serves %s.", no = "%s does not want to serve %s.",
+    left = "The treasury is empty: %s has left %s.", sent = "%s has been sent away from %s." })[what]
+  if text then
+    pcall(game.display_message, "[WoR] " .. text:format(lord_name(tonumber(t)), name), what == "yes" and 0xFF66FFCC or 0xFFFFFFAA)
+  end
+end)
+
+-- The world host: he changes sides, without the land he had from his king.
+local TOWN_LORD, ORIGINAL, CENTERS = 7, 14, { 22, 201 }
+local function move_lord(t, f)
+  for c = CENTERS[1], CENTERS[2] do
+    if lhs("party_get_slot", c, TOWN_LORD) == t and lhs("store_faction_of_party", c) ~= f then
+      pcall(game.party_set_slot, c, TOWN_LORD, -1)
+    end
+  end
+  nc.call("change_troop_faction", t, f)
+  status("lord " .. t .. " now belongs to faction " .. f)
+end
+
+function kg.host_lords()
+  for t = KNIGHT_LO, KNIGHT_HI do
+    local now, want = lhs("store_troop_faction", t) or -1, kg.lords[t]
+    if not want and now >= FIRST and now < FIRST + MOST and kg.version > 0 then
+      want = lhs("troop_get_slot", t, ORIGINAL)          -- nobody pays him any more
+    end
+    if want and want > 0 and now > 0 and now ~= want then
+      move_lord(t, want)
+    end
+  end
+end
+
 -- ---- the map ----
 function kg.show()
   for k = 0, MOST - 1 do
     local v, f = kg.all[k], FIRST + k
+    for _, s in ipairs({ 8, 11 }) do         -- marshal and leader: 0 would be this game's own player
+      if lhs("faction_get_slot", f, s) ~= -1 then
+        pcall(game.faction_set_slot, f, s, -1)
+      end
+    end
     if v then
       local mark = v.name .. v.color
       if kg.named[k] ~= mark then
@@ -4799,6 +4848,7 @@ function kg.map_tick()
     kg.at = t
     if npc.mine then
       kg.host_tick()
+      kg.host_lords()
     end
     kg.show()
   end
@@ -4892,12 +4942,45 @@ function page.main()
       row("Give land to a member.", "land")
       row("The members.", "members")
     end
+    row("Lords.", "lords")
     row("Set the tax.", "tax")
     row("Take gold out of the treasury.", "take")
   end
   row("Pay gold into the treasury.", "pay")
   row("Leave the kingdom.", "leave")
   return text
+end
+
+function page.lords()
+  local own = kg.of[me()] + FIRST
+  local n, near = 0, {}
+  for t, f in pairs(kg.lords) do
+    if f == own then
+      n = n + 1
+      row("Send " .. lord_name(t) .. " away.", send("unlord", t))
+    end
+  end
+  pcall(game.set_fixed_point_multiplier, 1000)
+  for t = KNIGHT_LO, KNIGHT_HI do
+    local p, f = npc_party(t), lhs("store_troop_faction", t) or -1
+    if p and f >= KING_LO and f <= KING_HI and not kg.lords[t] then
+      pcall(game.party_get_position, 6, 0)
+      pcall(game.party_get_position, 7, p)
+      local d = lhs("get_distance_between_positions", 6, 7) or 1e9
+      if d <= LORD_RANGE then
+        near[#near + 1] = { d, t, f }
+      end
+    end
+  end
+  table.sort(near, function(a, b) return a[1] < b[1] end)
+  for _, l in ipairs(near) do
+    row("Ask " .. lord_name(l[2]) .. " of " .. faction_name(l[3]) .. ".", send("lord", l[2]))
+  end
+  return "Lords who serve you ride with their own men, fight your wars and help on your walls. " .. (n == 0 and "You have none."
+    or "You have " .. n .. ".")
+    .. "^^A lord wants 2000 denars from your treasury when he joins and 300 every week. Is it empty, he goes back."
+    .. " He says yes more easily when your kingdom has much land and he has none. You can have two for each castle or town."
+    .. (#near == 0 and "^^No lord of another kingdom is close by." or "")
 end
 
 function page.color()
@@ -5081,6 +5164,15 @@ function kg.command(a, b)
     end
     link_send_event("KING", b)
     return "sent " .. b
+  elseif a == "lords" then
+    local out = {}
+    for t, f in pairs(kg.lords) do
+      local p = npc_party(t)
+      out[#out + 1] = string.format("%d want=%d is=%s party=%s of=%s size=%s kind=%s", t, f, tostring(lhs("store_troop_faction", t)),
+        tostring(p), tostring(p and lhs("store_faction_of_party", p)), tostring(p and lhs("party_get_num_companions", p)),
+        tostring(lhs("troop_get_slot", t, 2)))
+    end
+    return #out > 0 and table.concat(out, "\n") or "none"
   elseif a == "pick" then
     _G.wor_king_pick(tonumber(b))
     a = "menu"
@@ -5292,6 +5384,49 @@ link_on("TAV", function(data)
   nt.news = true
 end)
 
+-- A tournament together with others: who enters it waits for them in the town
+-- (arena.py), then all fight in the arena of a battle server.
+local function town_name(c)
+  pcall(game.str_store_party_name, 1, c)
+  return tostring(game.sreg[1] or "")
+end
+
+local function arena_say(text, color)
+  pcall(game.display_message, "[WoR] " .. text, color or 0xFF66FFCC)
+  status("arena: " .. text)
+end
+
+link_on("ARENA", function(data)
+  local what, town, rest = tostring(data or ""):match("^(%a+)|(%d+)|?(.*)$")
+  town = tonumber(town or "")
+  if not town then
+    return
+  end
+  if what == "open" then
+    local name, sec = rest:match("^(.*)|(%d+)$")
+    arena_say(tostring(name) .. " enters the tournament of " .. town_name(town) .. ". Be there within " .. tostring(sec)
+      .. " seconds to fight on the same side.")
+  elseif what == "in" then
+    local names, sec = rest:match("^(.*)|(%d+)$")
+    arena_say("Fighting together here: " .. tostring(names) .. ". It begins in " .. tostring(sec)
+      .. " seconds, or when all in town have come.")
+  elseif what == "alone" then
+    arena_say("Nobody else came. You can still join the tournament alone.", 0xFFFFFFAA)
+  elseif what == "over" then
+    local won, rounds = rest:match("^(%d)|(%d+)$")
+    if won ~= "1" then
+      arena_say("You are out of the tournament of " .. town_name(town) .. ". Rounds won: " .. tostring(rounds) .. ".", 0xFFFFAAAA)
+      return
+    end
+    -- the prize of the game's own menu town_tournament_won
+    nc.call("change_troop_renown", 0, 20)
+    nc.call("change_player_relation_with_center", town, 1)
+    pcall(game.add_xp_to_troop, 250, 0)
+    pcall(game.troop_add_gold, 0, 200)
+    arena_say("You have won the tournament of " .. town_name(town) .. "! Your prize: 200 denars, and the crowd knows your name.")
+  end
+end)
+
 link_on("HIRED", function(data)
   local town, troop, n = tostring(data or ""):match("^(%d+),(%d+),(%d+)$")
   local a = nt.asked
@@ -5335,6 +5470,15 @@ function nt.tick()
     else
       nt.news = true
       pcall(game.display_message, "[WoR] No connection to the server: they stay here.", 0xFFFF6666)
+    end
+  end
+  town = gv("g_rp_arena_town", 0)
+  if town > 0 then
+    sv("g_rp_arena_town", 0)
+    if link.up then
+      link_send_event("ARENA", "enter|" .. town)
+    else
+      arena_say("No connection to the server.", 0xFFFF6666)
     end
   end
   town = gv("g_rp_tournament_town", 0)
@@ -6702,6 +6846,8 @@ local function native_cmd_poll()
         sv("g_rp_hire_town", tonumber(a))
       elseif b == "tour" then
         sv("g_rp_tournament_town", tonumber(a))
+      elseif b == "arena" then
+        sv("g_rp_arena_town", tonumber(a))
       end
       local own = {}
       for t, s in pairs(n.owner) do
