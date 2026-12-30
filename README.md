@@ -112,6 +112,15 @@ trust.
 - **Taverns** are the same for everybody. Mercenaries hired by one player are gone for the others, and a companion can
   only be with one player at a time.
 - **Tournaments** take place in the same towns for everybody. Each player fights his own, once per tournament.
+- **Sieges**: ride to a castle or a town and lay siege to it (six soldiers at least). The ladders take two game days;
+  stay close to the walls meanwhile. Allies can join the camp, everybody else can go in and defend. Then whoever is in the
+  camp orders the assault: fought by all of them on the battle server, or by the soldiers alone. Lords of that kingdom
+  come to help, and an army larger than the camp breaks the siege after a day and a half. The place goes to the player who
+  began the siege. More about it in [docs/SIEGES.md](docs/SIEGES.md).
+- **Own castles and towns**: the owner leaves soldiers in the garrison and gets the taxes. An empty castle is soon taken
+  by somebody else.
+- **Kingdoms**: players with a castle can found a kingdom (camp menu, "Your kingdom"), with members, wars, peace and a
+  shared treasury. See [docs/KINGDOMS.md](docs/KINGDOMS.md).
 - **Quests** belong to the player who took them and are saved with his character. A few that would need a war or a throne
   of one's own are not offered: see [docs/QUESTS.md](docs/QUESTS.md).
 

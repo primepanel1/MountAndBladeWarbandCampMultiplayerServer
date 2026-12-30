@@ -39,7 +39,7 @@ function game.player_set_team_no(p, t) W.players[p].team = t end
 function game.player_set_troop_id(p, t) W.players[p].troop = t end
 function game.kick_player(p) W.kicked[#W.kicked + 1] = p; W.players[p] = nil end
 function game.add_visitors_to_current_scene(entry, troop, n, team, group)
-  for _ = 1, n do put(nil, troop, team, group) end
+  for _ = 1, n do agent(put(nil, troop, team, group)).entry = entry end
 end
 function game.agent_set_group(a, g) agent(a).group = g end
 function game.agent_is_active(a) return yes(agent(a)) end
@@ -57,12 +57,14 @@ return W
 
 
 class Field:
-    def __init__(self, folder, monkeypatch, sides, npc=(), armies=None):
+    def __init__(self, folder, monkeypatch, sides, npc=(), armies=None, scene=None):
         monkeypatch.chdir(folder)
         jb = load_module("lit_join_battle", LIT / "join_battle.py")
         monkeypatch.setattr(jb, "LIT", folder)
         monkeypatch.setattr(jb, "BATTLE_CACHE", folder)
-        fight = jb.battle.new("accepted", 1, *sides, {"kind": "Q", "id": "1", "stacks": list(npc)} if npc else None)
+        fight = jb.battle.new("accepted", 1, *sides, {"kind": "Q", "id": "1", "stacks": list(npc)} if npc or scene else None)
+        if scene:
+            fight["scene"] = scene
         fight["armies"] = armies
         jb.write_battle_file(fight, 3, "random_multi_plain_medium")
         self.jb, self.folder = jb, folder
@@ -250,3 +252,52 @@ def test_a_helper_who_never_arrives_is_not_in_the_result(tmp_path, monkeypatch):
     f.hit("killed", 6, team=1)
     f.tick(14)
     assert sorted(f.result["armies"]) == [-1, 0]
+
+
+@pytest.fixture
+def siege(tmp_path, monkeypatch):
+    """One player with 100 soldiers against a garrison of 60."""
+    f = Field(tmp_path, monkeypatch, ([0], []), [(21, 60)], {"0": [[11, 100]]}, scene="castle_2_exterior")
+    f.join(1, "PlayerA")
+    f.tick(1)
+    f.spawn_player(1)
+    f.tick(60)
+    return f
+
+
+def test_a_siege_is_fought_at_the_walls(siege):
+    assert "siege=1" in (siege.folder / "campaign_state.txt").read_text()
+    assert {a.entry for a in siege.bots(team=0)} == {4}
+    assert {a.entry for a in siege.bots(team=1)} <= {11, 15, 10, 40, 41, 42, 43}
+
+
+def test_the_rest_comes_as_others_fall(siege):
+    assert (len(siege.bots(team=0)), len(siege.bots(team=1))) == (70, 50)
+    siege.hit("killed", 20, team=1)
+    siege.tick(10)
+    assert len(siege.bots(team=1, st="alive")) == 40         # ten more, and that was all
+    assert len(siege.bots(team=1)) == 60
+    siege.hit("killed", 70, team=0)                          # the first wave is down
+    siege.tick(12)
+    assert siege.result is None
+    assert len(siege.bots(team=0, st="alive")) == 30
+
+
+def test_the_waves_count_in_the_result(siege):
+    siege.hit("killed", 50, team=1)
+    siege.tick(20)
+    siege.hit("wounded", 10, team=1)
+    siege.tick(12)
+    assert siege.result["winner"] == "A"
+    assert siege.result["armies"] == {0: {11: [100, 0, 0]}, -1: {21: [10, 50, 10]}}
+
+
+def test_a_defending_player_alone_in_the_castle(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0], [1]), [], {"0": [[11, 9]], "1": [[12, 7]]}, scene="castle_2_exterior")
+    f.join(1, "PlayerA")
+    f.join(2, "PlayerB")
+    f.tick(1)
+    f.spawn_player(1)
+    f.spawn_player(2)
+    f.tick(6)
+    assert (len(f.bots(team=0)), len(f.bots(team=1))) == (9, 7)

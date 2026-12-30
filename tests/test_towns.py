@@ -129,7 +129,7 @@ def test_a_tournament_once_for_each_player(server):
     table(host, days=9)
     known(server, 100)
     a.event("TOUR", "22")
-    wait_for(lambda: news(a) and news(a)[2] == "22", what="A has played")
+    wait_for(lambda: news(a) and news(a)[2] == "22" and news(b), what="A has played")
     assert news(b)[2] == ""
     table(host, days=8)
     wait_for(lambda: server.hub.npc_tables["NT"]["table"].startswith(TOWN % (100, 6, 8)), what="a day later")

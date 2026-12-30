@@ -278,7 +278,10 @@ class LinkHub:
         self.on_event("PVR", self._pve_result)
         self.on_event("PVS", self._pve_stacks)
         self.on_event("PLX", self._lord_released)
+        self.on_pve_result = None       # (slot, his request, result fields) of "send troops"
         self.pve_battle_starter = None  # controller.start_pve_battle
+        # kind -> why this player cannot attack that one (or send his troops) now, or "" (siege.py)
+        self.pve_rules: Dict[str, Callable[[int, int, bool], str]] = {}
 
     # ---- persistence ----
     def _load_state(self) -> None:
@@ -585,6 +588,10 @@ class LinkHub:
             self._fixed_at[slot] = time.time()
             self.send_event(slot, "PFIX", old)
 
+    def put_back_state(self, slot: int) -> None:
+        """His game shows something that is not so: back to what is stored."""
+        self._fix(slot, self.player_state.get(slot, ""))
+
     def put_back(self, slot: int, now: bool = False) -> None:
         """Give the game its state after a trade. Not again while the last one
         is on its way or being taken over."""
@@ -619,10 +626,11 @@ class LinkHub:
     # ---- PvE against world parties ----
     def _pve_request(self, slot: int, kind: str, data: str) -> None:
         """Player: "mode|kind|id" (mode 2 = send troops, kind L lord tid / Q
-        party network id). Sent on to the world host with the player's army
-        as the server last stored it (PSAVE), not as the request claims."""
+        party network id / C a besieged center). Sent on to the world host with
+        the player's army as the server last stored it (PSAVE), not as the
+        request claims."""
         parts = data.split("|")
-        if slot not in PLAYER_SLOTS or not re.fullmatch(r"[12]\|[LQ]\|\d{1,9}", "|".join(parts[:3]), re.ASCII):
+        if slot not in PLAYER_SLOTS or not re.fullmatch(r"[12]\|[LQC]\|\d{1,9}", "|".join(parts[:3]), re.ASCII):
             return
         with self._lock:
             saved = self.player_state.get(slot, "")
@@ -635,6 +643,11 @@ class LinkHub:
             return
         if not self._slot_live(HOST_SLOT):
             self.send_event(slot, "PVR", "%s|%d|X|||0|0|0|no world server" % (req, slot))
+            return
+        rule = self.pve_rules.get(parts[1])
+        why = rule(slot, int(parts[2]), parts[0] == "2") if rule else ("not possible" if parts[1] == "C" else "")
+        if why:
+            self.send_event(slot, "PVR", "%s|%d|X|||0|0|0|%s" % (req, slot, why))
             return
         with self._lock:
             self.pve_pending[req] = {"slot": slot, "at": time.time(), "what": data}
@@ -676,6 +689,8 @@ class LinkHub:
             self.log_err("PVE result for an unknown request: %s" % data[:120])
             return
         self.send_event(int(req["slot"]), "PVR", data)
+        if self.on_pve_result is not None:
+            self.on_pve_result(int(req["slot"]), str(req["what"]), parts)
 
     # ---- connections ----
     def attach(self, slot: int, conn: "LinkConn") -> None:

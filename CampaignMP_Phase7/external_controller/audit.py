@@ -106,6 +106,7 @@ class Audit:
         self._growth: Dict[int, List[Tuple[float, Dict[str, int]]]] = {}
         self._told: Dict[Tuple[int, str], float] = {}
         self._losses: Dict[int, Tuple[float, int, int]] = {}
+        self._allowed: Dict[int, int] = {}       # soldiers a player took out of his garrison
 
     def _owned(self, text: str) -> Dict[str, int]:
         parts = text.split("|")
@@ -128,9 +129,14 @@ class Audit:
         return out
 
     def expect_losses(self, slot: int, before: int, dead: int) -> None:
-        """A battle on the server killed this many of the player's soldiers."""
+        """This many of the player's soldiers died in a battle on the server,
+        or went into a garrison."""
         if dead > 0:
             self._losses[slot] = (time.time(), before, dead)
+
+    def allow_soldiers(self, slot: int, n: int) -> None:
+        """The next saves may show this many more: they come from his garrison."""
+        self._allowed[slot] = self._allowed.get(slot, 0) + n
 
     def check(self, slot: int, old: str, new: str) -> Tuple[str, str]:
         """(verdict, reason) for a new state of this player."""
@@ -138,6 +144,10 @@ class Audit:
         if bad:
             return REJECT, bad
         grown = self._grown(old if old and not problem(old) else "", new)
+        known = min(self._allowed.get(slot, 0), max(grown["soldiers"], 0))
+        if known:
+            grown["soldiers"] -= known
+            self._allowed[slot] -= known
         over = ["%d %s at once" % (grown[k], UNIT[k]) for k, limit in STEP.items() if grown[k] > limit]
         if over:
             return (REJECT if self.mode == "block" else FLAG), ", ".join(over)
@@ -156,5 +166,5 @@ class Audit:
         if loss and now - loss[0] >= LOSS_WAIT_SEC:
             del self._losses[slot]
             if loss[2] >= 5 and soldiers(new) >= loss[1]:
-                found.append("%d soldiers died in battle but the army is not smaller" % loss[2])
+                found.append("%d soldiers died in battle or joined a garrison but the army is not smaller" % loss[2])
         return (FLAG, ", ".join(found)) if found else (OK, "")

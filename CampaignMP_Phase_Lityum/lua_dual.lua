@@ -1591,6 +1591,9 @@ function nc.apply_one(c, fac, lord, pros, vst, stacks)
   end
   nc.applied = nc.applied + 1
   local what = {}
+  if fac >= 37 and fac <= 41 then      -- players' lands: only the owner's game calls it his
+    lord = _G.wor_siege.lord(c)
+  end
   if fac >= 0 and (lhs("store_faction_of_party", c) or -1) ~= fac then
     if not nc.call("give_center_to_faction", c, fac) then
       pcall(game.party_set_faction, c, fac)
@@ -1615,7 +1618,7 @@ function nc.apply_one(c, fac, lord, pros, vst, stacks)
     end
     what[#what + 1] = "village state " .. vst
   end
-  if stacks ~= "" and stacks_key(stacks) ~= stacks_key(lord_stacks_str(c)) then
+  if stacks ~= "" and _G.wor_siege.takes(c, stacks) and stacks_key(stacks) ~= stacks_key(lord_stacks_str(c)) then
     nc.changes = nc.changes + lord_apply_stacks(c, stacks)
   end
   if #what > 0 then
@@ -3208,7 +3211,9 @@ function pve.tick()
   local kind, id
   if p > 0 and cf("party_is_active", p) then
     local lead = lhs("party_stack_get_troop_id", p, 0) or -1
-    if lead > 0 and pve.is_lord(lead) and npc_party(lead) == p then
+    if _G.wor_siege.walled(p) then
+      kind, id = "C", p
+    elseif lead > 0 and pve.is_lord(lead) and npc_party(lead) == p then
       kind, id = "L", lead
     elseif nq.nid_of[p] then
       kind, id = "Q", nq.nid_of[p]
@@ -3301,7 +3306,7 @@ link_on("PVQ", function(data)
     return
   end
   id = tonumber(id)
-  local p = kind == "L" and npc_party(id) or nq.pid_of[id]
+  local p = kind == "L" and npc_party(id) or (kind == "C" and id or nq.pid_of[id])
   if not p or not cf("party_is_active", p) then
     reply("X", nil, nil, false, "the party is gone")
     return
@@ -3309,7 +3314,7 @@ link_on("PVQ", function(data)
   if mode == "1" then
     -- Attack: the fight runs on the battle server; it needs the real army.
     local parts = {}
-    for _, s in ipairs(lord_stack_list(p)) do
+    for _, s in ipairs(kind == "C" and _G.wor_siege.stacks(p) or lord_stack_list(p)) do
       if s[2] - s[3] > 0 then
         parts[#parts + 1] = s[1] .. ":" .. (s[2] - s[3])
       end
@@ -3324,7 +3329,8 @@ link_on("PVQ", function(data)
   end
   local pl = pve.parse(stacks)
   local en = {}
-  for _, s in ipairs(lord_stack_list(p)) do
+  local walls = kind == "C" and 1.5 or 1          -- behind walls each counts for more
+  for _, s in ipairs(kind == "C" and _G.wor_siege.stacks(p) or lord_stack_list(p)) do
     if s[2] - s[3] > 0 then
       en[#en + 1] = { tid = s[1], n = s[2] - s[3], lvl = lhs("store_character_level", s[1]) or 1, k = 0, w = 0 }
     end
@@ -3333,6 +3339,7 @@ link_on("PVQ", function(data)
   while rounds < pve.ROUNDS do
     local na, pa = pve.alive(pl)
     local ne, pe = pve.alive(en)
+    pe = pe * walls
     if na == 0 or ne == 0 then
       break
     end
@@ -3353,15 +3360,22 @@ link_on("PVQ", function(data)
   for _, s in ipairs(en) do
     -- The winner takes the enemy's wounded as prisoners: they leave the party.
     local gone = s.k + ((winner == "P") and s.w or 0)
-    if gone > 0 then
-      pcall(game.party_remove_members, p, s.tid, gone)
-    end
-    if s.w > 0 and winner ~= "P" then
-      pcall(game.party_wound_members, p, s.tid, s.w)
+    if kind == "C" then
+      _G.wor_siege.lose(p, s.tid, gone)
+      _G.wor_siege.lose(p, s.tid, winner ~= "P" and s.w or 0, true)
+    else
+      if gone > 0 then
+        pcall(game.party_remove_members, p, s.tid, gone)
+      end
+      if s.w > 0 and winner ~= "P" then
+        pcall(game.party_wound_members, p, s.tid, s.w)
+      end
     end
   end
   local defeated = winner == "P" and ne == 0
-  if defeated then
+  if defeated and kind == "C" then
+    pve.capt_note = _G.wor_siege.take(p, tonumber(slot))
+  elseif defeated then
     -- Routed: the party leaves the map (a lord's own AI raises a new one).
     pcall(game.remove_party, p)
     if kind == "L" then
@@ -3430,7 +3444,7 @@ end
 -- Player beaten on the battle server (12.12.2026): Native's own defeat, then
 -- captivity in the wilderness with the winning party (menus total_defeat 47
 -- -> captivity_start_wilderness 153; the ids follow module_game_menus).
-local MNU_TOTAL_DEFEAT, MNU_CAPTIVITY_WILDERNESS, P_TEMP_PARTY_2 = 47, 153, 3
+local MNU_TOTAL_DEFEAT, MNU_CAPTIVITY_WILDERNESS, MNU_CAPTIVITY_CASTLE, P_TEMP_PARTY_2 = 47, 153, 157, 3
 function pve.captured()
   local enemy = pve.target
   if not enemy or not cf("party_is_active", enemy) then
@@ -3441,7 +3455,7 @@ function pve.captured()
   sv("g_encountered_party", enemy)
   sv("g_ally_party", -1)
   sv("g_player_surrenders", 0)
-  sv("g_next_menu", MNU_CAPTIVITY_WILDERNESS)
+  sv("g_next_menu", _G.wor_siege.walled(enemy) and MNU_CAPTIVITY_CASTLE or MNU_CAPTIVITY_WILDERNESS)
   local ok, err = pcall(game.jump_to_menu, MNU_TOTAL_DEFEAT)
   status("pve: defeated, taken prisoner by party " .. enemy .. " menu ok=" .. tostring(ok) .. " " .. tostring(err or ""))
 end
@@ -3456,6 +3470,10 @@ link_on("PVA", function(data)
     return
   end
   id = tonumber(id)
+  if kind == "C" then
+    _G.wor_siege.assault(id, dead, won, left, wnd, tonumber(pslot) or 0)
+    return
+  end
   local p = kind == "L" and npc_party(id) or nq.pid_of[id]
   if not p or not cf("party_is_active", p) then
     status("pve battle result for " .. kind .. " " .. id .. ": the party is gone")
@@ -3586,7 +3604,7 @@ link_on("PVM", function(data)
   end
   -- A player who only came to help has not named the enemy himself.
   id = tonumber(id)
-  pve.target = kind == "L" and npc_party(id) or nq.pid_of[id]
+  pve.target = kind == "L" and npc_party(id) or (kind == "C" and id or nq.pid_of[id])
   local text = string.format("[WoR] Battle %s. Enemy killed: %s%s.", won == "1" and "won" or (won == "0" and "lost" or "undecided"),
     total, (won == "1" and left == "0") and ", the enemy was routed" or "")
   if won == "1" then
@@ -3770,6 +3788,8 @@ function game.OnWorldTrigger(date)
       host.err_logged = true
       status("world host ERROR " .. tostring(err))
     end
+    _G.wor_siege.run()
+    _G.wor_king.run()
     return -- no battles, casualties or stack dumps: the host has no player
   end
   local pv_ok, pv_err = pcall(pve.tick)
@@ -3779,6 +3799,8 @@ function game.OnWorldTrigger(date)
     pve.err_logged = true
     status("pve ERROR " .. tostring(pv_err))
   end
+  _G.wor_siege.run()
+  _G.wor_king.run()
   local so_ok, so_err = pcall(_G.wor_social.map_tick)
   if not so_ok and not _G.wor_social.err_logged then
     _G.wor_social.err_logged = true
@@ -4050,6 +4072,1036 @@ link_on("PANEL", function(data)
     status("PANEL from server ok=" .. tostring(ok) .. " " .. tostring(r))
   end
 end)
+
+-- ---- Sieges the players lead, and the land they own (server: siege.py) ----
+-- "SGT" names every siege and every owned place. The world host makes its own
+-- kingdoms notice (they hurry to the place, the food runs out), hands the
+-- garrison to the battle server and gives a taken place to the players' lands
+-- (fac_rp_lands); every game shows whose it is.
+_G.wor_siege = {};
+(function()
+local sg = _G.wor_siege
+local LANDS, KING_LO, KING_HI = 37, 15, 20
+local C_LO, C_HI, V_HI = 22, 91, 201
+local S_LORD, S_BY, S_HOUR, S_BOUND = 7, 54, 64, 120
+local S_OWNER, S_SIEGE, S_READY, S_WHOSE = 1016, 1017, 1018, 1019     -- header_rp_slots.py
+local S_ALLY, ALLIED = 1012, 3
+local PLAYERS = 0            -- on the world host its own party stands for the besieging players
+local UNDER_SIEGE, RELIEF_NEAR = 5, 4.0
+local HATED = -40
+local HOLD_MS = 15000
+sg.version, sg.prepare, sg.sieges, sg.owners, sg.at, sg.host_at = 0, 8, {}, {}, 0, 0
+sg.ours = {}                                 -- host: centers it marked as besieged by a player
+sg.hold = {}                                 -- owner: garrisons the world has not taken over yet
+sg.ACTIONS = { "start", "join", "defend", "leave" }
+
+local function pslot(p, s)
+  return lhs("party_get_slot", p, s) or 0
+end
+
+local function set(p, s, v)
+  if pslot(p, s) ~= v then
+    pcall(game.party_set_slot, p, s, v)
+  end
+end
+
+local function me()
+  return link.me or gv("g_rp_local_slot", -1)
+end
+
+function sg.walled(c)
+  return c ~= nil and c >= C_LO and c <= C_HI
+end
+
+function sg.place(c)
+  pcall(game.str_store_party_name, 1, c)
+  local name = tostring(game.sreg[1] or "")
+  return name ~= "" and name or ("place " .. c)
+end
+
+local function has(list, slot)
+  for _, s in ipairs(list) do
+    if s == slot then
+      return true
+    end
+  end
+  return false
+end
+
+local function numbers(text)
+  local out = {}
+  for n in tostring(text):gmatch("%d+") do
+    out[#out + 1] = tonumber(n)
+  end
+  return out
+end
+
+local function who(slot)
+  return slot == me() and "You" or oth.name(slot)
+end
+
+function sg.mine(c)
+  return sg.owners[c] ~= nil and sg.owners[c].slot == me()
+end
+
+-- The lord a center has here: the world host keeps players' land as its own
+-- (so that nobody else recruits for it), a player only what is his.
+function sg.lord(c)
+  return (npc.mine or sg.mine(c)) and 0 or -1
+end
+
+link_on("SGT", function(data)
+  local version, prepare, sieges, owners = tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([^|]*)$")
+  version = tonumber(version or "")
+  if not version or version < sg.version then
+    return
+  end
+  local before, known = sg.sieges, sg.version > 0
+  sg.version, sg.prepare, sg.sieges, sg.owners = version, tonumber(prepare), {}, {}
+  for c, ready, x, y, camp, inside in sieges:gmatch("(%d+):(%d+):(%-?%d+):(%-?%d+):([%d,]*):([%d,]*)") do
+    sg.sieges[tonumber(c)] = { ready = tonumber(ready), camp = numbers(camp), inside = numbers(inside) }
+  end
+  for c, slot, was in owners:gmatch("(%d+):(%d+):(%d+)") do
+    sg.owners[tonumber(c)] = { slot = tonumber(slot), was = tonumber(was) }
+  end
+  sg.at, sg.host_at = -1e9, -1e9
+  if npc.mine then
+    return
+  end
+  for c, s in pairs(sg.sieges) do
+    if not before[c] and known and not has(s.camp, me()) then
+      pcall(game.display_message, "[WoR] " .. who(s.camp[1]) .. " is laying siege to " .. sg.place(c) .. ".", 0xFFFFCC66)
+    end
+  end
+end)
+
+-- "taken|center|name|1 it is mine", "lost|center", "siege|center|name", "garrison|center"
+link_on("SGE", function(data)
+  local what, c, name, mine = tostring(data or ""):match("^(%a+)|(%d+)|?([^|]*)|?(%d*)$")
+  c = tonumber(c or "")
+  if not c then
+    return
+  end
+  local text, bad
+  if what == "taken" then
+    text = mine == "1" and (sg.place(c) .. " is yours! Leave soldiers in it, or somebody will take it.")
+      or (name .. " has taken " .. sg.place(c) .. ".")
+  elseif what == "lost" then
+    text, bad = "You have lost " .. sg.place(c) .. ".", true
+  elseif what == "siege" then
+    text, bad = name .. " is laying siege to your " .. sg.place(c) .. "! Ride there to defend it.", true
+  elseif what == "garrison" then
+    text, bad = "The garrison of " .. sg.place(c) .. " could not be changed.", true
+    sg.hold[c] = nil
+  end
+  if text then
+    pcall(game.display_message, "[WoR] " .. text, bad and 0xFFFF6666 or 0xFF66FFCC)
+    status("siege: " .. text)
+  end
+end)
+
+-- Slots for the menus: whose place it is (1 mine, 2 an ally's, 3 another
+-- player's) and its siege (1 a stranger's, 2 an ally's, 3 I besiege it, 4 I
+-- defend it).
+function sg.show()
+  for c = C_LO, V_HI do
+    local o, code, party = sg.owners[c], 0, -1
+    if o then
+      party = oth.party_of(o.slot)
+      code = o.slot == me() and 1 or (party > 0 and pslot(party, S_ALLY) == ALLIED and 2 or 3)
+      if _G.wor_king.is_ours(lhs("store_faction_of_party", c)) then
+        set(c, S_LORD, sg.lord(c))
+        if sg.walled(c) then
+          nc.call("remote_player_land_flag", c, o.slot)
+        end
+      end
+    end
+    set(c, S_OWNER, code)
+    set(c, S_WHOSE, party)
+    if sg.walled(c) then
+      local s, state = sg.sieges[c], 0
+      if s then
+        state = has(s.camp, me()) and 3 or (has(s.inside, me()) and 4 or 1)
+        local lead = oth.party_of(s.camp[1])
+        if state == 1 and lead > 0 and pslot(lead, S_ALLY) == ALLIED then
+          state = 2
+        end
+        set(c, S_READY, s.ready)
+      end
+      if state == 3 and pslot(c, S_SIEGE) ~= 3 then
+        local fac = lhs("store_faction_of_party", c) or -1
+        if fac >= KING_LO and fac <= KING_HI then    -- his kingdom will not forget it
+          nc.call("set_player_relation_with_faction", fac,
+            math.min(HATED, lhs("store_relation", fac, 13) or 0))
+        end
+      end
+      set(c, S_SIEGE, state)
+    end
+  end
+  -- A kingdom wants back what was taken from it.
+  local lost = {}
+  for _, o in pairs(sg.owners) do
+    if not _G.wor_king.of[o.slot] then       -- a kingdom's wars are its own
+      lost[o.was] = true
+    end
+  end
+  for k = KING_LO, KING_HI do
+    local want = lost[k] and HATED or 0
+    if (lhs("store_relation", LANDS, k) or 0) ~= want then
+      pcall(game.set_relation, LANDS, k, want)
+    end
+  end
+end
+
+-- What the camp menu says (module: menu rp_siege_camp).
+_G.wor_siege_text = function(c)
+  c = tonumber(c)
+  local s = sg.sieges[c]
+  if not s then
+    return "The siege is over."
+  end
+  local names, left = {}, s.ready - (lhs("store_current_hours") or 0)
+  for _, p in ipairs(s.camp) do
+    names[#names + 1] = who(p)
+  end
+  local text = has(s.inside, me()) and ("You are among the defenders of " .. sg.place(c) .. ".")
+    or ("You are laying siege to " .. sg.place(c) .. ".")
+  text = text .. (left > 0 and ("^The ladders will be ready in " .. left .. " hours.") or "^The ladders are ready.")
+  text = text .. "^^In the camp: " .. table.concat(names, ", ") .. "."
+  if #s.inside > 0 then
+    names = {}
+    for _, p in ipairs(s.inside) do
+      names[#names + 1] = who(p)
+    end
+    text = text .. "^Behind the walls: " .. table.concat(names, ", ") .. "."
+  end
+  return text .. "^Garrison: about " .. (lhs("party_get_num_companions", c) or 0) .. " soldiers, and the lords who are there."
+    .. "^^Time passes on the map. Stay close to the place."
+end
+
+-- ---- the owner's garrison ----
+local function counts(c)
+  local out = {}
+  for _, s in ipairs(lord_stack_list(c)) do
+    out[s[1]] = (out[s[1]] or 0) + s[2]
+  end
+  return out
+end
+
+-- Called by the module before the screen that moves soldiers opens.
+_G.wor_garrison = function(c)
+  c = tonumber(c)
+  if sg.open then
+    sg.close()
+  end
+  if not sg.mine(c) then
+    return
+  end
+  local state = npc.ready and pstate.read() or nil
+  if state then                              -- the server must know the army as it is now
+    pstate.last = state
+    link_send_event("PSAVE", state)
+  end
+  sg.open = { c = c, had = counts(c), stacks = lord_stacks_str(c) }
+end
+
+-- Back on the map: tell the world what changed. Companions and prisoners are
+-- not kept in a garrison, they come along again.
+function sg.close()
+  local o = sg.open
+  sg.open = nil
+  local back = 0
+  for i = (lhs("party_get_num_companion_stacks", o.c) or 0) - 1, 0, -1 do
+    local t = lhs("party_stack_get_troop_id", o.c, i) or -1
+    if t > 0 and cf("troop_is_hero", t) then
+      pcall(game.party_remove_members, o.c, t, 1)
+      pcall(game.party_add_members, 0, t, 1)
+      back = back + 1
+    end
+  end
+  for i = (lhs("party_get_num_prisoner_stacks", o.c) or 0) - 1, 0, -1 do
+    local t = lhs("party_prisoner_stack_get_troop_id", o.c, i) or -1
+    local n = lhs("party_prisoner_stack_get_size", o.c, i) or 0
+    if t > 0 and n > 0 then
+      pcall(game.party_remove_prisoners, o.c, t, n)
+      pcall(game.party_add_prisoners, 0, t, n)
+      back = back + n
+    end
+  end
+  if back > 0 then
+    pcall(game.display_message, "[WoR] Companions and prisoners cannot stay in a garrison. They ride with you.", 0xFFFFCC66)
+  end
+  local now, moved = counts(o.c), {}
+  for t, n in pairs(now) do
+    if n ~= (o.had[t] or 0) then
+      moved[#moved + 1] = t .. ":" .. (n - (o.had[t] or 0))
+    end
+  end
+  for t, n in pairs(o.had) do
+    if not now[t] then
+      moved[#moved + 1] = t .. ":" .. -n
+    end
+  end
+  if #moved > 0 then
+    table.sort(moved)
+    sg.hold[o.c] = { stacks = o.stacks, till = now_ms() + HOLD_MS }
+    link_send_event("GARR", o.c .. "|" .. table.concat(moved, "/"))
+    status("garrison of " .. o.c .. ": " .. table.concat(moved, "/"))
+  end
+end
+
+-- May the world's garrison of this center be shown? Not while it is still the
+-- one from before the owner changed it.
+function sg.takes(c, stacks)
+  if sg.open and sg.open.c == c then
+    return false
+  end
+  local h = sg.hold[c]
+  if h and now_ms() < h.till and stacks_key(stacks) == stacks_key(h.stacks) then
+    return false
+  end
+  sg.hold[c] = nil
+  return true
+end
+
+-- ---- the world host ----
+-- Who fights for a center: its garrison, the lords in it and those close by.
+function sg.defenders(c)
+  local out, fac = { c }, lhs("store_faction_of_party", c) or -1
+  for _, tid in ipairs(npc.lords) do
+    local p = npc_party(tid)
+    if p and p > 0 and cf("party_is_active", p) and (lhs("store_faction_of_party", p) or -2) == fac then
+      if (lhs("party_get_attached_to", p) or -1) == c then
+        out[#out + 1] = p
+      elseif (lhs("party_get_attached_to", p) or -1) < 0
+        and (lhs("store_distance_to_party_from_party", p, c) or 1e9) <= RELIEF_NEAR then
+        out[#out + 1] = p
+        out.relief = (out.relief or 0) + sg.fit({ p })
+      end
+    end
+  end
+  return out
+end
+
+function sg.fit(parties)
+  local n = 0
+  for _, p in ipairs(parties) do
+    for _, s in ipairs(lord_stack_list(p)) do
+      n = n + s[2] - s[3]
+    end
+  end
+  return n
+end
+
+-- {{troop, number, wounded}, ...} of all who defend it
+function sg.stacks(c)
+  local by, out = {}, {}
+  for _, p in ipairs(sg.defenders(c)) do
+    for _, s in ipairs(lord_stack_list(p)) do
+      if not by[s[1]] then
+        by[s[1]] = { s[1], 0, 0 }
+        out[#out + 1] = by[s[1]]
+      end
+      by[s[1]][2], by[s[1]][3] = by[s[1]][2] + s[2], by[s[1]][3] + s[3]
+    end
+  end
+  return out
+end
+
+-- n soldiers of a troop die (or are wounded), the garrison's first.
+function sg.lose(c, tid, n, wound)
+  for _, p in ipairs(sg.defenders(c)) do
+    for _, s in ipairs(lord_stack_list(p)) do
+      local k = s[1] == tid and math.min(n, s[2] - s[3]) or 0
+      if k > 0 then
+        pcall(wound and game.party_wound_members or game.party_remove_members, p, tid, k)
+        n = n - k
+      end
+    end
+  end
+end
+
+-- The walls are taken: the lords flee or are caught, the place changes hands.
+function sg.take(c, slot)
+  local was = lhs("store_faction_of_party", c) or 0
+  local caught
+  for i, p in ipairs(sg.defenders(c)) do
+    if i > 1 then
+      local tid = lhs("party_stack_get_troop_id", p, 0) or -1
+      pcall(game.party_detach, p)
+      pcall(game.remove_party, p)
+      pcall(game.troop_set_slot, tid, S_TROOP_PARTY, -1)
+      caught = lordcap.decide(tid, slot)
+    end
+  end
+  lord_apply_stacks(c, "-")
+  nc.call("give_center_to_faction", c, LANDS)
+  if (lhs("store_faction_of_party", c) or -1) ~= LANDS then
+    pcall(game.party_set_faction, c, LANDS)
+  end
+  local villages = {}
+  for v = C_HI + 1, V_HI do
+    if pslot(v, S_BOUND) == c then
+      pcall(game.party_set_faction, v, LANDS)
+      set(v, S_LORD, 0)
+      villages[#villages + 1] = v
+    end
+  end
+  set(c, S_LORD, 0)
+  nc.call("lift_siege", c, 0)
+  sg.ours[c] = nil
+  link_send_event("TOOK", table.concat({ c, slot, math.max(was, 0), table.concat(villages, "/") }, "|"))
+  status("center " .. c .. " taken by player " .. slot .. " from faction " .. was)
+  return caught
+end
+
+-- After the battle: "dead tid:n/..", won, soldiers left, wounded
+function sg.assault(c, dead, won, left, wounded, slot)
+  if not sg.walled(c) then
+    return
+  end
+  for tid, n in tostring(dead):gmatch("(%d+):(%d+)") do
+    sg.lose(c, tonumber(tid), tonumber(n))
+  end
+  for tid, n in tostring(wounded):gmatch("(%d+):(%d+)") do
+    sg.lose(c, tonumber(tid), tonumber(n), won ~= "1")
+  end
+  status("assault on " .. c .. ": won " .. tostring(won) .. ", left " .. tostring(left))
+  if won == "1" and tonumber(left) == 0 then
+    sg.take(c, slot)
+  end
+end
+
+link_on("GARR", function(data)
+  local c, moved = tostring(data or ""):match("^(%d+)|(.*)$")
+  c = tonumber(c or "")
+  if not npc.mine or not sg.walled(c) then
+    return
+  end
+  for tid, n in moved:gmatch("(%d+):(%-?%d+)") do
+    tid, n = tonumber(tid), tonumber(n)
+    pcall(n > 0 and game.party_add_members or game.party_remove_members, c, tid, math.abs(n))
+  end
+  status("garrison of " .. c .. " changed by its owner: " .. moved)
+end)
+
+function sg.host_tick()
+  for c = C_LO, C_HI do      -- a lord's siege from before the world was started again
+    if not npc.release_at and pslot(c, nc.S_VILLAGE_STATE) == UNDER_SIEGE and pslot(c, S_BY) < 0 then
+      nc.call("lift_siege", c, 0)
+    end
+  end
+  for c in pairs(sg.ours) do
+    if not sg.sieges[c] then
+      sg.ours[c] = nil
+      nc.call("lift_siege", c, 0)
+    end
+  end
+  for c, s in pairs(sg.sieges) do
+    local by, fac = pslot(c, S_BY), lhs("store_faction_of_party", c) or -1
+    local mark = sg.ours[c]
+    if mark and mark.fac ~= fac then
+      link_send_event("SGX", c .. "|" .. sg.place(c) .. " has fallen to somebody else.")
+      sg.sieges[c] = nil                     -- until the server's next list
+    elseif not mark and by > 0 and cf("party_is_active", by) then
+      link_send_event("SGX", c .. "|A lord's army is already besieging " .. sg.place(c) .. ".")
+      sg.sieges[c] = nil
+    else
+      if not mark then
+        mark = { fac = fac, relief = 0 }
+        sg.ours[c] = mark
+        nc.call("village_set_state", c, UNDER_SIEGE)
+        status("center " .. c .. " is under siege by player " .. s.camp[1])
+      end
+      if by ~= PLAYERS then                  -- also when the kingdoms' own rules lifted it
+        set(c, S_BY, PLAYERS)
+        set(c, S_HOUR, s.ready - sg.prepare)
+      end
+      if pslot(c, nc.S_VILLAGE_STATE) ~= UNDER_SIEGE then
+        nc.call("village_set_state", c, UNDER_SIEGE)
+      end
+      local relief = sg.defenders(c).relief or 0
+      if relief ~= mark.relief then
+        mark.relief = relief
+        link_send_event("SGR", c .. "|" .. relief)
+      end
+    end
+  end
+end
+
+-- Tests: "c faction lord owner siege ready soldiers defenders distance state"
+function sg.command(a, b)
+  if a == "men" then
+    local c, troop, n = tostring(b):match("(%d+),(%d+),(%-?%d+)")
+    c, troop, n = tonumber(c), tonumber(troop), tonumber(n)
+    _G.wor_garrison(c)
+    pcall(n > 0 and game.party_remove_members or game.party_add_members, 0, troop, math.abs(n))
+    pcall(n > 0 and game.party_add_members or game.party_remove_members, c, troop, math.abs(n))
+    return "garrison open " .. tostring(sg.open ~= nil)
+  elseif tonumber(a or "") then
+    sv("g_rp_siege_center", tonumber(b))
+    sv("g_rp_siege_act", tonumber(a))
+    return "siege wish " .. a .. " for " .. b
+  end
+  local out = { "hour " .. tostring(lhs("store_current_hours")) }
+  for c = C_LO, C_HI do
+    out[#out + 1] = string.format("C %d %d %d %d %d %d %d %d %d %d", c, lhs("store_faction_of_party", c) or -1,
+      pslot(c, S_LORD), pslot(c, S_OWNER), pslot(c, S_SIEGE), pslot(c, S_READY), sg.fit({ c }), sg.fit(sg.defenders(c)),
+      lhs("store_distance_to_party_from_party", c, 0) or 0, pslot(c, nc.S_VILLAGE_STATE))
+  end
+  return table.concat(out, "\n")
+end
+
+function sg.run()
+  local ok, err = pcall(sg.map_tick)
+  if not ok and not sg.err_logged then
+    sg.err_logged = true
+    status("siege ERROR " .. tostring(err))
+  end
+end
+
+function sg.map_tick()
+  local t = now_ms()
+  if npc.mine then
+    if t - sg.host_at >= 1000 then
+      sg.host_at = t
+      sg.host_tick()
+      sg.show()
+    end
+    return
+  end
+  if sg.open then
+    sg.close()
+  end
+  local act, c = gv("g_rp_siege_act", 0), gv("g_rp_siege_center", -1)
+  if act > 0 then
+    sv("g_rp_siege_act", 0)
+    if sg.ACTIONS[act] and sg.walled(c) then
+      link_send_event("SIEGE", sg.ACTIONS[act] .. "|" .. c)
+    end
+  end
+  if t - sg.at >= 1000 then
+    sg.at = t
+    sg.show()
+  end
+end
+end)()
+
+-- ---- Kingdoms the players found (server: kingdom.py) ----
+-- "KGT" names them all. Each has a faction here (fac_rp_kingdom_1 ..); the world
+-- host gives the land of the members to it and sets it against its enemies,
+-- the kingdoms' own rules do the rest. The menu (rp_kingdom) shows what
+-- wor_king_text and wor_king_row say.
+_G.wor_king = {};
+(function()
+local kg, sg = _G.wor_king, _G.wor_siege
+local LANDS, FIRST, MOST, ROWS = 37, 38, 4, 10
+local KING_LO, KING_HI, PLAYER = 15, 20, 13
+local HATED, DAY, DUE_MS = -40, 24, 30000
+local COLORS = { { "Red", 0xCC3333 }, { "Blue", 0x3366DD }, { "Green", 0x339944 }, { "Gold", 0xDDAA22 },
+  { "Purple", 0x8844BB }, { "Orange", 0xEE7722 }, { "White", 0xEEEEEE }, { "Black", 0x555555 } }
+local FRIENDS = { 34, 36, 37 }               -- other players' parties and their land
+kg.version, kg.all, kg.of, kg.invited, kg.due, kg.at, kg.due_at = 0, {}, {}, {}, 0, 0, 0
+kg.page, kg.rows, kg.named = "main", {}, {}
+
+local function me()
+  return link.me or gv("g_rp_local_slot", -1)
+end
+
+local function who(slot)
+  return slot == me() and "You" or oth.name(slot)
+end
+
+local function relation(a, b)
+  return lhs("store_relation", a, b) or 0
+end
+
+local function relate(a, b, v)
+  if relation(a, b) ~= v then
+    pcall(game.set_relation, a, b, v)
+  end
+end
+
+local function faction_name(f)
+  pcall(game.str_store_faction_name, 1, f)
+  local name = tostring(game.sreg[1] or "")
+  return name ~= "" and name or ("kingdom " .. f)
+end
+
+function kg.mine()
+  return kg.all[kg.of[me()] or -1]
+end
+
+-- The faction a player's land belongs to.
+function kg.faction(slot)
+  return kg.of[slot] and FIRST + kg.of[slot] or LANDS
+end
+
+function kg.is_ours(f)
+  return f ~= nil and f >= LANDS and f < FIRST + MOST
+end
+
+local function pairs_of(text)
+  local out = {}
+  for a, b in tostring(text):gmatch("(%d+)%.(%d+)") do
+    out[tonumber(a)] = tonumber(b)
+  end
+  return out
+end
+
+link_on("KGT", function(data)
+  local version, _hour, all, invited, due = tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([%d,]*)|(%d+)$")
+  version = tonumber(version or "")
+  if not version or version < kg.version then
+    return
+  end
+  local before = kg.mine()
+  kg.version, kg.all, kg.of, kg.invited, kg.due = version, {}, {}, {}, tonumber(due)
+  for row in all:gmatch("[^;]+") do
+    local k, color, king, members, treasury, tax, wars, truces, offers, heir, name =
+      row:match("^(%d+):(%d+):(%d+):([%d,]+):(%d+):(%d+):([%d%.,]*):([%d%.,]*):([%d%.,]*):(%-?%d+):(.+)$")
+    if k then
+      local v = { color = tonumber(color), king = tonumber(king), members = {}, treasury = tonumber(treasury),
+        tax = tonumber(tax), wars = pairs_of(wars), truces = pairs_of(truces), offers = pairs_of(offers),
+        heir = tonumber(heir), name = name }
+      for s in members:gmatch("%d+") do
+        v.members[#v.members + 1] = tonumber(s)
+        kg.of[tonumber(s)] = tonumber(k)
+      end
+      kg.all[tonumber(k)] = v
+    end
+  end
+  for k in invited:gmatch("%d+") do
+    kg.invited[#kg.invited + 1] = tonumber(k)
+  end
+  -- Peace: nobody holds the war against him any more.
+  local now = kg.mine()
+  if before and now and not npc.mine then
+    for f in pairs(before.wars) do
+      if not now.wars[f] and relation(f, PLAYER) < 0 then
+        nc.call("set_player_relation_with_faction", f, 0)
+      end
+    end
+  end
+  kg.at, sg.at = -1e9, -1e9
+end)
+
+-- ---- the map ----
+function kg.show()
+  for k = 0, MOST - 1 do
+    local v, f = kg.all[k], FIRST + k
+    if v then
+      local mark = v.name .. v.color
+      if kg.named[k] ~= mark then
+        kg.named[k] = mark
+        pcall(game.faction_set_name, f, v.name)
+        pcall(game.faction_set_color, f, (COLORS[v.color + 1] or COLORS[1])[2])
+      end
+    end
+    for n = KING_LO, KING_HI do
+      relate(f, n, v and v.wars[n] and HATED or 0)
+    end
+    for _, o in ipairs(FRIENDS) do
+      relate(f, o, 100)
+    end
+    if not npc.mine then
+      relate(f, PLAYER, v and kg.of[me()] == k and 100 or 0)
+    end
+  end
+  local own = kg.mine()
+  if own and not npc.mine then
+    for f in pairs(own.wars) do
+      if relation(f, PLAYER) > HATED then
+        nc.call("set_player_relation_with_faction", f, HATED)
+      end
+    end
+  end
+end
+
+-- The world host: every place shows the faction of its owner.
+function kg.host_tick()
+  for c, o in pairs(sg.owners) do
+    local now, want = lhs("store_faction_of_party", c) or -1, kg.faction(o.slot)
+    if kg.is_ours(now) and now ~= want then
+      pcall(game.party_set_faction, c, want)
+      status("center " .. c .. " now belongs to faction " .. want)
+    end
+  end
+end
+
+-- ---- how he stands with the kingdoms of the game ----
+-- "relation,.. of kingdom 1 to 6|kingdom he serves|by oath|contract until day"
+function kg.stand()
+  local r = {}
+  for f = KING_LO, KING_HI do
+    r[#r + 1] = relation(f, PLAYER)
+  end
+  return string.format("%s|%d|%d|%d", table.concat(r, ","), gv("players_kingdom", 0) or 0,
+    gv("player_has_homage", 0) or 0, gv("mercenary_service_next_renew_day", 0) or 0)
+end
+
+link_on("STAND", function(data)
+  kg.stood = tostring(data or "")
+end)
+
+local function stand_tick(t)
+  if not kg.stood or not npc.ready then
+    return
+  end
+  if not kg.stand_done then
+    kg.stand_done = true
+    local rel, serves, oath, day = kg.stood:match("^([%-%d,]+)|(%d+)|(%d+)|(%-?%d+)$")
+    if rel then
+      serves = tonumber(serves)
+      if serves >= KING_LO and serves <= KING_HI and gv("players_kingdom", 0) ~= serves then
+        nc.call("player_join_faction", serves)
+      end
+      sv("player_has_homage", tonumber(oath))
+      sv("mercenary_service_next_renew_day", tonumber(day))
+      local f = KING_LO
+      for v in rel:gmatch("%-?%d+") do
+        if relation(f, PLAYER) ~= tonumber(v) then
+          nc.call("set_player_relation_with_faction", f, tonumber(v))
+        end
+        f = f + 1
+      end
+      status("standing restored " .. kg.stood)
+    end
+    kg.told = kg.stand()
+  elseif t - (kg.stand_at or 0) >= 5000 then
+    kg.stand_at = t
+    local now = kg.stand()
+    if now ~= kg.told then
+      kg.told = now
+      link_send_event("STAND", now)
+    end
+  end
+end
+
+-- ---- money ----
+-- The server needs his state as it is now, like in a trade.
+function kg.money(what, gold)
+  if not pstate.done or pstate.fix or not npc.ready then
+    return false
+  end
+  local state = pstate.read()
+  pstate.last = state
+  kg.paying = now_ms()                       -- the new state is not from a trade
+  link_send_event("KING", what .. "|" .. (gold and gold .. "|" or "") .. state)
+  return true
+end
+
+function kg.map_tick()
+  local t = now_ms()
+  if t - kg.at >= 1000 then
+    kg.at = t
+    if npc.mine then
+      kg.host_tick()
+    end
+    kg.show()
+  end
+  if npc.mine then
+    return
+  end
+  stand_tick(t)
+  if kg.ask then
+    local ask = kg.ask
+    kg.ask = nil
+    _G.wor_social.prompt(ask.title, ask.fn)
+  end
+  if kg.due > 0 and t - kg.due_at >= DUE_MS and (lhs("store_troop_gold", 0) or 0) > 0 then
+    if kg.money("due") then
+      kg.due_at = t
+    end
+  end
+end
+
+function kg.run()
+  local ok, err = pcall(kg.map_tick)
+  if not ok and not kg.err_logged then
+    kg.err_logged = true
+    status("kingdom ERROR " .. tostring(err))
+  end
+end
+
+-- ---- the menu ----
+-- A page returns its text and adds rows: row(text, page or function). A
+-- function sends something, and the menu closes.
+local page = {}
+
+local function row(text, to)
+  kg.rows[#kg.rows + 1] = { text, to }
+end
+
+local function send(...)
+  local data = table.concat({ ... }, "|")
+  return function()
+    link_send_event("KING", data)
+  end
+end
+
+local function names(list)
+  local out = {}
+  for _, s in ipairs(list) do
+    out[#out + 1] = who(s)
+  end
+  return table.concat(out, ", ")
+end
+
+local function days_left(until_hour)
+  return math.max(1, math.ceil((until_hour - (lhs("store_current_hours") or 0)) / DAY))
+end
+
+function page.main()
+  local v = kg.mine()
+  if not v then
+    local text = "You do not belong to a kingdom of the players."
+    for _, k in ipairs(kg.invited) do
+      local other = kg.all[k]
+      if other then
+        text = text .. "^^" .. who(other.king) .. " invites you to join " .. other.name .. "."
+        row("Join " .. other.name .. ".", send("yes", k))
+        row("Decline " .. other.name .. ".", send("no", k))
+      end
+    end
+    for c, o in pairs(sg.owners) do
+      if o.slot == me() and sg.walled(c) then
+        row("Found a kingdom.", "color")
+        break
+      end
+    end
+    if #kg.rows == 0 then
+      text = text .. "^^To found one you need a castle or a town of your own. Or let a king invite you."
+    end
+    return text
+  end
+  local text = v.name .. "^^King: " .. who(v.king) .. "^Members: " .. names(v.members)
+    .. "^Treasury: " .. v.treasury .. " denars^Tax: " .. v.tax .. "% of the income of a member's land"
+  for f in pairs(v.wars) do
+    text = text .. "^At war with " .. faction_name(f) .. (v.offers[f] and ", who offers peace" or "")
+  end
+  if kg.due > 0 then
+    text = text .. "^You still owe " .. kg.due .. " denars of tax."
+  end
+  if v.king == me() then
+    row("War and peace.", "war")
+    row("Invite somebody.", "invite")
+    if #v.members > 1 then
+      row("Give land to a member.", "land")
+      row("The members.", "members")
+    end
+    row("Set the tax.", "tax")
+    row("Take gold out of the treasury.", "take")
+  end
+  row("Pay gold into the treasury.", "pay")
+  row("Leave the kingdom.", "leave")
+  return text
+end
+
+function page.color()
+  for i, c in ipairs(COLORS) do
+    row(c[1] .. ".", function()
+      kg.ask = { title = "The name of your kingdom", fn = function(name)
+        link_send_event("KING", "found|" .. (i - 1) .. "|" .. name)
+      end }
+    end)
+  end
+  return "Choose the colour of your kingdom. After that you write its name."
+end
+
+function page.war()
+  local v = kg.mine()
+  for f = KING_LO, KING_HI do
+    local name = faction_name(f)
+    if v.wars[f] then
+      row((v.offers[f] and "Accept the peace offer of " or "Make peace with ") .. name .. ".", send("peace", f))
+    elseif not v.truces[f] then
+      row("Declare war on " .. name .. ".", send("war", f))
+    end
+  end
+  local text = "You decide about war and peace for all members."
+    .. "^^A kingdom only talks about peace some weeks after the war began. It wants gold from your treasury, more for every castle you took."
+  for f, till in pairs(v.truces) do
+    text = text .. "^Peace with " .. faction_name(f) .. " for " .. days_left(till) .. " more days."
+  end
+  return text
+end
+
+function page.invite()
+  local slots = {}
+  for slot in pairs(oth.by) do
+    if not kg.of[slot] then
+      slots[#slots + 1] = slot
+    end
+  end
+  table.sort(slots)
+  for _, slot in ipairs(slots) do
+    row(oth.name(slot) .. ".", send("invite", slot))
+  end
+  return #slots > 0 and "Whom do you want to invite?" or "There is nobody without a kingdom."
+end
+
+function page.members()
+  local v = kg.mine()
+  for _, s in ipairs(v.members) do
+    if s ~= me() then
+      if v.heir ~= s then
+        row("Make " .. oth.name(s) .. " your heir.", send("heir", s))
+      end
+      row("Send " .. oth.name(s) .. " away.", send("kick", s))
+    end
+  end
+  return "Your heir becomes king when you leave. Who is sent away gives back the land he has from you."
+    .. (v.heir >= 0 and "^^Your heir is " .. oth.name(v.heir) .. "." or "")
+end
+
+function page.land()
+  local list = {}
+  for c, o in pairs(sg.owners) do
+    if o.slot == me() and sg.walled(c) then
+      list[#list + 1] = c
+    end
+  end
+  table.sort(list)
+  for _, c in ipairs(list) do
+    row(sg.place(c) .. ".", function()
+      kg.gift, kg.page = c, "gift"
+      return "stay"
+    end)
+  end
+  return #list > 0 and "Which of your places do you want to give away? Its villages and its garrison go with it."
+    or "You have no castle or town to give away."
+end
+
+function page.gift()
+  for _, s in ipairs(kg.mine().members) do
+    if s ~= me() then
+      row(oth.name(s) .. ".", send("give", kg.gift, s))
+    end
+  end
+  return "Who shall have " .. sg.place(kg.gift) .. "?"
+end
+
+function page.tax()
+  for _, tax in ipairs({ 0, 10, 20, 30, 40, 50 }) do
+    if tax ~= kg.mine().tax then
+      row(tax .. "%.", send("tax", tax))
+    end
+  end
+  return "How much of their land's weekly income shall the members pay into the treasury? Now it is " .. kg.mine().tax .. "%."
+end
+
+local function amounts(what, most)
+  for _, n in ipairs({ 100, 500, 1000, 5000, 10000, 50000 }) do
+    if n < most then
+      row(n .. " denars.", function() kg.money(what, n) end)
+    end
+  end
+  if most > 0 then
+    row("All: " .. most .. " denars.", function() kg.money(what, most) end)
+  end
+end
+
+function page.pay()
+  amounts("pay", lhs("store_troop_gold", 0) or 0)
+  return "The treasury has " .. kg.mine().treasury .. " denars. How much do you want to pay?"
+end
+
+function page.take()
+  amounts("take", kg.mine().treasury)
+  return "The treasury has " .. kg.mine().treasury .. " denars. How much do you want to take?"
+end
+
+function page.leave()
+  row("Yes, leave " .. kg.mine().name .. ".", send("leave"))
+  return "Do you really want to leave? You keep the land you took yourself. What the king gave you goes back to him."
+end
+
+_G.wor_king_open = function()
+  kg.page, kg.from = "main", 0
+end
+
+_G.wor_king_text = function()
+  if kg.page ~= "main" and kg.page ~= "color" and not kg.mine() then
+    kg.page = "main"
+  end
+  kg.rows = {}
+  local text = page[kg.page]()
+  row(kg.page == "main" and "Back." or "Go back.", function()
+    if kg.page ~= "main" then
+      kg.page, kg.from = "main", 0
+      return "stay"
+    end
+  end)
+  -- more rows than the menu has: leaf through them
+  local from = kg.from or 0
+  if #kg.rows > ROWS then
+    local cut = {}
+    for i = from + 1, math.min(from + ROWS - 1, #kg.rows) do
+      cut[#cut + 1] = kg.rows[i]
+    end
+    local next_from = from + ROWS - 1 < #kg.rows and from + ROWS - 1 or 0
+    cut[#cut + 1] = { "More ...", function()
+      kg.from = next_from
+      return "stay"
+    end }
+    kg.rows = cut
+  end
+  sv("g_rp_king_rows", #kg.rows)
+  return text
+end
+
+_G.wor_king_row = function(i)
+  local r = kg.rows[tonumber(i) + 1]
+  return r and r[1] or " "
+end
+
+_G.wor_king_pick = function(i)
+  local r, stay = kg.rows[tonumber(i) + 1], false
+  if r and type(r[2]) == "string" then
+    kg.page, kg.from, stay = r[2], 0, true
+  elseif r then
+    stay = r[2]() == "stay"
+  end
+  sv("g_rp_king_stay", stay and 1 or 0)
+end
+
+-- Tests: "" the state, "ask" the window for the name, "do|<order>" as if the menu sent it, "menu" the page now, "pick|<row>"
+function kg.command(a, b)
+  if a == "ask" then
+    kg.ask = { title = "The name of your kingdom", fn = function(name) status("name " .. name) end }
+    return "opens"
+  elseif a == "do" then
+    b = tostring(b):gsub(",", "|")
+    local what, gold = b:match("^(%a+)|?(%d*)")
+    if what == "pay" or what == "take" then
+      return tostring(kg.money(what, tonumber(gold)))
+    end
+    link_send_event("KING", b)
+    return "sent " .. b
+  elseif a == "pick" then
+    _G.wor_king_pick(tonumber(b))
+    a = "menu"
+  end
+  if a == "menu" then
+    local out = { _G.wor_king_text() }
+    for i, r in ipairs(kg.rows) do
+      out[#out + 1] = (i - 1) .. " " .. r[1]
+    end
+    return table.concat(out, "\n")
+  end
+  local out = { "version " .. kg.version .. " due " .. kg.due .. " invited " .. table.concat(kg.invited, ",") .. " stand " .. kg.stand() }
+  for k, v in pairs(kg.all) do
+    local r = {}
+    for f = KING_LO, KING_HI do
+      r[#r + 1] = relation(FIRST + k, f)
+    end
+    out[#out + 1] = string.format("K %d %d %s %d %d %s %s", k, v.king, table.concat(v.members, ","), v.treasury, v.tax,
+      table.concat(r, ","), v.name)
+  end
+  return table.concat(out, "\n")
+end
+end)()
 
 -- ---- Taverns, companions and tournaments (NT|epoch|age|town,...;k<troop>,town) ----
 -- The world owner rolls who is where. What the players did with it comes from
@@ -5306,10 +6358,55 @@ link_on("TRD", function(data)
     local number, state = rest:match("^(%d+)|(.*)$")
     tr.tid, tr.want_open, tr.shut = nil, false, true
     if pstate.done and tonumber(number) > (pstate.trade or 0) then
-      pstate.fix, pstate.fix_text = state, "[WoR] The trade is done."
+      local paid = now_ms() - (_G.wor_king.paying or -1e9) < 15000
+      pstate.fix, pstate.fix_text = state, paid and "[WoR] Your purse is up to date." or "[WoR] The trade is done."
     end
   end
 end)
+
+-- ---- one line of text (the name of a kingdom) ----
+local ask = { id = "wor_ask", text = "" }
+
+function ask:draw()
+  frame(0.25, 0.28, 0.50, 0.24, self.title)
+  ov_rect(0.29, 0.385, 0.42, 0.04, 0x4A3A1C, 0xFF)
+  self.box = game.create_simple_text_box_overlay(0)
+  game.overlay_set_position(self.box, ppos(0.295, 0.39))
+  game.overlay_set_text(self.box, self.text)
+  pcall(game.overlay_obtain_focus, self.box)
+  button(self, "Done", 0.41, 0.31, function() self:finish() end)
+  button(self, "Cancel", 0.59, 0.31, function() self.shut = true end)
+end
+
+function ask:changed(obj)
+  if obj ~= self.box then
+    return false
+  end
+  self.text = tostring(game.sreg[0] or "")
+  return true
+end
+
+function ask:finish()
+  local text = self.text:gsub("[%c]", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  self.shut = true
+  if text ~= "" then
+    self.fn(text)
+  end
+end
+
+function ask:run()
+  if cf("key_clicked", KEY_ENTER) then
+    self:finish()
+  end
+end
+
+function ask:closed()
+end
+
+function social.prompt(title, fn)
+  ask.title, ask.fn, ask.text = title, fn, ""
+  return open_window(ask)
+end
 
 -- ---- every map tick ----
 function social.act(action, slot)
@@ -5343,7 +6440,7 @@ function social.map_tick()
     end
   end
   social.offer_tick()
-  if panel_is_open() or shown(chat) or shown(tr) then
+  if panel_is_open() or shown(chat) or shown(tr) or shown(ask) then
     return
   end
   if tr.want_open and tr.tid and pstate.done and not pstate.fix then
@@ -5511,6 +6608,12 @@ local function native_cmd_poll()
       sv("g_rp_pve_party", tonumber(a))
       sv("g_rp_pve_mode", tonumber(b) or 2)
       return "pve flag set for party " .. tostring(a)
+    elseif cmd == "king" then
+      return _G.wor_king.command(a, b)
+    elseif cmd == "siege" then
+      -- siege: every town and castle; siege|<1..4>|<center>: what its menu sets;
+      -- siege|men|<center>,<troop>,<n>: soldiers from the army into the garrison (tests)
+      return _G.wor_siege.command(a, b)
     elseif cmd == "help" then
       -- help|1 or help|2: click Join / Stay out in the open help menu (tests)
       local ui = gv("g_rp_help_open", 0)

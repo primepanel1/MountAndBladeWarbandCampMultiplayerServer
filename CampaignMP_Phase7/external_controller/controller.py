@@ -36,6 +36,8 @@ if str(HERE) not in sys.path:
 
 import audit
 import battle
+import kingdom
+import siege
 import social
 import towns
 import trade
@@ -502,7 +504,7 @@ class WorldState:
 
 WORLD = WorldState()
 LINK = None  # LinkHub, set in run_server
-TRADES = ALLIES = None  # trade.Trades and social.Alliances, set with it
+TRADES = ALLIES = SIEGES = KINGDOMS = None  # trade.Trades, social.Alliances and siege.Sieges, set with it
 
 
 def send_duel_events(events) -> None:
@@ -1022,15 +1024,24 @@ def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
     """"" when started (or waiting for helpers), else why not."""
     slot = int(slot)
     stacks = battle.parse_stacks(npc_stacks)
-    if not stacks:
-        return "the enemy has no troops"
     army = saved_army(slot)
     if not army:
         return "you have no troops"
     if TRADES and TRADES.busy(slot):
         return "you are trading"
-    friends = helpers_for(slot)
+    # A siege: the camp is asked to join, who went into the castle defends it.
+    friends, inside = SIEGES.sides(slot, int(pid)) if kind == "C" else (helpers_for(slot), [])
+    armies = {s: saved_army(s) for s in inside}
+    if not stacks and not inside:
+        if kind != "C":
+            return "the enemy has no troops"
+        # Nobody on the walls: the gates are open.
+        LINK.send_event(HOST_SLOT, "PVA", "C|%s||1|0||%d" % (pid, slot))
+        LINK.send_event(slot, "PVM", "1||0||C|%s|0|100" % pid)
+        SIEGES.assault_over(int(pid), 1, [slot], [])
+        return ""
     with WORLD._lock:
+        inside = [s for s in inside if armies[s] and WORLD.fight_of(s) is None]
         events, busy = WORLD.leave_challenge_locked(slot)
         why = "you are already in a battle" if busy else ""
         for f in WORLD.fights.values():
@@ -1041,15 +1052,20 @@ def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
             why = why or "all battle servers are busy, try again in a few minutes"
         else:
             fight = battle.new(battle.GATHERING if friends else battle.ACCEPTED, WORLD.next_battle_id_locked(),
-                               [slot], [], {"kind": kind, "id": str(pid), "stacks": stacks})
-            fight["armies"][str(slot)] = army
+                               [slot], inside, {"kind": kind, "id": str(pid), "stacks": stacks})
+            fight["armies"].update({str(slot): army}, **{str(s): armies[s] for s in inside})
+            if kind == "C":
+                fight["scene"] = siege.scene(int(pid))
+                fight["breach"] = int(pid) in siege.NO_LADDERS
             fight["invited"] = {s: None for s in friends}     # None: no answer yet
             fight["server"] = server
             WORLD.fights[fight["battle_id"]] = fight
     send_duel_events(events)
     if why:
         return why
-    for s in PLAYER_SLOTS:       # an ally may come without being asked
+    for s in inside:
+        LINK.send_event(s, "MSG", "[WoR] They attack the walls! You fight with the garrison.")
+    for s in PLAYER_SLOTS if kind != "C" else ():       # an ally may come without being asked
         if ALLIES and s != slot and s not in friends and LINK.link_up(s) and ALLIES.allied(slot, s):
             LINK.send_event(s, "MSG", "[WoR] Your ally %s is in a battle. Ride there to join it." % WORLD.name_of(slot))
     if not friends:
@@ -1120,7 +1136,7 @@ def on_join(slot: int, kind: str, data: str) -> None:
         fight = WORLD.fight_of(ally)
         if not allied:
             why = "%s is not your ally." % name
-        elif not fight or not fight["npc"] or fight["state"] == battle.CHALLENGED:
+        elif not fight or not fight["npc"] or fight["state"] == battle.CHALLENGED or ally in fight["sides"][1]:
             why = "%s is not in a battle you can join." % name
         elif not army:
             why = "You have no soldiers who can fight."
@@ -1158,13 +1174,44 @@ def on_join(slot: int, kind: str, data: str) -> None:
                 LINK.send_event(s, "MSG", "[WoR] %s is coming to help you." % WORLD.name_of(slot))
 
 
+def place_of(slot: int):
+    """(x, y) of a player on the map, or None."""
+    with WORLD._lock:
+        st = WORLD.players[slot_name(slot)]
+        return None if None in (st["x"], st["y"]) else (st["x"], st["y"])
+
+
+def in_battle(slot: int) -> bool:
+    """Fighting, or his troops are on their way to a fight."""
+    if LINK is not None and any(int(p["slot"]) == int(slot) for p in list(LINK.pve_pending.values())):
+        return True
+    with WORLD._lock:
+        return WORLD.fight_of(slot) is not None
+
+
+def siege_sent_troops(slot: int, request: str, result: list) -> None:
+    """An assault without the player, decided by the world host."""
+    _mode, kind, target = request.split("|")[:3]
+    if kind == "C" and result[2] in ("P", "E"):
+        SIEGES.assault_over(int(target), 1 if result[2] == "P" and result[7] == "1" else 2, [slot], [])
+
+
+def faction_name(faction: int) -> str:
+    names = ("Swadia", "the Vaegirs", "the Khergits", "the Nords", "the Rhodoks", "the Sarranids")
+    return names[faction - 15] if 15 <= faction < 21 else "the free lands"
+
+
 def attach_link(hub) -> None:
-    global LINK, TRADES, ALLIES
+    global LINK, TRADES, ALLIES, SIEGES, KINGDOMS
     LINK = hub
     TRADES = trade.Trades(hub, lambda s: WORLD.name_of(s), why_no_trade)
     ALLIES = social.Alliances(hub, lambda s: WORLD.name_of(s))
     social.Chat(hub, lambda s: WORLD.name_of(s))
     hub.towns = towns.Towns(hub)
+    SIEGES = siege.Sieges(hub, lambda s: WORLD.name_of(s), ALLIES.allied, place_of, in_battle)
+    KINGDOMS = kingdom.Kingdoms(hub, lambda s: WORLD.name_of(s), SIEGES, ALLIES, faction_name,
+                                lambda s: in_battle(s) or TRADES.busy(s))
+    hub.on_pve_result = siege_sent_troops
     hub.on_event("JOIN", on_join)
     hub.pve_battle_starter = start_pve_battle
     hub.on_event("HLPA", on_help_answer)

@@ -126,6 +126,14 @@ def test_steady_growth_is_written_down_not_refused():
     assert audit.REJECT not in seen and seen.count(audit.FLAG) == 1
 
 
+def test_soldiers_from_his_own_garrison_are_no_growth():
+    a = audit.Audit()
+    a.allow_soldiers(0, 400)
+    many = state(soldiers="11:400:0")
+    assert a.check(0, state(soldiers="-"), many)[0] == audit.OK
+    assert a.check(0, state(soldiers="-"), many)[0] == audit.REJECT      # only once
+
+
 def test_a_refused_state_is_put_back(server):
     a = server.join(0)
     good = "1|2|100|" + STACKS

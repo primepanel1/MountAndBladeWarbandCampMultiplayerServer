@@ -69,6 +69,23 @@ b_item3=-1
 b_horse={b_horse}
 """
 
+# A siege (fight["scene"]: the walls of a castle or town): where the campaign's
+# own castle_attack_walls missions put the attackers, the defenders and the
+# archers on the walls, and how many of a side stand there at the same time.
+SIEGE = """siege=1
+entries0=4
+entries1=11,15,10
+walls=40,41,42,43
+most0=70
+most1=50
+"""
+
+# Walls no ladder reaches: the attackers have come through the gate, the
+# defenders stand on the walls and in front of the keep.
+BREACH = """entries0=15
+entries1=11,10
+"""
+
 DEFAULT_A = [(55, 10), (50, 20), (48, 30)]
 DEFAULT_B = [(69, 10), (67, 20), (61, 30)]
 
@@ -277,6 +294,10 @@ def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
         text += "human=%s,%d,%s\n" % (slot, team, PROFILE_NAMES[int(slot)])
     for row in battle.army_rows(fight):
         text += "army=%d,%d,%d,%d\n" % row
+    if fight.get("scene"):
+        text += SIEGE
+        if fight.get("breach"):
+            text += BREACH
     battle_cache_dir()
     dst = battle_server.CAMPAIGN_STATE
     dst.write_text(text, encoding="utf-8")
@@ -326,7 +347,7 @@ def main() -> int:
         write_battle_state("idle")
         return 1
     terrain = pick_terrain([read_cached_terrain(letter(s)) for s in battle.players(fight)])
-    write_battle_file(fight, terrain, map_for_terrain(terrain))
+    write_battle_file(fight, terrain, fight.get("scene") or map_for_terrain(terrain))
     write_battle_state("starting")
     if not battle_server.INDEX and daemon_battle_up():
         print("Battle round signaled - see the Battle Server console")

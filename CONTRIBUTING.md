@@ -32,7 +32,7 @@ repo. GitHub runs them on every PR.
 py -3 tools/smoke_test.py
 ```
 
-This one needs the game, Steam running, and your change deployed to the bundles. It starts the server, the world
+This one needs the game, Steam running and logged on, and your change deployed to the bundles. It starts the server, the world
 host and both clients, checks that all three stay connected without script errors, and closes them again. Leave the
 mouse and keyboard alone while it runs. It plays on a copy of the server's database with two accounts of its own.
 `--town`, `--battle`, `--lord` and `--duel` add those parts. `--installed DIR` plays on copies made by the installer
@@ -51,6 +51,12 @@ in both games must match the server's result.
 
 `--lord` (about 5 minutes) lets both players beat two lords: one is captured, one escapes. Only the player who attacked
 may hold the captured one, and the beaten party must disappear from both maps.
+
+`--siege` (about 15 minutes) lets two allies besiege a castle, storm it together and leave soldiers in it. It must stay
+theirs, with its garrison, after the server, the world host and the owner's game were started again.
+
+`--kingdom` (about 25 minutes, works without a Steam login) takes a castle with "send troops", founds a kingdom with both
+players and tries war, peace, the treasury and a fief. All of it must survive a restart.
 
 `--players 3 --two` (about 8 minutes) needs a third client folder (`py -3 tools/setup_dev.py --clients 3`). All three
 players must see each other on the map; then two of them duel while the third fights bandits on another battle server.

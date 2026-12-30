@@ -261,10 +261,12 @@ class Store:
         row = self._one("SELECT state FROM quests WHERE slot=?", int(slot))
         return row["state"] if row else ""
 
-    def swap(self, a: int, b: int, a_gave: str, b_gave: str, states: Callable[[int], Dict[int, str]]) -> tuple:
+    def swap(self, a: int, b: int, a_gave: str, b_gave: str, states: Callable[[int], Dict[int, str]],
+             world: Optional[Dict[str, str]] = None) -> tuple:
         """A trade: (its number, the new states), both players' or neither's.
         states(number) makes them; what it raises undoes everything. Numbers
-        only grow, also after an older copy of the database was put back."""
+        only grow, also after an older copy of the database was put back.
+        world: rows of the world table that belong to it."""
         with self._lock:
             # On the disk before anybody is told, also if the power fails.
             self._db.execute("PRAGMA synchronous=FULL")
@@ -277,6 +279,9 @@ class Store:
                     self._run("INSERT INTO trades VALUES(?,?,?,?,?,?)", number, now, int(a), int(b), a_gave, b_gave)
                     for slot, state in new.items():
                         self.save_player(slot, state)
+                    for key, value in (world or {}).items():
+                        self._run("INSERT INTO world VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                  key, value)
                     self._db.execute("COMMIT")
                 except BaseException:
                     self._db.execute("ROLLBACK")

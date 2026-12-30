@@ -25,6 +25,14 @@ rp_ally_allied = 3
 slot_party_rp_merc_roll = 1013
 slot_party_rp_merc_count = 1014
 slot_party_rp_played = 1015
+# Players' sieges and land (siege.py, Lua wor_siege). Owner: 1 this player,
+# 2 an ally, 3 another player. Siege: 1 a stranger's, 2 an ally's, 3 this
+# player besieges it, 4 he defends it; hour the ladders are ready; map party
+# of the owner.
+slot_center_rp_owner = 1016
+slot_center_rp_siege = 1017
+slot_center_rp_ready = 1018
+slot_center_rp_whose = 1019
 slot_troop_occupation = 2
 slot_troop_renown = 7
 slot_troop_leaded_party = 10

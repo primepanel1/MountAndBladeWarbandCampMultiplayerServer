@@ -834,6 +834,16 @@ remote_player_scripts = [
      (change_screen_return),
    ]),
 
+  # In: 1 a town or castle, 2 the number of the player who owns it: his flag.
+  ("remote_player_land_flag",
+   [
+     (store_script_param_1, ":center"),
+     (store_script_param_2, ":n"),
+     (val_clamp, ":n", 0, 8),
+     (store_add, ":flag", "icon_banner_01", ":n"),
+     (party_set_banner_icon, ":center", ":flag"),
+   ]),
+
   # Coop main.lua:4717 (ghost_lutar): the other player's party "fights" a
   # one-man marker party so the engine draws its map battle symbol. The fight
   # is never simulated (module_rp_quiet patches game_event_simulate_battle).
@@ -1373,7 +1383,131 @@ remote_player_simple_triggers = [
 ]
 
 
+def _siege_act(act):
+    """1 start, 2 join the camp, 3 help the defenders, 4 leave (Lua wor_siege)."""
+    return [
+        (assign, "$g_rp_siege_center", "$g_encountered_party"),
+        (assign, "$g_rp_siege_act", act),
+        (change_screen_return),
+    ]
+
+
+_siege_fit = [
+    (call_script, "script_party_count_fit_for_battle", "p_main_party"),
+    (gt, reg0, 5),
+]
+
+# In menu castle_outside instead of the game's own siege (module_rp_quiet).
+rp_siege_outside_ops = [
+    (try_begin),
+      (party_slot_ge, "$g_encountered_party", slot_center_rp_owner, 2),
+      (party_get_slot, ":rp_owner", "$g_encountered_party", slot_center_rp_whose),
+      (str_store_string, s11, "@ It belongs to another player."),
+      (gt, ":rp_owner", 0),
+      (party_is_active, ":rp_owner"),
+      (str_store_party_name, s9, ":rp_owner"),
+      (str_store_string, s11, "@ It belongs to {s9}."),
+    (try_end),
+    (try_begin),
+      (party_slot_ge, "$g_encountered_party", slot_center_rp_siege, 3),
+      (jump_to_menu, "mnu_rp_siege_camp"),
+    (else_try),
+      (party_slot_ge, "$g_encountered_party", slot_center_rp_siege, 1),
+      (str_store_string, s4, "@It is under siege."),
+    (try_end),
+]
+
+rp_siege_options = [
+    ("rp_siege_start", [
+        (party_slot_eq, "$g_encountered_party", slot_center_rp_siege, 0),
+        (neg|party_slot_eq, "$g_encountered_party", slot_center_rp_owner, 1),
+        (neg|party_slot_eq, "$g_encountered_party", slot_center_rp_owner, 2),
+        (this_or_next|eq, "$players_kingdom", 0),
+        (neq, "$players_kingdom", "$g_encountered_party_faction"),
+      ] + _siege_fit, "Lay siege to it.", _siege_act(1)),
+    ("rp_siege_join", [
+        (party_slot_eq, "$g_encountered_party", slot_center_rp_siege, 2),
+      ] + _siege_fit, "Join your ally's siege camp.", _siege_act(2)),
+    ("rp_siege_defend", [
+        (party_slot_eq, "$g_encountered_party", slot_center_rp_siege, 1),
+      ] + _siege_fit, "Go in and help the defenders.", _siege_act(3)),
+    ("rp_town_enter", [
+        (party_slot_eq, "$g_encountered_party", slot_party_type, spt_town),
+        (party_slot_eq, "$g_encountered_party", slot_center_rp_owner, 3),
+        (party_slot_eq, "$g_encountered_party", slot_center_rp_siege, 0),
+      ], "Enter the town.", [(jump_to_menu, "mnu_town")]),
+]
+
+
+# The kingdom menu: text and rows come from Lua (wor_king), which also does
+# what a row says. A row that opens another page keeps the menu open.
+RP_KING_ROWS = 10
+
+
+def _king_rows():
+    ops = []
+    for i in range(RP_KING_ROWS):
+        ops += [(lua_set_top, 0), (lua_push_int, i), (lua_call, "@wor_king_row", 1), (lua_to_str, 41 + i, 1)]
+    return ops + [(lua_set_top, 0)]
+
+
 remote_player_menus = [
+
+  ("rp_kingdom", mnf_scale_picture,
+   "{s1}",
+   "none",
+   [
+     (assign, "$g_rp_king_rows", 0),
+     (lua_set_top, 0),
+     (lua_call, "@wor_king_text", 0),
+     (lua_to_str, s1, 1),
+   ] + _king_rows() + [
+     (set_background_mesh, "mesh_pic_castle1"),
+   ],
+   [("rp_king_%d" % i, [(gt, "$g_rp_king_rows", i)], "{s%d}" % (41 + i),
+     [
+       (assign, "$g_rp_king_stay", 0),
+       (lua_set_top, 0),
+       (lua_push_int, i),
+       (lua_call, "@wor_king_pick", 1),
+       (lua_set_top, 0),
+       (try_begin),
+         (eq, "$g_rp_king_stay", 1),
+         (jump_to_menu, "mnu_rp_kingdom"),
+       (else_try),
+         (change_screen_return),
+       (try_end),
+     ]) for i in range(RP_KING_ROWS)]),
+
+  # A siege this player is part of. The text comes from Lua.
+  ("rp_siege_camp", mnf_scale_picture,
+   "{s1}",
+   "none",
+   [
+     (lua_set_top, 0),
+     (lua_push_int, "$g_encountered_party"),
+     (lua_call, "@wor_siege_text", 1),
+     (lua_to_str, s1, 1),
+     (lua_set_top, 0),
+     (set_background_mesh, "mesh_pic_siege_sighted"),
+     (store_current_hours, "$g_rp_siege_hour_next"),
+     (val_add, "$g_rp_siege_hour_next", 1),
+   ],
+   [
+     ("rp_siege_lead", [
+        (party_slot_eq, "$g_encountered_party", slot_center_rp_siege, 3),
+        (neg|party_slot_ge, "$g_encountered_party", slot_center_rp_ready, "$g_rp_siege_hour_next"),
+        (neg|troop_is_wounded, "trp_player"),
+      ] + _siege_fit, "Lead your soldiers in an assault.",
+      [(call_script, "script_remote_player_pve_request", 1)]),
+     ("rp_siege_send", [
+        (party_slot_eq, "$g_encountered_party", slot_center_rp_siege, 3),
+        (neg|party_slot_ge, "$g_encountered_party", slot_center_rp_ready, "$g_rp_siege_hour_next"),
+      ] + _siege_fit, "Order your soldiers to attack while you stay back.",
+      [(call_script, "script_remote_player_pve_request", 2)]),
+     ("rp_siege_wait", [], "Go back to the map and wait.", [(change_screen_return)]),
+     ("rp_siege_leave", [], "Leave the siege.", _siege_act(4)),
+   ]),
 
   ("remote_player_encounter", 0,
    "You have encountered another player: {s1}.{s2}",

@@ -1,8 +1,8 @@
 diff --git a/ID_scripts.py b/ID_scripts.py
-index 10ded3d..394af08 100644
+index 10ded3d..c6778f1 100644
 --- a/ID_scripts.py
 +++ b/ID_scripts.py
-@@ -87,903 +87,952 @@ script_check_achievement_last_man_standing = 85
+@@ -87,903 +87,953 @@ script_check_achievement_last_man_standing = 85
  script_find_most_suitable_bot_to_control = 86
  script_game_receive_url_response = 87
  script_game_get_cheat_mode = 88
@@ -1836,22 +1836,23 @@ index 10ded3d..394af08 100644
 +script_cf_remote_player_quest_open = 1016
 +script_remote_player_quest_restore = 1017
 +script_remote_player_pve_request = 1018
-+script_remote_player_battle_marker_on = 1019
-+script_remote_player_battle_marker_off = 1020
-+script_remote_player_npc_consts = 1021
-+script_remote_player_npc_keep_party = 1022
-+script_remote_player_npc_proxy_spawn = 1023
-+script_remote_player_npc_proxy_remove = 1024
-+script_remote_player_npc_drop_party = 1025
-+script_remote_player_npc_show_party = 1026
-+script_remote_player_npc_rep_enable = 1027
-+script_remote_player_block_speedup = 1028
-+script_remote_player_apply_other_presence = 1029
-+script_remote_player_sync_clock = 1030
-+script_remote_player_skip_to_map = 1031
-+script_remote_player_apply_one_lord = 1032
-+script_remote_player_poll_one_lord = 1033
-+script_remote_player_poll_duel = 1034
-+script_remote_player_arm_battle_connect = 1035
++script_remote_player_land_flag = 1019
++script_remote_player_battle_marker_on = 1020
++script_remote_player_battle_marker_off = 1021
++script_remote_player_npc_consts = 1022
++script_remote_player_npc_keep_party = 1023
++script_remote_player_npc_proxy_spawn = 1024
++script_remote_player_npc_proxy_remove = 1025
++script_remote_player_npc_drop_party = 1026
++script_remote_player_npc_show_party = 1027
++script_remote_player_npc_rep_enable = 1028
++script_remote_player_block_speedup = 1029
++script_remote_player_apply_other_presence = 1030
++script_remote_player_sync_clock = 1031
++script_remote_player_skip_to_map = 1032
++script_remote_player_apply_one_lord = 1033
++script_remote_player_poll_one_lord = 1034
++script_remote_player_poll_duel = 1035
++script_remote_player_arm_battle_connect = 1036
 +
 +

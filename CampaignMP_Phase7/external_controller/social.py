@@ -73,11 +73,14 @@ class Alliances:
     def __init__(self, hub, name_of: Callable[[int], str]) -> None:
         self.hub, self.name_of = hub, name_of
         self._lock = threading.RLock()
+        self.same_side: Callable[[int, int], bool] = lambda a, b: False      # one kingdom (kingdom.py)
         hub.on_event("ALLY", self._event)
         hub.on_hello.append(self.tell)
 
     def stand(self, slot: int, other: int) -> tuple:
         """(code, campaign hours until an attack is allowed)."""
+        if self.same_side(slot, other):
+            return ALLIED, 0
         row = self.hub.store.alliance(slot, other)
         if row is None:
             return NONE, 0
@@ -119,6 +122,9 @@ class Alliances:
         with self._lock:
             code, _left = self.stand(slot, other)
             if not store.has_player(other):
+                return
+            if what == "break" and self.same_side(slot, other):
+                self._say(slot, "You belong to the same kingdom as %s." % him)
                 return
             if what == "ask" and code in (NONE, ENDED):
                 # Kept while an ended alliance still protects both of them.

@@ -18,6 +18,8 @@
 
 from header_operations import *
 from header_common import reg0
+from header_rp_slots import slot_center_rp_owner
+from module_remote_player import rp_siege_options, rp_siege_outside_ops
 from module_rp_slot import rp_enabled
 
 _FLAG_MASK = 0x3FFFFFFF  # strip neg / this_or_next
@@ -235,6 +237,14 @@ def apply_scripts(scripts):
             ] + rest + [(try_end)]
             scripts[i] = (name,) + tuple(scripts[i][1:-1]) + (block,)
             changed += 1
+        if name == "process_sieges":
+            # The world host's own party stands for the besieging players. It
+            # is far away, and siege.py says when their siege is over.
+            block = list(scripts[i][-1])
+            at = block.index((neg | party_is_active, ":var4"))
+            block[at:at] = [(eq, ":var4", "p_main_party"), (else_try)]
+            scripts[i] = (name,) + tuple(scripts[i][1:-1]) + (block,)
+            changed += 1
         if name == "game_event_party_encounter":
             # Status channel: a town/castle/village menu stops the poll loop,
             # so tell the controller before the menu opens.
@@ -266,10 +276,64 @@ RP_PVE_OPTIONS = {("simple_encounter", "encounter_order_attack"): 2,
                   ("simple_encounter", "encounter_attack"): 1}
 
 
+# Sieges of the players go through the server (siege.py). The game's own one
+# would only happen on this player's screen.
+RP_NO_LOCAL_SIEGE = ("dplmc_riot_start_siege", "castle_start_siege", "cheat_castle_start_siege")
+
+
+def _castle_outside(menu):
+    ops = list(menu[4])
+    # Another player's town is not entered without a word.
+    at = [i for i in range(len(ops) - 2)
+          if ops[i] == (party_slot_eq, "$g_encountered_party", 0, 3)
+          and ops[i + 1] == (ge, "$g_encountered_party_relation", 0)
+          and ops[i + 2] == (jump_to_menu, "mnu_town")]
+    assert len(at) == 1, "castle_outside has changed"
+    ops.insert(at[0], (neg | party_slot_eq, "$g_encountered_party", slot_center_rp_owner, 3))
+    ops += rp_siege_outside_ops
+    options = [tuple(o[:1]) + ([(eq, 0, 1)],) + tuple(o[2:]) if o[0] in RP_NO_LOCAL_SIEGE else o for o in menu[5]]
+    leave = [o[0] for o in options].index("castle_leave")
+    options[leave:leave] = rp_siege_options
+    return tuple(menu[:4]) + (ops, options) + tuple(menu[6:])
+
+
+def _station_troops(menu):
+    # Lua compares the garrison before and after (wor_garrison).
+    options = []
+    for o in menu[5]:
+        if o[0] == "castle_station_troops":
+            o = tuple(o[:3]) + ([(lua_set_top, 0), (lua_push_int, "$current_town"),
+                                 (lua_call, "@wor_garrison", 1)] + list(o[3]),) + tuple(o[4:])
+        options.append(o)
+    return tuple(menu[:5]) + (options,) + tuple(menu[6:])
+
+
+def _camp(menu):
+    options = list(menu[5])
+    at = [o[0] for o in options].index("resume_travelling")
+    options.insert(at, ("rp_camp_kingdom", [], "Your kingdom.", [
+        (lua_set_top, 0),
+        (lua_call, "@wor_king_open", 0),
+        (lua_set_top, 0),
+        (jump_to_menu, "mnu_rp_kingdom"),
+    ]))
+    return tuple(menu[:5]) + (options,) + tuple(menu[6:])
+
+
 def apply_game_menus(game_menus):
     if rp_enabled != 1:
         return 0
     changed = 0
+    for mi, menu in enumerate(game_menus):
+        if menu[0] == "castle_outside":
+            game_menus[mi] = _castle_outside(menu)
+            changed += 1
+        elif menu[0] == "town":
+            game_menus[mi] = _station_troops(menu)
+            changed += 1
+        elif menu[0] == "camp":
+            game_menus[mi] = _camp(menu)
+            changed += 1
     for mi, menu in enumerate(game_menus):
         options = list(menu[5])
         for oi, opt in enumerate(options):

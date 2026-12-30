@@ -1,0 +1,460 @@
+"""Sieges the players lead, and the castles and towns they own.
+
+A siege is a camp of players in front of a walled center. It needs some hours
+of preparation, then anyone of the camp can order the assault (PVE "mode|C|
+center"); the garrison comes from the world host, which also takes its dead
+off and hands the place over when nobody is left (event TOOK). Other players
+may go into the castle and defend it.
+
+The world host simulates the kingdoms, so it is told about every siege: its
+lords come to help, the food runs out, and it reports what ends a siege there.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from typing import Callable, Dict, List, Tuple
+
+import battle
+from protocol import HOST_SLOT, PLAYER_SLOTS
+
+KEY = "sieges"               # its row in the world table of the database
+TOWNS = range(22, 44)        # party numbers: p_town_1 .. p_town_22
+CASTLES = range(44, 92)      # p_castle_1 .. p_castle_48
+VILLAGES = range(92, 202)
+LANDS_FACTIONS = range(37, 42)   # fac_rp_lands and fac_rp_kingdom_1 .. 4: what players own
+# An hour of the world takes about one and a half seconds.
+PREPARE_HOURS = 48           # ladders
+AGAIN_HOURS = 24             # after an assault that did not take the place
+CAMP_RANGE = 6.0             # map units from where the siege began
+GONE_SEC = 20.0              # away from the camp this long: he has left it
+OFFLINE_SEC = 300.0
+MIN_ARMY = 6
+RELIEF_HOURS = 36            # a stronger army of the defenders breaks the camp after this
+GARRISON_SEC = 20.0          # until the world's table shows a changed garrison
+NO_LADDERS = (30, 53, 54, 78, 79)    # town 9, castles 10, 11, 35 and 36: no ladder leads up their walls
+
+
+def walled(center: int) -> bool:
+    return center in TOWNS or center in CASTLES
+
+
+def scene(center: int) -> str:
+    """The walls of a center, as the campaign uses them."""
+    if center in TOWNS:
+        return "town_%d_walls" % (center - TOWNS.start + 1)
+    return "castle_%d_exterior" % (center - CASTLES.start + 1)
+
+
+class Sieges:
+    """SIEGE "start|join|defend|leave" + "|<center>" from a player.
+    SGX "center|reason", SGR "center|soldiers of a relief army close by" and
+    TOOK "center|player|faction it had|village/village" from the world host. GARR "center|troop:+n/troop:-n" from the owner of a center.
+    Everybody gets SGT "version|hour|sieges|owners" when something changes."""
+
+    def __init__(self, hub, name_of: Callable[[int], str], allied: Callable[[int, int], bool],
+                 place_of: Callable[[int], tuple], fighting: Callable[[int], bool]) -> None:
+        self.hub, self.name_of, self.allied = hub, name_of, allied
+        self.place_of = place_of             # slot -> (x, y) on the map, or None
+        self.fighting = fighting             # slot -> in a battle now
+        self._lock = threading.RLock()
+        self.sieges: Dict[int, dict] = {}    # center -> {"camp", "inside", "x", "y", "ready"}
+        # center or village -> [player, faction it was taken from (0: peace was made), castle,
+        #                       kingdom whose king gave it to him]
+        self.owners: Dict[int, list] = {}
+        # kingdom.py puts its rules here
+        self.on_taken: Callable[[int, int], None] = lambda player, faction: None
+        self.why_no_war: Callable[[int, int], str] = lambda slot, faction: ""
+        self.watched: Callable[[int], bool] = hub.link_up
+        self._ours: set = set()              # seen in the world's table as a player's
+        self._gone: Dict[Tuple[int, int], float] = {}
+        self._taker: Dict[int, int] = {}     # center -> who gets it: he began the siege
+        self._moved: Dict[int, tuple] = {}   # center -> (time, garrison in the table then, troop -> change)
+        self._table = None
+        self._told: Dict[int, int] = {}
+        self._version = int(time.time() * 1000)
+        self._load()
+        for kind, what in (("SIEGE", self._event), ("SGX", self._ended), ("TOOK", self._took), ("GARR", self._garrison),
+                           ("SGR", self._relief)):
+            hub.on_event(kind, what)
+        hub.on_hello.append(self._hello)
+        hub.tickers.append(self.tick)
+        hub.pve_rules["C"] = self.why_no_assault
+
+    # ---- kept in the database ----
+    def _load(self) -> None:
+        text = self.hub.store.load_world().get(KEY)
+        if text:
+            data = json.loads(text)
+            self.sieges = {int(k): v for k, v in data["sieges"].items()}
+            self.owners = {int(k): v for k, v in data["owners"].items()}
+
+    def _changed(self) -> None:
+        self._version = max(self._version + 1, int(time.time() * 1000))
+        self.hub.store.save_world({KEY: json.dumps({"sieges": self.sieges, "owners": self.owners})})
+
+    # ---- the world's table of centers ----
+    def _rows(self) -> Dict[int, list]:
+        """center -> [faction, lord, prosperity, village state, garrison]"""
+        out = {}
+        for row in str(self.hub.npc_tables["NC"]["table"]).split(";"):
+            f = row.split(",")
+            if len(f) == 6 and f[0].isdigit():
+                out[int(f[0])] = f[1:]
+        return out
+
+    def _look(self) -> None:
+        """A kingdom took a player's castle back: it is no longer his."""
+        table = str(self.hub.npc_tables["NC"]["table"])
+        if table == self._table:
+            return
+        self._table = table
+        rows, lost = self._rows(), []
+        for center in list(self.owners):
+            if center not in rows:
+                continue
+            if int(rows[center][0]) in LANDS_FACTIONS:
+                self._ours.add(center)
+            elif center in self._ours:       # not before the world host has handed it over
+                self._ours.discard(center)
+                lost.append((center, self.owners.pop(center)[0]))
+        for center, slot in lost:
+            if walled(center):
+                self.hub.send_event(slot, "SGE", "lost|%d" % center)
+        if lost:
+            self._changed()
+
+    # ---- what the games are told ----
+    def news(self) -> str:
+        """center:hour it is ready:x:y:camp:inside/... and center:player:faction/..."""
+        return "%d|%d|%s|%s" % (
+            self._version, PREPARE_HOURS,
+            "/".join("%d:%d:%d:%d:%s:%s" % (
+                c, s["ready"], round(s["x"] * 1000), round(s["y"] * 1000),
+                ",".join(map(str, s["camp"])), ",".join(map(str, s["inside"])))
+                     for c, s in sorted(self.sieges.items())),
+            "/".join("%d:%d:%d" % (c, o[0], o[1]) for c, o in sorted(self.owners.items())))
+
+    def _hello(self, slot: int) -> None:
+        with self._lock:
+            if not self.hub.player_state.get(slot):      # a new player on a place somebody had before
+                old = [c for c, o in self.owners.items() if o[0] == slot]
+                for c in old:
+                    del self.owners[c]
+                self._leave(slot)
+                if old:
+                    self._changed()
+            self._told.pop(slot, None)
+
+    def tick(self) -> None:
+        with self._lock:
+            self._look()
+            self._watch_camps()
+            self._watch_relief()
+            for slot in PLAYER_SLOTS + (HOST_SLOT,):
+                if self._told.get(slot) != self._version and self.hub.link_up(slot):
+                    self._told[slot] = self._version
+                    self.hub.send_event(slot, "SGT", self.news())
+                elif not self.hub.link_up(slot):
+                    self._told.pop(slot, None)          # also the world host after its restart
+
+    # ---- camps ----
+    def siege_of(self, slot: int) -> int:
+        """The center this player besieges or defends, or 0."""
+        return next((c for c, s in self.sieges.items() if slot in s["camp"] or slot in s["inside"]), 0)
+
+    def _near(self, slot: int, s: dict) -> bool:
+        at = self.place_of(slot)
+        return at is not None and (at[0] - s["x"]) ** 2 + (at[1] - s["y"]) ** 2 <= CAMP_RANGE ** 2
+
+    def _watch_camps(self) -> None:
+        now, seen = time.time(), set()
+        for center, s in list(self.sieges.items()):
+            for slot in s["camp"] + s["inside"]:
+                key = (center, slot)
+                up = self.hub.link_up(slot)
+                if self.fighting(slot) or (up and self._near(slot, s)):
+                    continue
+                seen.add(key)
+                since = self._gone.setdefault(key, now)
+                if now - since > (GONE_SEC if up and self.place_of(slot) else OFFLINE_SEC):
+                    self._leave(slot)
+        self._gone = {k: t for k, t in self._gone.items() if k in seen}
+
+    def _leave(self, slot: int) -> None:
+        center = self.siege_of(slot)
+        if not center:
+            return
+        s = self.sieges[center]
+        for side in ("camp", "inside"):
+            if slot in s[side]:
+                s[side].remove(slot)
+        self._say(slot, "You have left the siege.")
+        if not s["camp"]:
+            self._end(center, "The siege is over.")
+        else:
+            self._changed()
+
+    def _relief(self, slot: int, _kind: str, data: str) -> None:
+        center, _, n = data.partition("|")
+        if slot == HOST_SLOT and center.isdigit() and n.isdigit():
+            with self._lock:
+                s = self.sieges.get(int(center))
+                if s:
+                    s["relief"] = int(n)
+
+    def _watch_relief(self) -> None:
+        """Lords who come to help fight on the walls with the garrison. Are they
+        more than the whole camp, the besiegers must act or run."""
+        hour = int(self.hub.world_hours)
+        for center, s in list(self.sieges.items()):
+            n = s.get("relief", 0)
+            if n <= sum(battle.count(self._army(p)) for p in s["camp"]):
+                s.pop("broken", None)
+            elif "broken" not in s:
+                s["broken"] = hour + RELIEF_HOURS
+                for p in s["camp"]:
+                    self._say(p, "An army of %d has come to break the siege! Attack within %d hours, or your camp is lost."
+                              % (n, RELIEF_HOURS))
+            elif hour >= s["broken"] and not any(self.fighting(p) for p in s["camp"]):
+                self._end(center, "The enemy's army has broken the siege.")
+
+    def _end(self, center: int, why: str) -> None:
+        s = self.sieges.pop(center, None)
+        if s:
+            for slot in s["camp"] + s["inside"]:
+                self._say(slot, why)
+            self._changed()
+
+    def _say(self, slot: int, text: str) -> None:
+        if slot in PLAYER_SLOTS:
+            self.hub.send_event(slot, "MSG", "[WoR] " + text)
+
+    def _event(self, slot: int, _kind: str, data: str) -> None:
+        m = re.fullmatch(r"(start|join|defend|leave)\|(\d{1,3})", data, re.ASCII)
+        if slot not in PLAYER_SLOTS or not m or not walled(int(m[2])):
+            return
+        what, center = m[1], int(m[2])
+        with self._lock:
+            if what == "leave":
+                if not self.fighting(slot):
+                    self._leave(slot)
+                return
+            why = self._why_not(slot, what, center)
+            if why:
+                self._say(slot, why)
+                return
+            self._leave(slot)
+            if what == "start":
+                x, y = self.place_of(slot)
+                self.sieges[center] = {"camp": [slot], "inside": [], "x": x, "y": y,
+                                       "ready": int(self.hub.world_hours) + PREPARE_HOURS}
+                self._say(slot, "The siege has begun. The ladders will be ready in %d hours. Stay close." % PREPARE_HOURS)
+                owner = self.owners.get(center)
+                if owner:
+                    self.hub.send_event(owner[0], "SGE", "siege|%d|%s" % (center, self.name_of(slot)))
+            else:
+                s = self.sieges[center]
+                s["camp" if what == "join" else "inside"].append(slot)
+                for other in s["camp"] + s["inside"]:
+                    self._say(other, "%s %s." % (
+                        self.name_of(slot), "has joined the siege" if what == "join" else "defends the walls"))
+            self._changed()
+
+    def _why_not(self, slot: int, what: str, center: int) -> str:
+        s = self.sieges.get(center)
+        owner = self.owners.get(center, [-1])[0]
+        if self.fighting(slot):
+            return "You are in a battle."
+        if self.place_of(slot) is None:
+            return "The server does not know where you are yet. Try again in a moment."
+        if battle.count(self._army(slot)) < MIN_ARMY:
+            return "You need at least %d soldiers who can fight." % MIN_ARMY
+        if s and slot in s["camp"] + s["inside"]:
+            return "You are already here."
+        if what == "start":
+            if s:
+                return "It is already under siege."
+            return self._why_no_attack(slot, owner) or self.why_no_war(slot, self._faction(center))
+        if not s:
+            return "There is no siege here any more."
+        if not self._near(slot, s):
+            return "You are too far away."
+        if any(self.fighting(p) for p in s["camp"]):
+            return "The assault has already begun."
+        if what == "join":
+            if not self.allied(slot, s["camp"][0]):
+                return "Only allies of %s can join this siege." % self.name_of(s["camp"][0])
+            return self._why_no_attack(slot, owner) or self.why_no_war(slot, self._faction(center))
+        friend = next((p for p in s["camp"] if self.allied(slot, p)), None)
+        return "%s is your ally." % self.name_of(friend) if friend is not None else ""
+
+    def _why_no_attack(self, slot: int, owner: int) -> str:
+        if owner == slot:
+            return "This place is yours."
+        if owner >= 0 and self.allied(slot, owner):
+            return "This place belongs to your ally %s." % self.name_of(owner)
+        if owner >= 0 and not self.watched(owner):
+            return "%s is not in the game. Nobody can besiege his land now." % self.name_of(owner)
+        return ""
+
+    def _faction(self, center: int) -> int:
+        row = self._rows().get(center)
+        return int(row[0]) if row else 0
+
+    walled = staticmethod(walled)
+
+    @staticmethod
+    def is_town(center: int) -> bool:
+        return center in TOWNS
+
+    # ---- for the kingdoms ----
+    def hand_over(self, center: int, player: int, kingdom) -> None:
+        """A king gives a castle with its villages, or takes back what he gave."""
+        for o in self.owners.values():
+            if o[2] == center:
+                o[0] = player
+                o[3:] = [] if kingdom is None else [kingdom]
+        self._changed()
+
+    def forget_gifts(self, kingdom: int) -> None:
+        for o in self.owners.values():
+            if o[3:] == [kingdom]:
+                del o[3:]
+        self._changed()
+
+    def recognise(self, places: List[int]) -> None:
+        """Peace: the kingdom no longer claims what it lost."""
+        for c in places:
+            self.owners[c][1] = 0
+        self._changed()
+
+    def call_off(self, players: List[int], faction: int) -> None:
+        for center, s in list(self.sieges.items()):
+            if s["camp"] and s["camp"][0] in players and self._faction(center) == faction:
+                self._end(center, "There is peace. The siege is over.")
+
+    def _army(self, slot: int) -> battle.Stacks:
+        fields = str(self.hub.player_state.get(slot, "")).split("|")
+        return battle.parse_stacks(fields[3]) if len(fields) > 3 else []
+
+    # ---- the assault ----
+    def why_no_assault(self, slot: int, center: int, send: bool = False) -> str:
+        """The rule for PVE "mode|C|center"."""
+        with self._lock:
+            s = self.sieges.get(center)
+            if not s or slot not in s["camp"]:
+                return "you are not besieging this place"
+            if not self._near(slot, s):
+                return "you are too far away from your camp"
+            if send and self.sides(slot, center)[1]:
+                return "another player defends the walls, you must lead the assault yourself"
+            left = s["ready"] - int(self.hub.world_hours)
+            return "the ladders need %d more hours" % left if left > 0 else ""
+
+    def sides(self, slot: int, center: int) -> Tuple[List[int], List[int]]:
+        """(who else attacks, who defends) when this player orders the assault."""
+        with self._lock:
+            s = self.sieges.get(center) or {"camp": [], "inside": []}
+
+            def here(p: int) -> bool:
+                return bool(p != slot and self.hub.link_up(p) and self._near(p, s)
+                            and self._army(p) and not self.fighting(p))
+            return [p for p in s["camp"] if here(p)], [p for p in s["inside"] if here(p)]
+
+    def assault_over(self, center: int, won: int, attackers: List[int], defenders: List[int]) -> None:
+        """won: 1 the walls are taken, 0 the attackers are beaten, 2 undecided."""
+        with self._lock:
+            for slot in defenders:
+                self._say(slot, {1: "The walls have fallen.", 0: "You have held the walls."}.get(
+                    won, "The attackers have pulled back."))
+            s = self.sieges.get(center)
+            if not s:
+                return
+            if won == 1:
+                self._taker[center] = s["camp"][0]
+                self._end(center, "The siege is over.")
+                return
+            if won == 0:                     # the beaten are prisoners now
+                s["camp"] = [p for p in s["camp"] if p not in attackers]
+            s["ready"] = int(self.hub.world_hours) + AGAIN_HOURS
+            if s["camp"]:
+                self._changed()
+            else:
+                self._end(center, "The siege is over.")
+
+    # ---- the world host ----
+    def _ended(self, slot: int, _kind: str, data: str) -> None:
+        center, _, why = data.partition("|")
+        if slot == HOST_SLOT and center.isdigit():
+            with self._lock:
+                if not any(self.fighting(p) for p in self.sieges.get(int(center), {"camp": []})["camp"]):
+                    self._end(int(center), why[:200] or "The siege is over.")
+
+    def _took(self, slot: int, _kind: str, data: str) -> None:
+        m = re.fullmatch(r"(\d{1,3})\|(\d{1,2})\|(\d{1,3})\|((?:\d{1,3}(?:/\d{1,3})*)?)", data, re.ASCII)
+        if slot != HOST_SLOT or not m or int(m[2]) not in PLAYER_SLOTS or not walled(int(m[1])):
+            return
+        center, player, was = int(m[1]), int(m[2]), int(m[3])
+        with self._lock:
+            s = self.sieges.get(center)
+            player = s["camp"][0] if s else self._taker.pop(center, player)
+            before = self.owners.get(center)
+            if before:
+                was = before[1]              # taken from another player: the kingdom still wants it
+                if before[0] != player:
+                    self.hub.send_event(before[0], "SGE", "lost|%d" % center)
+            for c in [center] + [int(v) for v in m[4].split("/") if v and int(v) in VILLAGES]:
+                self.owners[c] = [player, was, center]
+                self._ours.discard(c)
+            self._end(center, "The siege is over.")
+            self._changed()
+            self.on_taken(player, was)
+            for p in PLAYER_SLOTS:
+                if self.hub.link_up(p):
+                    self.hub.send_event(p, "SGE", "taken|%d|%s|%d" % (center, self.name_of(player), int(p == player)))
+
+    # ---- garrisons of the players ----
+    def _garrison(self, slot: int, _kind: str, data: str) -> None:
+        """The owner moved soldiers between his army and his garrison. His game
+        has done it already; the world's garrison follows if it can be true."""
+        m = re.fullmatch(r"(\d{1,3})\|(\d{1,5}:-?\d{1,4}(?:/\d{1,5}:-?\d{1,4}){0,63})", data, re.ASCII)
+        if slot not in PLAYER_SLOTS or not m:
+            return
+        center = int(m[1])
+        moved: Dict[int, int] = {}
+        for part in m[2].split("/"):
+            troop, n = part.split(":")
+            moved[int(troop)] = moved.get(int(troop), 0) + int(n)
+        with self._lock:
+            row = self._rows().get(center)
+            if self.owners.get(center, [-1])[0] != slot or not walled(center) or not row:
+                return
+            state = str(self.hub.player_state.get(slot, ""))
+            fields = state.split("|")
+            has = {int(t): int(n) for t, n, *_ in (
+                p.split(":") for p in (fields[3].split("/") if len(fields) > 3 else []) if ":" in p)}
+            there = {int(t): int(n) for t, n, *_ in (p.split(":") for p in row[4].split("/") if ":" in p)}
+            at, table, before = self._moved.get(center, (0.0, "", {}))
+            if table != row[4] or time.time() - at > GARRISON_SEC:
+                before = {}                  # the table has it already
+            for t, n in before.items():
+                there[t] = there.get(t, 0) + n
+            false = [t for t, n in moved.items() if n > has.get(t, 0) or -n > there.get(t, 0)]
+            if false:
+                self.hub.log_err("GARRISON slot %d center %d refused: %s" % (slot, center, data[:200]))
+                self.hub.store.note(slot, "reject", "garrison of %d: %s" % (center, data[:200]))
+                self.hub.send_event(slot, "SGE", "garrison|%d" % center)
+                self.hub.put_back_state(slot)
+                return
+            self._moved[center] = (time.time(), row[4],
+                                   {t: before.get(t, 0) + moved.get(t, 0) for t in {**before, **moved}})
+            added = sum(n for n in moved.values() if n > 0)
+            if added:                        # and they must be gone from his army now
+                self.hub.audit.expect_losses(slot, sum(has.values()), added)
+            taken = -sum(n for n in moved.values() if n < 0)
+            if taken:
+                self.hub.audit.allow_soldiers(slot, taken)
+            self.hub.send_event(HOST_SLOT, "GARR", data)

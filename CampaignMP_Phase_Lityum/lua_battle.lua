@@ -46,8 +46,12 @@ local gone_since = {}
 local score_base = { [0] = 0, [1] = 0 }
 local state = nil
 local cached_team = nil
-local spawn_queue = {}
-local spawn_index = 1
+-- Soldiers still to come, per team. A siege lets only so many of a side stand
+-- at the same time (most0=, most1=); the others come as those fall.
+local spawn_queue = { [0] = {}, [1] = {} }
+local spawn_begun = false
+local spawned = { [0] = 0, [1] = 0 }
+local fallen = { [0] = 0, [1] = 0 }
 local scene_ok = false
 local army_done_tick = 0
 local result_written = false
@@ -180,6 +184,7 @@ local function load_state()
     return state
   end
   local a, b, humans, armies = {}, {}, {}, {}
+  local siege, entries = false, {}
   for line in f:lines() do
     line = line:gsub("%s+", "")
     if line ~= "" and line:sub(1, 1) ~= "#" then
@@ -199,6 +204,14 @@ local function load_state()
           if slot then
             humans[tonumber(slot)] = { slot = tonumber(slot), team = tonumber(team), name = name }
           end
+        elseif key == "siege" then
+          siege = tonumber(val) == 1
+        elseif key == "entries0" or key == "entries1" or key == "walls" then
+          local list = {}
+          for e in val:gmatch("%d+") do
+            list[#list + 1] = tonumber(e)
+          end
+          entries[key] = list
         elseif key == "army" then
           local owner, team, troop, n = val:match("^(-?%d+),(%d+),(%d+),(%d+)$")
           if owner then
@@ -211,7 +224,11 @@ local function load_state()
     end
   end
   f:close()
-  state = { a = a, b = b, humans = humans, armies = armies }
+  if siege then
+    a.horse, b.horse = -1, -1      -- nobody rides up a ladder
+  end
+  state = { a = a, b = b, humans = humans, armies = armies, siege = siege, entries = entries,
+    most = { [0] = a.most0 or 1000, [1] = a.most1 or 1000 } }
   local who = {}
   for slot, h in pairs(humans) do
     who[#who + 1] = slot .. ":" .. (TEAM_NAME[h.team] or "?")
@@ -460,13 +477,57 @@ local function commander_of(owner, team, list)
   return owner == NPC_OWNER and -1 or other
 end
 
-local function enqueue_armies(armies)
-  for _, a in ipairs(armies) do
-    for _ = 1, a.count do
-      spawn_queue[#spawn_queue + 1] = { entry = a.team == 1 and 32 or 0, troop = a.troop, team = a.team, owner = a.owner }
+-- Where the next soldier of a team appears. A field battle has one place per
+-- team. A siege names its own (campaign_state entries0=, entries1=, walls=:
+-- scene entry points), used in turn; the defenders' archers go on the walls.
+local entry_turn = {}
+local function entry_for(team, troop)
+  local entries = load_state().entries or {}
+  local key = "entries" .. team
+  if team == 1 and entries.walls and cf("troop_is_guarantee_ranged", troop) then
+    key = "walls"
+  end
+  local list = entries[key]
+  if not list or #list == 0 then
+    return team == 1 and 32 or 0
+  end
+  entry_turn[key] = (entry_turn[key] or 0) % #list + 1
+  return list[entry_turn[key]]
+end
+
+-- A soldier who would come on horseback comes on foot to a siege. The server
+-- process runs for this one battle, so its troops may be changed.
+local on_foot = {}
+local function dismount(troop)
+  if on_foot[troop] then
+    return
+  end
+  on_foot[troop] = true
+  local ITP_HORSE = 1
+  for i = 0, (lhs("troop_get_inventory_capacity", troop) or 0) - 1 do
+    local item = lhs("troop_get_inventory_slot", troop, i) or -1
+    if item >= 0 and lhs("item_get_type", item) == ITP_HORSE then
+      pcall(game.troop_set_inventory_slot, troop, i, -1)
     end
   end
-  status("army queue " .. tostring(#spawn_queue))
+end
+
+local function waiting()
+  return #spawn_queue[0] + #spawn_queue[1]
+end
+
+local function enqueue_armies(armies)
+  spawn_begun = true
+  for _, a in ipairs(armies) do
+    if load_state().siege then
+      dismount(a.troop)
+    end
+    local q = spawn_queue[a.team]
+    for _ = 1, a.count do
+      q[#q + 1] = { entry = entry_for(a.team, a.troop), troop = a.troop, team = a.team, owner = a.owner }
+    end
+  end
+  status("army queue " .. waiting())
 end
 
 -- An ally may join a battle that has begun (helpers.txt, from the battle
@@ -667,11 +728,21 @@ end
 -- to see who follows whose orders.
 local function log_armies()
   local by, keys = {}, {}
+  -- Siege: how many stand higher than half way up from the attackers' place
+  -- to the defenders' (entry 10): who has come up the ladders.
+  local half
+  if load_state().siege then
+    local z = {}
+    for i, e in ipairs({ 4, 10 }) do
+      z[i] = pcall(game.entry_point_get_position, 12, e) and lhs("position_get_z", 12) or 0
+    end
+    half = (z[1] + z[2]) / 2
+  end
   for agent, f in pairs(fate) do
     if f.st == "alive" and f.row then
       local key = f.row.owner .. ":" .. f.team
       if not by[key] then
-        by[key] = { n = 0, x = 0, y = 0 }
+        by[key] = { n = 0, x = 0, y = 0, up = 0 }
         keys[#keys + 1] = key
       end
       local a = by[key]
@@ -679,6 +750,9 @@ local function log_armies()
         a.n = a.n + 1
         a.x = a.x + (lhs("position_get_x", 11) or 0) / 100
         a.y = a.y + (lhs("position_get_y", 11) or 0) / 100
+        if half and (lhs("position_get_z", 11) or 0) > half then
+          a.up = a.up + 1
+        end
       end
     end
   end
@@ -686,6 +760,7 @@ local function log_armies()
   for i, key in ipairs(keys) do
     local a = by[key]
     keys[i] = string.format("%s n=%d at %.0f,%.0f", key, a.n, a.x / math.max(a.n, 1), a.y / math.max(a.n, 1))
+      .. (half and " up=" .. a.up or "")
   end
   status("armies " .. table.concat(keys, " | "))
 end
@@ -701,7 +776,7 @@ local function maybe_finish_round(st, list, n)
   if tick_n < army_done_tick + 10 then
     return
   end
-  local up = { [0] = n[0].alive, [1] = n[1].alive }
+  local up = { [0] = n[0].alive + #spawn_queue[0], [1] = n[1].alive + #spawn_queue[1] }
   for _, info in ipairs(list) do
     if up[info.team] and info.agent and info.agent >= 0 and cf("agent_is_alive", info.agent) then
       up[info.team] = up[info.team] + 1
@@ -762,9 +837,17 @@ local function flush_visitors(limit)
       return game.modify_visitors_at_site(scene)
     end)
   end
-  local n = 0
-  while spawn_index <= #spawn_queue and n < limit do
-    local job = spawn_queue[spawn_index]
+  local n, most = 0, load_state().most
+  local function next_job()
+    for _, team in ipairs(n % 2 == 0 and { 0, 1 } or { 1, 0 }) do
+      if #spawn_queue[team] > 0 and spawned[team] - fallen[team] < most[team] then
+        spawned[team] = spawned[team] + 1
+        return table.remove(spawn_queue[team], 1)
+      end
+    end
+  end
+  local job = next_job()
+  while job do
     if scene then
       pcall(function()
         return game.modify_visitors_at_site(scene)
@@ -780,12 +863,12 @@ local function flush_visitors(limit)
         .. " team=" .. job.team .. " owner=" .. job.owner .. " group=" .. group
         .. " ok=" .. tostring(ok) .. " err=" .. tostring(err)
     )
-    spawn_index = spawn_index + 1
     n = n + 1
+    job = n < limit and next_job() or nil
   end
-  if spawn_index > #spawn_queue and #spawn_queue > 0 then
+  if not army_done and n < limit then
     army_done = true
-    status("army spawn finished")
+    status("army spawn finished" .. (waiting() > 0 and ", " .. waiting() .. " wait for their turn" or ""))
   end
 end
 
@@ -812,6 +895,8 @@ local function scene_ready()
   return false
 end
 
+local placed, siege_since = {}, nil     -- player id -> agent brought to his place
+local siege_tick
 local function check_reload()
   local ok, f = pcall(io.open, "reload_battle.txt", "r")
   if not ok or not f then
@@ -825,8 +910,9 @@ local function check_reload()
   army_done = false
   first_ready, gone_since = 0, {}
   slot_of, pid_of = {}, {}
-  spawn_queue = {}
-  spawn_index = 1
+  spawn_queue, spawn_begun = { [0] = {}, [1] = {} }, false
+  spawned, fallen = { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }
+  on_foot, placed, siege_since = {}, {}, nil
   scene_ok = false
   army_done_tick = 0
   result_written = false
@@ -838,6 +924,31 @@ local function check_reload()
   helpers = {}
   status("battle reload — new campaign_state")
   load_state()
+end
+
+-- Siege: a player appears where the field battle puts him; bring him to his
+-- side's place. After a while the garrison comes out of its last corners, as
+-- in the campaign's own sieges.
+local SIEGE_CHARGE_TICKS = 360
+local GRC_EVERYONE, MORDR_CHARGE = 9, 2
+function siege_tick(st, humans)
+  if not st.siege then
+    return
+  end
+  for _, info in ipairs(humans) do
+    local list = st.entries["entries" .. info.team]
+    if list and info.agent and info.agent >= 0 and placed[info.id] ~= info.agent
+      and cf("agent_is_alive", info.agent) and pcall(game.entry_point_get_position, 13, list[1]) then
+      placed[info.id] = info.agent
+      pcall(game.agent_set_position, info.agent, 13)
+      status("player " .. info.id .. " stands at entry " .. list[1])
+    end
+  end
+  siege_since = siege_since or tick_n
+  if tick_n - siege_since == SIEGE_CHARGE_TICKS then
+    pcall(game.team_give_order, 1, GRC_EVERYONE, MORDR_CHARGE)
+    status("the garrison charges")
+  end
 end
 
 local function dedicated_tick()
@@ -919,18 +1030,24 @@ local function dedicated_tick()
       first_ready = tick_n
     end
     local all_in = here_n[0] == want_n[0] and here_n[1] == want_n[1]
-    if #spawn_queue > 0 or (sides_in and (all_in or tick_n - first_ready >= JOIN_WAIT_TICKS)) then
-      if #spawn_queue == 0 then
+    if spawn_begun or (sides_in and (all_in or tick_n - first_ready >= JOIN_WAIT_TICKS)) then
+      if not spawn_begun then
         enqueue_armies(st.armies)
         score_base = { [0] = lhs("team_get_score", 0) or 0, [1] = lhs("team_get_score", 1) or 0 }
       end
       flush_visitors(8)
     end
+  elseif army_done and waiting() > 0 and not result_written then
+    flush_visitors(8)
   end
-  if #spawn_queue == 0 or result_written then
+  if not spawn_begun or result_written then
     return
   end
   local n = count_team_humans(st)
+  for team = 0, 1 do
+    fallen[team] = n[team].killed + n[team].wounded
+  end
+  siege_tick(st, humans)
   sync_commanders(humans)
   -- ESC/disconnect: a side whose players are all gone forfeits, but one
   -- player left on it fights on. Grace first: the client bridge relaunches a

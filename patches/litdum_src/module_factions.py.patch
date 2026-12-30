@@ -1,8 +1,8 @@
 diff --git a/module_factions.py b/module_factions.py
-index b016ea6..eb7ecfa 100644
+index b016ea6..5c158bf 100644
 --- a/module_factions.py
 +++ b/module_factions.py
-@@ -58,4 +58,10 @@ factions = [
+@@ -58,4 +58,18 @@ factions = [
    ("peasant_rebels", "{!}Peasant_Rebels", 0, 0.0, [("player_faction", -0.4),("player_supporters_faction", -0.1),("kingdom_1", -0.1),("kingdom_2", -0.1),("kingdom_3", -0.1),("kingdom_4", -0.1),("kingdom_5", -0.1),("kingdom_6", -0.1),("peasant_rebels", 1),("noble_refugees", -1)], []),
    ("noble_refugees", "{!}Noble_Refugees", 0, 0.0, [("peasant_rebels", -1),("noble_refugees", 0.5)], []),
    ("ccoop_all_stars", "All_Stars", 0, 0.0, [("ccoop_all_stars", 0.5)], []),
@@ -12,5 +12,13 @@ index b016ea6..eb7ecfa 100644
 +  ("rp_battle", "{!}Battle", 0, 0.5, [("remote_player", -1.00)], [], 0xAA3333),
 +  # Players who are allies: their own colour on the map.
 +  ("rp_ally", "Ally", 0, 0.9, [("player_faction", 1.00),("commoners", 1.00),("neutral", 1.00),("remote_player", 1.00),("rp_battle", -1.00)], [], 0x66FF33),
++  # Castles, towns and villages the players own (siege.py). The kingdoms a
++  # place was taken from are set against it at run time (Lua wor_siege).
++  ("rp_lands", "Free Lands", 0, 0.5, [("remote_player", 1.00),("rp_ally", 1.00)], [], 0x55DDEE),
++  # Kingdoms the players found (kingdom.py); Lua wor_king names and colours them.
++  ("rp_kingdom_1", "Kingdom of the Players", 0, 0.9, [("remote_player", 1.00),("rp_ally", 1.00)], [], 0x55DDEE),
++  ("rp_kingdom_2", "Kingdom of the Players", 0, 0.9, [("remote_player", 1.00),("rp_ally", 1.00)], [], 0x55DDEE),
++  ("rp_kingdom_3", "Kingdom of the Players", 0, 0.9, [("remote_player", 1.00),("rp_ally", 1.00)], [], 0x55DDEE),
++  ("rp_kingdom_4", "Kingdom of the Players", 0, 0.9, [("remote_player", 1.00),("rp_ally", 1.00)], [], 0x55DDEE),
  ]
 \ No newline at end of file
