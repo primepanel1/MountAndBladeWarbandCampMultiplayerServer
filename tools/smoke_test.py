@@ -793,9 +793,19 @@ def siege() -> None:
     had = sum(army(0).values())
     cmd(lua_dir(0), "siege|men|%d,%d,12" % (castle, next(t for t, n in army(0).items() if t in (50, 55) and n > 12)))
     wait(lambda _st: everywhere(12), 40, "his 12 soldiers guard it in every game")
+    look = lambda s: tuple(centers(s)[castle][k] for k in ("faction", "garrison", "defenders", "state"))   # noqa: E731
+    say("      before the restart (faction, garrison, defenders, state): %s" % (look(HOST),))
     reborn()
+    first = look(HOST)
+    say("      after it: world host %s, player B %s" % (first, look(1)))
+    if first[:2] != (PLAYERS_LAND, 12):
+        raise RuntimeError("the world host did not get the garrison back: %s" % (first,))
     restart(0)
-    wait(lambda _st: seen("owner", 0, 1) == [1, 2] and everywhere(12), 60, "it is still his, with its garrison")
+    # An army of the game may besiege the weak castle by now (state 5) and kill
+    # its soldiers: every game must show what the world host has.
+    wait(lambda _st: seen("owner", 0, 1) == [1, 2] and seen("faction", 0, 1, HOST) == [PLAYERS_LAND] * 3
+         and len(set(seen("garrison", 0, 1, HOST))) == 1, 60, "it is still his, and every game shows the same garrison")
+    say("      now: %s" % (look(HOST),))
     if sum(army(0).values()) != had - 12:
         raise RuntimeError("his army has %d soldiers, expected %d" % (sum(army(0).values()), had - 12))
 
@@ -844,6 +854,31 @@ def take_castle() -> int:
     raise RuntimeError("his soldiers did not take the castle")
 
 
+def service() -> None:
+    """Player B serves a kingdom of the game, by oath and on a contract; his
+    new game knows it all again."""
+    def stand() -> list:
+        out = cmd(lua_dir(1), "king")
+        return re.search(r"stand (\S+)", out)[1].split("|")
+
+    say("      before: %s" % "|".join(stand()))
+    lord = 17
+    cmd(lua_dir(1), "script|player_join_faction|%d" % lord)
+    cmd(lua_dir(1), "script|set_player_relation_with_faction|%d,35" % lord)
+    cmd(lua_dir(1), "script|set_player_relation_with_faction|15,-20")
+    cmd(lua_dir(1), "gv|player_has_homage|1")
+    cmd(lua_dir(1), "gv|mercenary_service_next_renew_day|250")
+    had = stand()
+    if had[1:] != [str(lord), "1", "250"] or had[0].split(",")[0] != "-20" or had[0].split(",")[2] != "35":
+        raise RuntimeError("he did not join: %s" % had)
+    time.sleep(12)
+    restart(1)
+    wait(lambda _st: stand() == had, 40, "he still serves faction %d: %s" % (lord, "|".join(had)))
+    time.sleep(10)
+    if stand() != had:
+        raise RuntimeError("it did not last: %s" % stand())
+
+
 def kingdom() -> None:
     """Two players found a kingdom, make war and peace, share land and gold;
     it is all there after a restart."""
@@ -856,6 +891,11 @@ def kingdom() -> None:
     say("      it is at war with faction %d, whose castle it was" % was)
     seen = lambda what, *slots: [centers(s)[castle][what] for s in slots]      # noqa: E731
     wait(lambda _st: seen("faction", 0, 1, HOST) == [KINGDOM] * 3, 40, "the castle shows the kingdom's colours")
+    time.sleep(4)           # the map names new places every game hour
+    names = [cmd(lua_dir(s), "siege|name|%d" % castle).split("\n")[0] for s in (0, 1, HOST)]
+    if any(n.count("(Castle)") > 1 for n in names):
+        raise RuntimeError("its name was changed: %s" % names)
+    say("      its name: %s" % names)
     order(0, "invite,1")
     time.sleep(3)
     order(1, "yes,0")
@@ -1020,7 +1060,7 @@ def two_battles() -> None:
 
 
 def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool, talk: bool,
-         inn: bool, tasks: bool, walls: bool, crown: bool) -> None:
+         inn: bool, tasks: bool, walls: bool, crown: bool, oath: bool) -> None:
     say("starting the server")
     spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -1061,6 +1101,8 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
         siege()
     if crown:
         kingdom()
+    if oath:
+        service()
     if lord:
         used: set = set()
         for escapes in (False, True):
@@ -1113,6 +1155,7 @@ def main() -> int:
     ap.add_argument("--quests", action="store_true")
     ap.add_argument("--siege", action="store_true")
     ap.add_argument("--kingdom", action="store_true")
+    ap.add_argument("--service", action="store_true")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--installed", type=Path)
     args = ap.parse_args()
@@ -1147,7 +1190,7 @@ def main() -> int:
     error = ""
     try:
         play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social,
-             args.tavern, args.quests, args.siege, args.kingdom)
+             args.tavern, args.quests, args.siege, args.kingdom, args.service)
     except KeyboardInterrupt:
         error = "stopped by hand"
     except Exception as exc:        # whatever it was: the games must be closed and the files put back

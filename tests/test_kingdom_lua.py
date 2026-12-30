@@ -63,6 +63,7 @@ def host(tmp_path, monkeypatch):
     return King(tmp_path, monkeypatch, host=True)
 
 
+@pytest.mark.skipif(not (SRC / "ID_factions.py").is_file(), reason="needs the module system (tools/setup_dev.py)")
 def test_the_factions_are_where_lua_and_the_server_think():
     import kingdom
     ids = dict(re.findall(r"fac_(\w+) = (\d+)", (SRC / "ID_factions.py").read_text(encoding="utf-8")))

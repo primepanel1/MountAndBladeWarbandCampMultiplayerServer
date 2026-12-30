@@ -4531,7 +4531,9 @@ end
 
 -- Tests: "c faction lord owner siege ready soldiers defenders distance state"
 function sg.command(a, b)
-  if a == "men" then
+  if a == "name" then
+    return sg.place(tonumber(b))
+  elseif a == "men" then
     local c, troop, n = tostring(b):match("(%d+),(%d+),(%-?%d+)")
     c, troop, n = tonumber(c), tonumber(troop), tonumber(n)
     _G.wor_garrison(c)

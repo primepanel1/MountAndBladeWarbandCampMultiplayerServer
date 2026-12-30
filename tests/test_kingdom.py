@@ -336,8 +336,8 @@ def test_members_owe_a_part_of_their_income(server):
     assert kingdoms().all[0]["due"] == {1: 100}
     wait_for(lambda: news(b)[2] == "100", what="the bill")
     b.event("KING", "due|" + state(gold=30))
-    wait_for(lambda: kingdoms().all[0]["treasury"] == 30, what="what he has")
-    assert kingdoms().all[0]["due"] == {1: 70} and gold(server, 1) == 0
+    wait_for(lambda: gold(server, 1) == 0, what="what he has")
+    assert kingdoms().all[0]["due"] == {1: 70} and kingdoms().all[0]["treasury"] == 30
     for _ in range(9):
         after(server, 7)
     assert kingdoms().all[0]["due"] == {1: 300}         # it does not grow for ever

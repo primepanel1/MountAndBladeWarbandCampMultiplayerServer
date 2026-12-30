@@ -78,3 +78,14 @@ def test_no_negated_script_calls():
     """The engine ignores neg| in front of call_script: such a condition never holds."""
     src = DEV / "CampaignMP_Phase_Lityum" / "litdum_src" / "module_remote_player.py"
     assert "(neg|call_script" not in src.read_text(encoding="utf-8")
+
+
+def test_a_place_is_named_only_once():
+    """Native clears slot 400 of a place that changes hands: the "(Castle)" in
+    front of its name must not depend on that slot."""
+    src = DEV / "CampaignMP_Phase_Lityum" / "litdum_src" / "module_remote_player.py"
+    script = src.read_text(encoding="utf-8").split('("remote_player_apply_map_name_tags"', 1)[1].split("\n   ]),", 1)[0]
+    rename = script.index("(str_store_party_name, s1")
+    assert '(eq, "$g_remote_player_names_tagged", 0),' in script[:rename]
+    mark = script.index('(party_set_slot, ":party_no", slot_party_name_tagged, 1)')
+    assert '(eq, ":tag_kind", 0),' in script[rename:mark]

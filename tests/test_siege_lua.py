@@ -107,6 +107,7 @@ def host(tmp_path, monkeypatch):
     return h
 
 
+@pytest.mark.skipif(not (SRC / "ID_factions.py").is_file(), reason="needs the module system (tools/setup_dev.py)")
 def test_numbers_match_the_module():
     ids = (SRC / "ID_factions.py").read_text()
     assert "fac_rp_lands = %d" % LANDS in ids

@@ -58,6 +58,8 @@ theirs, with its garrison, after the server, the world host and the owner's game
 `--kingdom` (about 25 minutes, works without a Steam login) takes a castle with "send troops", founds a kingdom with both
 players and tries war, peace, the treasury and a fief. All of it must survive a restart.
 
+`--service` (about 5 minutes, no Steam login) lets player B join a kingdom of the game and starts his game again.
+
 `--players 3 --two` (about 8 minutes) needs a third client folder (`py -3 tools/setup_dev.py --clients 3`). All three
 players must see each other on the map; then two of them duel while the third fights bandits on another battle server.
 

@@ -598,6 +598,10 @@ remote_player_scripts = [
          (eq, ":ptype", spt_village),
          (assign, ":tag_kind", 3),
        (try_end),
+       # A place is named once, in a new world: Native uses the same slot (400) for
+       # its tax rate and clears it when the place changes hands.
+       (this_or_next|eq, ":tag_kind", 0),
+       (eq, "$g_remote_player_names_tagged", 0),
        (str_store_party_name, s1, ":party_no"),
        (try_begin),
          (eq, ":tag_kind", 1),
@@ -612,6 +616,7 @@ remote_player_scripts = [
          (str_store_string, s0, "str_rp_name_npc_s1"),
        (try_end),
        (party_set_name, ":party_no", s0),
+       (eq, ":tag_kind", 0),
        (party_set_slot, ":party_no", slot_party_name_tagged, 1),
      (try_end),
      (assign, "$g_remote_player_names_tagged", 1),
