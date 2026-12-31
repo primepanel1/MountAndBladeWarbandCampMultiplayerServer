@@ -247,3 +247,14 @@ def test_the_loading_pictures_are_encoded_right():
         assert b"".join(five[i + 8:i + 16] for i in range(0, len(five), 16)) == slow_dxt1(im)
         alpha = list(both.getchannel("A").crop((0, 0, 4, 4)).getdata())
         assert (five[0], five[1]) == (max(alpha), min(alpha))
+
+
+def test_a_click_that_came_to_nothing_is_seen(tmp_path):
+    clicker = load_module("menu_clicker_screens", DEV / "game" / "menu" / "start_pause_poc.py")
+    ready, log = tmp_path / "menu_ready.txt", tmp_path / "poc_status.txt"
+    assert not clicker._still_in_menu(ready)                  # no log: as before, no more clicks
+    log.write_text("19:19:17 SCREEN push 6 map\n22:40:21 SCREEN push 4 main_menu\n22:40:21 presence\n")
+    assert clicker._still_in_menu(ready) and not clicker._left_menu(os.getpid(), ready, 0.2)
+    with log.open("a") as f:
+        f.write("22:40:25 SCREEN push 3 loading\n")
+    assert not clicker._still_in_menu(ready) and clicker._left_menu(os.getpid(), ready, 0.2)

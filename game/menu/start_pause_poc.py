@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import struct
@@ -594,8 +595,28 @@ def _click_client_center(hwnd) -> bool:
         _on_top(hwnd, False)
 
 
+def _still_in_menu(ready: Path) -> bool:
+    """The Lua writes every change of screen down, next to menu_ready.txt."""
+    try:
+        with (ready.parent / "poc_status.txt").open("rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 65536))
+            screens = [ln for ln in f.read().splitlines() if b"SCREEN push" in ln]
+    except OSError:
+        return False
+    return bool(screens) and screens[-1].endswith(b" main_menu")
+
+
+def _left_menu(pid: int, ready: Path, seconds: float) -> bool:
+    end = time.time() + seconds
+    while _still_in_menu(ready) and _pid_alive(pid):
+        if time.time() > end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def click_engine_menu(pid: int, ready: Path) -> int:
-    """Hit the hidden fullscreen Start New Game once, then leave the mouse alone.
+    """Hit the hidden fullscreen Start New Game, then leave the mouse alone.
 
     Extra clicks after the map loads land on Praven (screen center) and steal
     the cursor. Lua already skips the skill wizard.
@@ -639,8 +660,16 @@ def click_engine_menu(pid: int, ready: Path) -> int:
             if _pid_alive(pid):
                 hwnd = _find_game_hwnd(pid) or hwnd
                 _click_client_center(hwnd)
+            # 31.12.2026: both clicks came to nothing and the server waited forever.
+            for n in range(10):
+                if _left_menu(pid, ready, 3.0):
+                    break
+                _log("still in the menu: click again (%d)" % (n + 1))
+                hwnd = _find_game_hwnd(pid) or hwnd
+                _foreground(hwnd)
+                _click_client_center(hwnd)
             user32.SetCursorPos(saved[0], saved[1])
-            _log("clicked Start New Game x2, cursor restored")
+            _log("clicked Start New Game, cursor restored")
             return 0
         time.sleep(0.2)
     _log("Engine menu skip timed out")
