@@ -18,6 +18,8 @@
     py -3 tools/smoke_test.py --siege      two allies take a castle, man it, and it outlives a restart (~15 min)
     py -3 tools/smoke_test.py --tournament   a tournament together: three rounds and the prize (~6 min)
     py -3 tools/smoke_test.py --kingdom    a kingdom, its wars, gold and lords; no Steam needed (~20 min)
+    py -3 tools/smoke_test.py --panel --town --duel   the town and the battle in the Pterodactyl panel
+                                           (panel_setup.py first)
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
@@ -197,6 +199,18 @@ def script_errors(since: float) -> list[str]:
     return out
 
 
+PANEL = None       # with --panel: the panel's client
+
+
+def panel_log(kind: str, scene: str = "") -> str:
+    """What the Lua of a server in the panel has written down: the place's, or
+    the one of the battle that runs."""
+    module = "LitdumBattle" if kind == "battle" else "LocationMP"
+    port = battle_status()["port"] if kind == "battle" else 0
+    server = next((s for s in PANEL.known if s.kind == kind and (s.scene == scene or s.port == port)), None)
+    return "" if server is None else PANEL.read(server, "game/Modules/%s/lua/poc_status.txt" % module) or ""
+
+
 def lua_dir(slot: int, runtime: str = RT) -> Path:
     return GAME / SLOTS[slot] / runtime / "Modules" / ("LitdumSrcW" if slot == HOST else "LitdumSrcA") / "lua"
 
@@ -247,8 +261,13 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
     battle_lua = GAME / SLOTS[HOST] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
 
     def lua_log() -> str:
+        if PANEL:
+            if battle_status()["state"] == "running":
+                seen.append(panel_log("battle") or seen[-1])
+            return seen[-1]
         return battle_lua.read_text(encoding="utf-8", errors="replace")
 
+    seen = [""]
     at = battle_status()["last_result_at"]
     wait(lambda _st: battle_status()["state"] == "running", 40, "the battle server runs it")
     wait(lambda _st: "army spawn finished" in lua_log(), 150, "both joined and the soldiers are on the field")
@@ -572,8 +591,15 @@ def town() -> None:
     spawn("location bridge", SLOTS[0], LIT + "/start_location_bridge.py")
     ask = lua_dir(0) / "location_request.txt"
     began = time.time()
+    before = panel_log("location", "town_6_castle") if PANEL else ""
+    if PANEL:
+        say("      the place in the panel: %d lines in its log, the last: %s" % (
+            len(before.splitlines()), (before.splitlines() or ["-"])[-1]))
 
     def inside() -> bool:
+        if PANEL:
+            text = panel_log("location", "town_6_castle")
+            return text != before and any("ded tick" in ln and " p" in ln for ln in text.splitlines()[-3:])
         log = towns[HOST] / "poc_status.txt"
         return log.is_file() and log.stat().st_mtime > began and any(
             "ded tick" in ln and " p" in ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines()[-3:])
@@ -592,6 +618,7 @@ def town() -> None:
         go()
         wait(lambda _st: password.is_file(), 100, "the town is open and player A got its password")
         right = password.read_text(encoding="ascii").strip()
+        say("      it is at " + (towns[0] / "connect_addr.txt").read_text(encoding="ascii").strip())
         if len(right) < 12:
             raise RuntimeError("the town has no password")
         calls, end = dialled(), time.time() + 90
@@ -600,6 +627,10 @@ def town() -> None:
             time.sleep(0.05)
         if dialled() == calls:
             raise RuntimeError("player A's town window never tried to connect")
+        text = (towns[0] / "poc_status.txt").read_text(encoding="utf-8", errors="replace")
+        asked = re.findall(r"CONNECT #\d+ via \S+ .*?addr=(\S+)", text)[-1]
+        if PANEL and asked.split(":")[0] != PANEL.host:
+            raise RuntimeError("player A's game looks for the town at %s" % asked)
         end = time.time() + 20
         while time.time() < end:
             if inside():
@@ -1268,7 +1299,7 @@ def stop() -> None:
 
 
 def main() -> int:
-    global LOGS, SESSIONS
+    global LOGS, SESSIONS, PANEL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--watch", type=float, default=30)
     ap.add_argument("--battle", action="store_true")
@@ -1285,6 +1316,7 @@ def main() -> int:
     ap.add_argument("--service", action="store_true")
     ap.add_argument("--tournament", action="store_true")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--panel", action="store_true")
     ap.add_argument("--installed", type=Path)
     args = ap.parse_args()
     if args.installed:
@@ -1311,6 +1343,13 @@ def main() -> int:
     sys.path.insert(0, str(DEV / "CampaignMP_Phase7"))
     import profiles_util
 
+    config = GAME / SLOTS[HOST] / "config.json"
+    settings = config.read_bytes()
+    if args.panel:
+        import panel_api
+
+        PANEL = panel_api.Panel()
+        PANEL.known = PANEL.servers()
     SESSIONS = test_accounts()
     trust_the_server()
     keep = [profiles_util.live_profiles_path()]
@@ -1318,6 +1357,8 @@ def main() -> int:
     began = time.time()
     error = ""
     try:
+        if args.panel:
+            config.write_text(json.dumps(dict(json.loads(settings), panel=True), indent=2), encoding="utf-8")
         play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social,
              args.tavern, args.quests, args.siege, args.kingdom, args.service, args.tournament)
     except KeyboardInterrupt:
@@ -1330,6 +1371,7 @@ def main() -> int:
         say("left running; the save and profiles are NOT put back")
     else:
         stop()
+        config.write_bytes(settings)
         found = script_errors(began) or found   # the engine writes the rest on exit
         for p, data in saved.items():
             if data is not None:

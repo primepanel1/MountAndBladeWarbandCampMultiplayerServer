@@ -662,7 +662,7 @@ def _start_one_client(slot: str) -> int | None:
         )
     try:
         proc = start_mp_client(app_slot, exe, server_access.profile_names("Player")[server_access.player_number()],
-                               team, hidden=False, port=SESSION.port or PORT)
+                               team, hidden=False, port=SESSION.port or PORT, host=SESSION.host or LOCATION_HOST)
     except Exception as exc:
         log("mp client failed %s: %s — campaign stays up" % (slot, exc))
         _note_connect_fail(slot)

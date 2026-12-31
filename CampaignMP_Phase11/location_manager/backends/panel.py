@@ -56,6 +56,8 @@ class PanelBackend:
         at, running = self._seen.get(port, (0.0, False))
         if not running or time.time() - at > FRESH_SEC:
             running = self.panel.state(server) == "running"
+            if running:
+                self.panel.learn_password(server)
             self._seen[port] = (time.time(), running)
         return running
 
@@ -71,6 +73,7 @@ class PanelBackend:
             self.panel.power(server, "start")
         if not self.panel.wait_running(server, 60.0):
             raise RuntimeError("%s did not open in the panel" % mp_scene)
+        self.panel.learn_password(server)
         self._seen[server.port] = (time.time(), True)
         return server.port
 

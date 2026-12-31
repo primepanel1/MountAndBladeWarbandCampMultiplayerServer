@@ -144,6 +144,12 @@ def test_a_town_is_open_at_once_and_says_where(towns, panel):
         towns.ask("town_4_tavern")                      # the panel has none for it
 
 
+def test_the_password_is_the_one_the_server_runs_with(towns, panel):
+    panel.servers["t2"]["files"]["game/server.txt"] = b"set_pass_admin no\r\nset_pass older\r\nset_map x\r\n"
+    panel.servers["t2"]["pass"] = "newer"               # changed in the panel, not started again since
+    assert towns.ask("town_2_tavern")["password"] == "older"
+
+
 def test_a_town_that_is_off_is_started(towns, panel):
     panel.servers["t3"]["state"] = "offline"
     assert towns.ask("town_3_tavern")["status"] == "READY"
@@ -206,7 +212,7 @@ def test_a_battle_in_the_panel(fight, panel, tmp_path):
         while fight.LUA + "helpers.txt" not in s["files"]:
             time.sleep(0.02)
         seen.append(s["files"][fight.LUA + "helpers.txt"])
-        s["files"][fight.LUA + "battle_result.txt"] = b"winner=0\n"
+        s["files"][fight.LUA + "battle_result.txt"] = b"winner=0\r\n"
 
     who = threading.Thread(target=player, daemon=True)
     who.start()
@@ -264,3 +270,13 @@ def test_the_server_bundle_has_the_parts():
     server = text[:text.index('"CampaignMP_Phase11", out / "CampaignMP_Phase11"', text.index("Phase 11: location manager") + 200)]
     for name in ("panel_api.py", "panel_setup.py", "panel_battle.py"):
         assert '"%s"' % name in server, name
+
+
+def test_the_town_window_looks_where_the_server_said(monkeypatch, tmp_path):
+    """Opening it used to write 127.0.0.1 over the address."""
+    towns = load_module("p10_location_test", DEV / "CampaignMP_Phase10" / "start_location_test.py")
+    monkeypatch.setattr(towns, "MOD", tmp_path)
+    towns.write_mp_team(0, True, port=7301, host="game.example")
+    assert (tmp_path / "lua" / "connect_addr.txt").read_text().strip() == "game.example:7301"
+    bridge = (DEV / "CampaignMP_Phase_Lityum" / "start_location_bridge.py").read_text(encoding="utf-8")
+    assert "host=SESSION.host or LOCATION_HOST)" in bridge

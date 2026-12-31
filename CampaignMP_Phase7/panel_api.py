@@ -108,7 +108,7 @@ class Panel:
         """A file of the server, None while there is none."""
         try:
             return self.ask("GET", "/servers/%s/files/contents?file=%s" % (
-                server.id, urllib.parse.quote(path, safe=""))).decode("utf-8", "replace")
+                server.id, urllib.parse.quote(path, safe=""))).decode("utf-8", "replace").replace("\r\n", "\n")
         except PanelError as exc:
             if exc.code in (404, 500):
                 return None
@@ -119,6 +119,13 @@ class Panel:
 
     def delete(self, server: Server, folder: str, names: list) -> None:
         self.ask("POST", "/servers/%s/files/delete" % server.id, {"root": "/" + folder, "files": names})
+
+    def learn_password(self, server: Server) -> None:
+        """The one the server runs with: a change made in the panel counts
+        only from its next start."""
+        text = self.read(server, "game/server.txt") or ""
+        server.password = next((ln.split(None, 1)[1].strip() for ln in text.splitlines()
+                                if ln.startswith("set_pass ")), server.password)
 
     def new_password(self, server: Server) -> None:
         """For its next start. Whoever knew the old one stays outside then."""

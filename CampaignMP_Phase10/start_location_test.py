@@ -194,14 +194,14 @@ def kill_phase10() -> None:
         time.sleep(2)
 
 
-def write_mp_team(team: int, join: bool, port: int | None = None) -> None:
+def write_mp_team(team: int, join: bool, port: int | None = None, host: str = "127.0.0.1") -> None:
     lua = MOD / "lua"
     lua.mkdir(parents=True, exist_ok=True)
     (lua / "team.txt").write_text("%d\n" % team, encoding="ascii")
     (lua / "join_now.txt").write_text("1\n" if join else "0\n", encoding="ascii")
     # Do NOT hardcode 7250 — Location Manager may use any port (tavern/center/…).
     if port is not None:
-        (lua / "connect_addr.txt").write_text("127.0.0.1:%d\n" % int(port), encoding="ascii")
+        (lua / "connect_addr.txt").write_text("%s:%d\n" % (host, int(port)), encoding="ascii")
 
 
 def wait_lua(needle: str, timeout: float) -> bool:
@@ -268,6 +268,7 @@ def start_mp_client(
     team: int,
     hidden: bool = False,
     port: int | None = None,
+    host: str = "127.0.0.1",
 ) -> subprocess.Popen:
     """Launch Location MP client.
 
@@ -275,7 +276,7 @@ def start_mp_client(
     """
     # GUI game: flags=0. CREATE_NO_WINDOW can prevent DlEmWin from ever appearing.
     flags = 0
-    write_mp_team(team, True, port=port if port is not None else PORT)
+    write_mp_team(team, True, port=port if port is not None else PORT, host=host)
     backup_live_profiles()
     mp_name = mp_profile_name(profile)
     print(
