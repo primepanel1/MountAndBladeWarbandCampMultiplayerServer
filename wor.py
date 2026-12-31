@@ -51,6 +51,9 @@ def test(args: list) -> int:
             total[what] += int(n)
         if code or not found:
             print("\n=== %s\n%s" % (name, out))
+            if os.environ.get("GITHUB_ACTIONS"):       # shown on the run's page, also to who cannot open its log
+                for line in re.findall(r"^(?:FAILED|ERROR) .*", out, re.M)[:5] or [name + " did not finish"]:
+                    print("::error::" + line.strip())
     bad = [name for name, (code, _out) in results.items() if code]
     print(", ".join("%d %s" % (n, what) for what, n in sorted(total.items())) + (" - FAILED: " + ", ".join(bad) if bad else ""))
     return 1 if bad else 0

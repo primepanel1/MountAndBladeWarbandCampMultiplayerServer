@@ -137,8 +137,8 @@ def test_it_stops_after_a_server_that_was_killed(campaign):
     server = subprocess.Popen([sys.executable, "-c", code, str(CTRL), str(campaign / "pgdata"),
                                str(campaign / "secrets" / "database.key")], stdout=subprocess.PIPE)
     assert server.stdout.readline().strip() == b"up"
-    subprocess.run(["taskkill", "/F", "/T", "/PID", str(server.pid)], capture_output=True, check=True)
-    server.wait()
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(server.pid)], capture_output=True)
+    server.wait(10)         # taskkill also complains when a child of it was just gone by itself
     server.stdout.close()
     wait_for(lambda: not (campaign / "pgdata" / "postmaster.pid").exists(), timeout=20, what="the database to stop")
 
