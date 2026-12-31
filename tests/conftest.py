@@ -14,7 +14,7 @@ import pytest
 
 DEV = Path(__file__).resolve().parent.parent
 CTRL = DEV / "CampaignMP_Phase7" / "external_controller"
-LIT = DEV / "CampaignMP_Phase_Lityum"
+LIT = DEV / "game"
 for p in (Path(__file__).resolve().parent, CTRL):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))

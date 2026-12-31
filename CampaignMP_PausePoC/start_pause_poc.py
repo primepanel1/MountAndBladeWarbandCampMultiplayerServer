@@ -56,7 +56,7 @@ class POINT(ctypes.Structure):
 
 def _apply_game_icon(hwnd) -> None:
     try:
-        launch = WARBAND / "LAUNCHER_PRIME"
+        launch = WARBAND / "launcher"
         if str(launch) not in sys.path:
             sys.path.insert(0, str(launch))
         from mount_launcher.services.app_icon import apply_hwnd_icon
@@ -68,7 +68,7 @@ def _apply_game_icon(hwnd) -> None:
 
 def _patch_wse2_icons() -> None:
     try:
-        launch = WARBAND / "LAUNCHER_PRIME"
+        launch = WARBAND / "launcher"
         if str(launch) not in sys.path:
             sys.path.insert(0, str(launch))
         from mount_launcher.services.app_icon import patch_wse2_exes
@@ -117,7 +117,7 @@ def quit_flag_path() -> Path:
 
 def _esc_bg_sources() -> list[Path]:
     warband = HERE.parent
-    prime = warband / "LAUNCHER_PRIME"
+    prime = warband / "launcher"
     ordered: list[Path] = []
     cfg = prime / "config.json"
     if cfg.is_file():
@@ -148,7 +148,7 @@ def _esc_bg_sources() -> list[Path]:
 
 
 def _launcher_logo_png() -> Path | None:
-    prime = WARBAND / "LAUNCHER_PRIME"
+    prime = WARBAND / "launcher"
     for name in (
         "Mount_&_Blade_Warband_logo.png",
         "mount_&_blade_warband_logo.png",

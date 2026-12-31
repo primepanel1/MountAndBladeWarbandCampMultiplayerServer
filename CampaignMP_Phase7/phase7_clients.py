@@ -234,7 +234,7 @@ def wait_client_window(pid: int, timeout: float = 45.0) -> bool:
         hwnds = hwnds_for_pid(pid)
         if hwnds:
             try:
-                launch = P7.parent / "LAUNCHER_PRIME"
+                launch = P7.parent / "launcher"
                 if str(launch) not in sys.path:
                     sys.path.insert(0, str(launch))
                 from mount_launcher.services.app_icon import apply_hwnd_icon

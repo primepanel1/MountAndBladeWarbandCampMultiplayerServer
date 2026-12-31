@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 P10 = Path(__file__).resolve().parent
-LIT = P10.parent / "CampaignMP_Phase_Lityum"
+LIT = P10.parent / "game"
 P8 = P10.parent / "CampaignMP_Phase8"
 RT = P10 / "runtime"
 MOD = RT / "Modules" / "LocationMP"

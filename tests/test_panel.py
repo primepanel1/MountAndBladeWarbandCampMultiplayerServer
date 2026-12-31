@@ -173,8 +173,8 @@ def test_all_towns_may_be_in_use(towns):
 
 @pytest.fixture
 def fight(panel, tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(DEV / "CampaignMP_Phase_Lityum"))
-    pb = load_module("lit_panel_battle", DEV / "CampaignMP_Phase_Lityum" / "panel_battle.py")
+    monkeypatch.syspath_prepend(str(DEV / "game"))
+    pb = load_module("lit_panel_battle", DEV / "game" / "panel_battle.py")
     monkeypatch.setattr(pb.battle_server, "CACHE", tmp_path)
     monkeypatch.setattr(pb.battle_server, "BASE_CACHE", tmp_path)
     monkeypatch.setattr(pb.battle_server, "INDEX", 1)
@@ -257,7 +257,7 @@ def test_the_player_is_told_where_his_battle_is(monkeypatch, tmp_path):
 
 
 def test_only_an_address_is_taken_as_one():
-    sys.path.insert(0, str(DEV / "CampaignMP_Phase_Lityum"))
+    sys.path.insert(0, str(DEV / "game"))
     import server_access
 
     assert server_access.address("203.0.113.5") == "203.0.113.5" and server_access.address("a-b.example") == "a-b.example"
@@ -278,5 +278,5 @@ def test_the_town_window_looks_where_the_server_said(monkeypatch, tmp_path):
     monkeypatch.setattr(towns, "MOD", tmp_path)
     towns.write_mp_team(0, True, port=7301, host="game.example")
     assert (tmp_path / "lua" / "connect_addr.txt").read_text().strip() == "game.example:7301"
-    bridge = (DEV / "CampaignMP_Phase_Lityum" / "start_location_bridge.py").read_text(encoding="utf-8")
+    bridge = (DEV / "game" / "start_location_bridge.py").read_text(encoding="utf-8")
     assert "host=SESSION.host or LOCATION_HOST)" in bridge

@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LIT = HERE / "CampaignMP_Phase_Lityum"
+LIT = HERE / "game"
 P11 = HERE / "CampaignMP_Phase11"
 CONFIG = HERE / "config.json"
 

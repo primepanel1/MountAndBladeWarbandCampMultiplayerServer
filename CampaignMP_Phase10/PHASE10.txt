@@ -28,7 +28,7 @@ Architecture
 Registry
 --------
   py -3 build_location_registry.py
-  Inputs:  CampaignMP_Phase_Lityum\litdum_src\ID_scenes.py
+  Inputs:  game\litdum_src\ID_scenes.py
   Outputs: location_registry.json / .lua, spawn_profiles.lua, REGISTRY_REPORT.txt
 
   Fields: scene_id, scene_name, mp_scene, location_id, location_kind,

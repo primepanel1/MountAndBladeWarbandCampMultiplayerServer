@@ -30,19 +30,19 @@
 !/CampaignMP_Phase10/spawn_profiles.json
 !/CampaignMP_Phase11/PHASE11.txt
 !/CampaignMP_Phase11/location_manager_config.json
-!/CampaignMP_Phase_Lityum/LITYUM.txt
-!/CampaignMP_Phase_Lityum/LitdumBattle.txt
-!/CampaignMP_Phase_Lityum/ui_text/**
+!/game/LITYUM.txt
+!/game/LitdumBattle.txt
+!/game/ui_text/**
 !/CampaignMP_WSE2_PoC/Native.txt
-!/LAUNCHER_PRIME/*-ascii.txt
-!/LAUNCHER_PRIME/bacground-1.jpeg
-!/LAUNCHER_PRIME/bacground-2.jpeg
-!/LAUNCHER_PRIME/background-4.jpeg
-!/LAUNCHER_PRIME/launcher_logo.png
-!/LAUNCHER_PRIME/launcher.ico
-!/LAUNCHER_PRIME/launcher.ico.gen
-!/LAUNCHER_PRIME/Mount_&_Blade_Warband_logo.png
-!/LAUNCHER_PRIME/profile/layout_uv.json
+!/launcher/*-ascii.txt
+!/launcher/bacground-1.jpeg
+!/launcher/bacground-2.jpeg
+!/launcher/background-4.jpeg
+!/launcher/launcher_logo.png
+!/launcher/launcher.ico
+!/launcher/launcher.ico.gen
+!/launcher/Mount_&_Blade_Warband_logo.png
+!/launcher/profile/layout_uv.json
 !/wse2_native/out/lua51.dll
 
 !/pterodactyl/*
@@ -62,25 +62,25 @@ __pycache__/
 /CampaignMP_Phase5/
 **/Module_system */
 **/Module_data */
-/CampaignMP_Phase_Lityum/decomp_tool/
-/CampaignMP_Phase_Lityum/decomp_cli/bin/
-/CampaignMP_Phase_Lityum/decomp_cli/obj/
-/CampaignMP_Phase_Lityum/diplomacy_plus/
-/CampaignMP_Phase_Lityum/module_compiled/
-/CampaignMP_Phase_Lityum/root/
-/CampaignMP_Phase_Lityum/to_port_from_native/
-/LAUNCHER_PRIME/_*/
-/LAUNCHER_PRIME/save/
+/game/decomp_tool/
+/game/decomp_cli/bin/
+/game/decomp_cli/obj/
+/game/diplomacy_plus/
+/game/module_compiled/
+/game/root/
+/game/to_port_from_native/
+/launcher/_*/
+/launcher/save/
 /wse2_native/out/jit/
 
 # litdum_src: only the files we wrote; the rest is made by tools/setup_dev.py
-/CampaignMP_Phase_Lityum/litdum_src/*
-!/CampaignMP_Phase_Lityum/litdum_src/header_rp_slots.py
-!/CampaignMP_Phase_Lityum/litdum_src/module_litdum_map_rules.py
-!/CampaignMP_Phase_Lityum/litdum_src/module_pause_poc.py
-!/CampaignMP_Phase_Lityum/litdum_src/module_remote_player.py
-!/CampaignMP_Phase_Lityum/litdum_src/module_rp_quiet.py
-!/CampaignMP_Phase_Lityum/litdum_src/module_variables.py
-!/CampaignMP_Phase_Lityum/decomp_cli/Program.cs
-!/CampaignMP_Phase_Lityum/decomp_cli/DecompCli.csproj
+/game/litdum_src/*
+!/game/litdum_src/header_rp_slots.py
+!/game/litdum_src/module_litdum_map_rules.py
+!/game/litdum_src/module_pause_poc.py
+!/game/litdum_src/module_remote_player.py
+!/game/litdum_src/module_rp_quiet.py
+!/game/litdum_src/module_variables.py
+!/game/decomp_cli/Program.cs
+!/game/decomp_cli/DecompCli.csproj
 !/pytest.ini

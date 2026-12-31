@@ -18,7 +18,7 @@ DEV = Path(__file__).resolve().parent
 ROOT = DEV.parent
 CLIENTS = tuple(n for n in ("client", *("client_" + c for c in "abcdefgh")) if (ROOT / n).is_dir())
 BUNDLES = ("server", *CLIENTS)
-LIT = "CampaignMP_Phase_Lityum"
+LIT = "game"
 
 # (source relative to dev, destination relative to bundle)
 FILES = (
@@ -78,7 +78,7 @@ FILES = (
      "CampaignMP_Phase7/external_controller/protocol.py"),
     # Engine-menu clicker (waits for menu_ready.txt, 60 s since 12.12.2026)
     ("CampaignMP_PausePoC/start_pause_poc.py", "CampaignMP_PausePoC/start_pause_poc.py"),
-    *((p, p) for p in ("LAUNCHER_PRIME/mount_launcher/" + f for f in (
+    *((p, p) for p in ("launcher/mount_launcher/" + f for f in (
         "app.py", "services/__init__.py", "services/language.py", "services/pause_poc.py",
         "services/server_sync.py", "services/warband_worker.py", "services/brf_reader.py",
         "views/main_menu.py", "views/profile_hub.py", "views/settings_page.py"))),

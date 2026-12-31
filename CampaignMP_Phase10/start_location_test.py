@@ -227,7 +227,7 @@ def start_dedicated() -> subprocess.Popen:
         "--module",
         MODULE_NAME,
     ]
-    launcher = Path(__file__).resolve().parents[1] / "LAUNCHER_PRIME" / "launch_with_banner.py"
+    launcher = Path(__file__).resolve().parents[1] / "launcher" / "launch_with_banner.py"
     if launcher.is_file():
         argv = [
             sys.executable,

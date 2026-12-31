@@ -1007,7 +1007,7 @@ def patch_poll_urls() -> None:
 
 
 def _load_nopause():
-    path = WARBAND_ROOT / "LAUNCHER_PRIME" / "mount_launcher" / "services" / "warband_nopause.py"
+    path = WARBAND_ROOT / "launcher" / "mount_launcher" / "services" / "warband_nopause.py"
     if not path.is_file():
         return None
     import importlib.util

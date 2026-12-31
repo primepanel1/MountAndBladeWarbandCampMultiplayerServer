@@ -13,11 +13,11 @@ direct children. Every script in the project computes the Warband root as
 
     server\\                          client\\
       CampaignMP_Phase7\\               mb_warband.exe
-      CampaignMP_Phase8\\               LAUNCHER_PRIME\\
-      CampaignMP_Phase10\\              CampaignMP_Phase_Lityum\\
+      CampaignMP_Phase8\\               launcher\\
+      CampaignMP_Phase10\\              game\\
       CampaignMP_Phase11\\              CampaignMP_Phase7\\
-      CampaignMP_Phase_Lityum\\         ...
-      LAUNCHER_PRIME\\  (banners)       start_client.bat
+      game\\         ...
+      launcher\\  (banners)       start_client.bat
       start_server.bat
 
 Usage
@@ -49,7 +49,7 @@ from pathlib import Path
 # Steam engine assets live one level up in the Warband install root.
 DEV = Path(__file__).resolve().parent
 INSTALL = DEV.parent
-WARBAND = DEV  # phase sources (CampaignMP_*, LAUNCHER_PRIME, WSE2)
+WARBAND = DEV  # phase sources (CampaignMP_*, launcher, WSE2)
 ENGINE_ROOT = INSTALL  # Data/Textures/mb_warband.exe etc.
 
 # Directory names never worth copying into a bundle.
@@ -282,7 +282,7 @@ def link_litdum_battle_junction(bundle_root: Path) -> None:
     if sys.platform != "win32":
         print("  skip LitdumBattle junction (non-Windows)")
         return
-    lit_mod = bundle_root / "CampaignMP_Phase_Lityum" / "runtime" / "Modules" / "LitdumBattle"
+    lit_mod = bundle_root / "game" / "runtime" / "Modules" / "LitdumBattle"
     p8_mod = bundle_root / "CampaignMP_Phase8" / "runtime" / "Modules" / "LitdumBattle"
     if not lit_mod.is_dir():
         print("  WARN LitdumBattle source missing at %s" % lit_mod)
@@ -356,8 +356,8 @@ def build_server(out: Path, cp: Copier) -> None:
     cp.tree(WARBAND / "CampaignMP_Phase11", out / "CampaignMP_Phase11")
 
     # --- Litdum: battle prep + shared config ------------------------------- #
-    lit = WARBAND / "CampaignMP_Phase_Lityum"
-    dlit = out / "CampaignMP_Phase_Lityum"
+    lit = WARBAND / "game"
+    dlit = out / "game"
     cp.files(
         lit,
         dlit,
@@ -406,9 +406,9 @@ def build_server(out: Path, cp: Copier) -> None:
             out / "CampaignMP_WSE2_PoC" / "wse2_dist",
             label="WSE2_PoC/wse2_dist")
 
-    # --- console banners (scripts import LAUNCHER_PRIME\console_banner) ---- #
-    lp = WARBAND / "LAUNCHER_PRIME"
-    dlp = out / "LAUNCHER_PRIME"
+    # --- console banners (scripts import launcher\console_banner) ---- #
+    lp = WARBAND / "launcher"
+    dlp = out / "launcher"
     cp.files(lp, dlp, ("console_banner.py", "launch_with_banner.py"))
     cp.glob(lp, dlp, "*ascii*.txt")
 
@@ -426,15 +426,15 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
     print("\n=== CLIENT bundle -> %s ===" % out)
 
     # --- launcher ----------------------------------------------------------- #
-    cp.tree(WARBAND / "LAUNCHER_PRIME", out / "LAUNCHER_PRIME")
+    cp.tree(WARBAND / "launcher", out / "launcher")
 
     # find_warband_exe() looks for mb_warband.exe next to the launcher / root.
     cp.one(ENGINE_ROOT / "mb_warband.exe", out / "mb_warband.exe")
     cp.tree(ENGINE_ROOT / "languages", out / "languages", label="root/languages")
 
     # --- Litdum campaign --------------------------------------------------- #
-    lit = WARBAND / "CampaignMP_Phase_Lityum"
-    dlit = out / "CampaignMP_Phase_Lityum"
+    lit = WARBAND / "game"
+    dlit = out / "game"
     cp.glob(lit, dlit, "*.py")
     cp.glob(lit, dlit, "*.lua")
     cp.glob(lit, dlit, "*.json")
@@ -647,7 +647,7 @@ def write_client_entry(out: Path, copy: int = 0) -> None:
     (out / "README.txt").write_text(CLIENT_README, encoding="utf-8")
     cfg_path = out / "config.json"
     cfg: dict = {}
-    launcher_cfg = out / "LAUNCHER_PRIME" / "config.json"
+    launcher_cfg = out / "launcher" / "config.json"
     if launcher_cfg.is_file():
         try:
             cfg = json.loads(launcher_cfg.read_text(encoding="utf-8"))
@@ -694,7 +694,7 @@ def write_client_entry(out: Path, copy: int = 0) -> None:
         "ipc_port",
     )
     seeded = {key: cfg[key] for key in server_keys if key in cfg}
-    lit_cfg = out / "CampaignMP_Phase_Lityum" / "launcher_server.json"
+    lit_cfg = out / "game" / "launcher_server.json"
     lit_cfg.parent.mkdir(parents=True, exist_ok=True)
     lit_cfg.write_text(json.dumps(seeded, indent=2), encoding="utf-8")
     (lit_cfg.parent / "client_copy.txt").write_text("%d\n" % copy, encoding="ascii")
@@ -761,7 +761,7 @@ def main() -> int:
         return 1
     if not args.dry_run:
         # Bundle copies bring back the Workshop's Litdum texts (tr csv etc.).
-        rebrand = Path(__file__).resolve().parent / "CampaignMP_Phase_Lityum" / "wor_rebrand_text.py"
+        rebrand = Path(__file__).resolve().parent / "game" / "wor_rebrand_text.py"
         if rebrand.is_file():
             subprocess.call([sys.executable, str(rebrand)])
     print("=" * 58)

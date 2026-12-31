@@ -136,7 +136,7 @@ code: for a server on the internet, invite only people you trust.
 | You changed | Then run |
 |---|---|
 | `lua_dual.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 deploy_dual_to_bundles.py` |
-| `CampaignMP_Phase_Lityum\litdum_src\*.py` (module source) | `py -3 CampaignMP_Phase_Lityum\build_litdum_dual.py`, then `py -3 deploy_dual_to_bundles.py` |
+| `game\litdum_src\*.py` (module source) | `py -3 game\build_litdum_dual.py`, then `py -3 deploy_dual_to_bundles.py` |
 | The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 tools/setup_dev.py --rebuild --no-bundles`, then `py -3 deploy_dual_to_bundles.py` |
 
 Close the server and the games before running these.
@@ -153,11 +153,11 @@ Close the server and the games before running these.
 
 | Folder | Purpose |
 |---|---|
-| `CampaignMP_Phase_Lityum\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
+| `game\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
 | `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`), tournaments together (`arena.py`) |
 | `CampaignMP_Phase8\`, `CampaignMP_Phase10\`, `CampaignMP_Phase11\` | Battle runtime, town/castle scenes, scene server manager |
 | `CampaignMP_PausePoC\`, `CampaignMP_WSE2_PoC\` | Helpers and early experiments |
-| `LAUNCHER_PRIME\` | Game launcher (PyQt5) |
+| `launcher\` | Game launcher (PyQt5) |
 | `wse2_native\` | Native hooks into WSE2 (LuaJIT FFI) |
 | `patches\litdum_src\` | Our changes to the module source |
 | `tools\` | Setup, compile and patch tools |
@@ -185,6 +185,6 @@ parts listed below keep their own terms.
 ## Credits
 
 The authors of Diplomacy 4.litdum, WSE2 (K700), [cuellius/decomp](https://github.com/cuellius/decomp) (GPL-3.0;
-`tools/decompcli` is built from its core with `CampaignMP_Phase_Lityum/decomp_cli`),
+`tools/decompcli` is built from its core with `game/decomp_cli`),
 [diplomacy-plus](https://github.com/diegoami/diplomacy-plus-for-warband) and [LuaJIT](https://luajit.org) (MIT).
 Mount & Blade is a trademark of TaleWorlds Entertainment; this project is not official.

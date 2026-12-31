@@ -110,9 +110,9 @@ def test_the_setup_file_holds_no_game_file_and_nothing_private():
 
 
 def test_an_installed_copy_reads_its_paths(tmp_path):
-    lit = tmp_path / "CampaignMP_Phase_Lityum"
+    lit = tmp_path / "game"
     lit.mkdir()
-    (lit / "install_paths.py").write_bytes((DEV / "CampaignMP_Phase_Lityum" / "install_paths.py").read_bytes())
+    (lit / "install_paths.py").write_bytes((DEV / "game" / "install_paths.py").read_bytes())
     (tmp_path / "install.json").write_text(json.dumps({"game": "D:\\Oyun", "workshop": "D:\\Mod"}), encoding="utf-8")
     out = subprocess.run([sys.executable, "-c", "import install_paths as p; print(p.installed(), p.game_dir(), "
                                                 "p.workshop_dir())"], cwd=lit, capture_output=True, text=True).stdout

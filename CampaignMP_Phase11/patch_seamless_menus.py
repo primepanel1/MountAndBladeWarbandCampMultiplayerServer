@@ -13,13 +13,13 @@ import sys
 from pathlib import Path
 
 P11 = Path(__file__).resolve().parent
-LIT = P11.parent / "CampaignMP_Phase_Lityum"
+LIT = P11.parent / "game"
 P10 = P11.parent / "CampaignMP_Phase10"
 BACKUP_MENUS = (
     P11.parent
     / "CampaignMP_backups"
     / "phase10_before_phase11_2026-08-26"
-    / "CampaignMP_Phase_Lityum"
+    / "game"
     / "runtime"
     / "Modules"
 )

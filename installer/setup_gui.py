@@ -102,7 +102,7 @@ class Window(QWidget):
         self.copy = self.process = None
         self.done = False
         self.setWindowTitle("War Of Realms %s" % VERSION)
-        self.setWindowIcon(QIcon(str(PAYLOAD / "LAUNCHER_PRIME" / "launcher.ico")))
+        self.setWindowIcon(QIcon(str(PAYLOAD / "launcher" / "launcher.ico")))
         self.setStyleSheet(STYLE)
         self.setMinimumWidth(720)
 

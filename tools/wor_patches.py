@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent
-SRC = DEV / "CampaignMP_Phase_Lityum" / "litdum_src"
+SRC = DEV / "game" / "litdum_src"
 BASE = DEV / "_upstream" / "base"
 PATCHES = DEV / "patches" / "litdum_src"
 

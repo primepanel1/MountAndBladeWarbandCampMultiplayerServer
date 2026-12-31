@@ -30,7 +30,7 @@ SERVER_PAIRS = (
     ("CampaignMP_Phase8/runtime", "CampaignMP_Phase8/runtime"),
     ("CampaignMP_Phase10/runtime", "CampaignMP_Phase10/runtime"),
     ("CampaignMP_Phase11", "CampaignMP_Phase11"),
-    ("CampaignMP_Phase_Lityum/external_controller", "CampaignMP_Phase_Lityum/external_controller"),
+    ("game/external_controller", "game/external_controller"),
     ("CampaignMP_Phase7/external_controller", "CampaignMP_Phase7/external_controller"),
 )
 
@@ -39,8 +39,8 @@ CLIENT_PAIRS = (
     ("CampaignMP_Phase8/runtime", "CampaignMP_Phase8/runtime"),
     ("CampaignMP_Phase10/runtime", "CampaignMP_Phase10/runtime"),
     ("CampaignMP_Phase11", "CampaignMP_Phase11"),
-    ("LAUNCHER_PRIME", "LAUNCHER_PRIME"),
-    ("CampaignMP_Phase_Lityum/external_controller", "CampaignMP_Phase_Lityum/external_controller"),
+    ("launcher", "launcher"),
+    ("game/external_controller", "game/external_controller"),
 )
 
 # Only the modules each bundle is supposed to ship. Anything else living in the
@@ -48,7 +48,7 @@ CLIENT_PAIRS = (
 SERVER_MODULES = {
     "CampaignMP_Phase8/runtime": ("LitdumBattle", "Native", "Phase8Battle"),
     "CampaignMP_Phase10/runtime": ("LocationMP",),
-    "CampaignMP_Phase_Lityum/runtime": ("LitdumBattle",),
+    "game/runtime": ("LitdumBattle",),
 }
 
 CLIENT_MODULES = {
@@ -62,7 +62,7 @@ CLIENT_MODULES = {
     ),
     "CampaignMP_Phase8/runtime": ("LitdumBattle", "Native", "Phase8Battle"),
     "CampaignMP_Phase10/runtime": ("LocationMP",),
-    "CampaignMP_Phase_Lityum/runtime": ("LitdumSrc", "LitdumSrcA", "LitdumBattle"),
+    "game/runtime": ("LitdumSrc", "LitdumSrcA", "LitdumBattle"),
 }
 
 

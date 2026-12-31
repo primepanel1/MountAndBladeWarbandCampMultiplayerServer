@@ -24,7 +24,7 @@ def main() -> int:
     args = ap.parse_args()
 
     _warband = P11.parent
-    _launcher = _warband / "LAUNCHER_PRIME"
+    _launcher = _warband / "launcher"
     if str(_launcher) not in sys.path:
         sys.path.insert(0, str(_launcher))
     import os

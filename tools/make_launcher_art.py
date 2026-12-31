@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parents[1]
-PROFILE = DEV / "LAUNCHER_PRIME" / "profile"
+PROFILE = DEV / "launcher" / "profile"
 
 # output: (texture, crop box or None for the whole texture)
 ART = {
@@ -25,7 +25,7 @@ ART = {
 def make(force: bool = False) -> int:
     from PIL import Image
 
-    sys.path.insert(0, str(DEV / "LAUNCHER_PRIME"))
+    sys.path.insert(0, str(DEV / "launcher"))
     from mount_launcher.services.brf_reader import WORKSHOP_LITDUM
 
     made = 0

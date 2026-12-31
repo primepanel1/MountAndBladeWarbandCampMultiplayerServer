@@ -152,7 +152,7 @@ def test_a_new_player_starts_without_a_saved_character(server):
 
 
 def test_battle_and_town_servers_have_room_for_all(server):
-    for name in ("CampaignMP_Phase_Lityum/LitdumBattle.txt", "CampaignMP_Phase10/LocationMP.txt"):
+    for name in ("game/LitdumBattle.txt", "CampaignMP_Phase10/LocationMP.txt"):
         text = (LIT.parent / name).read_text(encoding="utf-8")
         assert int(text.split("set_max_players ")[1].split()[0]) >= len(PLAYER_SLOTS)
     names = [sa.profile_names(kind) for kind in ("Player", "Battle", "Location")]

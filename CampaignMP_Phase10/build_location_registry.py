@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 P10 = Path(__file__).resolve().parent
-ID_SCENES = P10.parent / "CampaignMP_Phase_Lityum" / "litdum_src" / "ID_scenes.py"
+ID_SCENES = P10.parent / "game" / "litdum_src" / "ID_scenes.py"
 SPAWN_JSON = P10 / "spawn_profiles.json"
 
 # kind -> spawn profile name (extend by editing this map only)

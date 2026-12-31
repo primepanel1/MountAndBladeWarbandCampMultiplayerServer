@@ -115,7 +115,7 @@ def main() -> int:
                     '[assembly: System.Reflection.AssemblyProduct("War Of Realms")]\n'
                     '[assembly: System.Reflection.AssemblyVersion("%s.0")]\n' % VERSION, encoding="ascii")
     subprocess.run([str(CSC), "/nologo", "/target:winexe", "/platform:x64", "/optimize", "/out:" + str(exe),
-                    "/win32icon:" + str(DEV / "LAUNCHER_PRIME" / "launcher.ico"),
+                    "/win32icon:" + str(DEV / "launcher" / "launcher.ico"),
                     "/resource:%s,payload.zip" % (out / "payload.zip"), "/r:System.Windows.Forms.dll",
                     "/r:System.Drawing.dll", "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
                     str(DEV / "installer" / "Setup.cs"), str(info)], check=True)

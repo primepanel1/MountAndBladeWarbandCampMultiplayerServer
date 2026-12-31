@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent
-LIT = DEV / "CampaignMP_Phase_Lityum"
+LIT = DEV / "game"
 sys.path[:0] = [str(LIT), str(DEV / "tools")]
 import install_paths  # noqa: E402
 import ms_headers  # noqa: E402

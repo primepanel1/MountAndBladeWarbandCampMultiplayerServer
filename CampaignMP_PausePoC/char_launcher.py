@@ -51,12 +51,12 @@ CHAR_DDS = (
     WARBAND / "Textures" / "character_window.dds",
 )
 MENU_SRC = (
-    WARBAND / "LAUNCHER_PRIME" / "warband_swadian_charge.png",
-    WARBAND / "LAUNCHER_PRIME" / "bacground-3.jpeg",
-    WARBAND / "LAUNCHER_PRIME" / "bacground-1.jpeg",
-    WARBAND / "LAUNCHER_PRIME" / "bacground-2.jpeg",
-    WARBAND / "LAUNCHER_PRIME" / "warband_calradia_landscape.png",
-    WARBAND / "LAUNCHER_PRIME" / "warband_nord_siege.png",
+    WARBAND / "launcher" / "warband_swadian_charge.png",
+    WARBAND / "launcher" / "bacground-3.jpeg",
+    WARBAND / "launcher" / "bacground-1.jpeg",
+    WARBAND / "launcher" / "bacground-2.jpeg",
+    WARBAND / "launcher" / "warband_calradia_landscape.png",
+    WARBAND / "launcher" / "warband_nord_siege.png",
 )
 
 # character_window.dds is 2048x1024. Window is 0.625 scale.

@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 
 P10 = Path(__file__).resolve().parent
-LIT = P10.parent / "CampaignMP_Phase_Lityum"
+LIT = P10.parent / "game"
 SRC = LIT / "runtime" / "Modules" / "LitdumSrc"
 OUT = P10 / "runtime" / "Modules" / "LocationMP"
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "CampaignMP_Phase_Lityum"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "game"))
 from install_paths import workshop_dir  # noqa: E402
 
 WORKSHOP = workshop_dir()

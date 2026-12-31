@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LIT = ROOT / "CampaignMP_Phase_Lityum"
+LIT = ROOT / "game"
 sys.path[:0] = [str(ROOT / "installer"), str(ROOT / "tools"), str(LIT), str(ROOT),
                 str(ROOT / "CampaignMP_Phase7" / "external_controller")]
 
@@ -117,7 +117,7 @@ def shortcuts(role: str) -> None:
             "$l.IconLocation = $env:WOR_ICON; $l.Save() }")
     subprocess.run([steam.POWERSHELL, "-NoProfile", "-Command", code], check=True,
                    env=dict(os.environ, WOR_NAME=name, WOR_TARGET=str(target), WOR_ARGS=args, WOR_ROOT=str(ROOT),
-                            WOR_ICON=str(ROOT / "LAUNCHER_PRIME" / "launcher.ico")))
+                            WOR_ICON=str(ROOT / "launcher" / "launcher.ico")))
 
 
 def register_uninstaller(role: str) -> None:
@@ -126,7 +126,7 @@ def register_uninstaller(role: str) -> None:
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY + role) as key:
         for name, value in (("DisplayName", "War Of Realms" + (" Server" if role == "server" else "")),
                             ("DisplayVersion", VERSION), ("InstallLocation", str(ROOT)),
-                            ("DisplayIcon", str(ROOT / "LAUNCHER_PRIME" / "launcher.ico")),
+                            ("DisplayIcon", str(ROOT / "launcher" / "launcher.ico")),
                             ("UninstallString", '"%s" "%s"' % (ROOT / "python" / "pythonw.exe",
                                                                ROOT / "installer" / "uninstall.py"))):
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)

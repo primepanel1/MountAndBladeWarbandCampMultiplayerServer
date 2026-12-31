@@ -335,7 +335,7 @@ def test_a_refused_state_is_put_back(server):
 # ---- the game servers' own passwords ----
 def test_every_game_server_gets_its_own_passwords():
     sp = load_module("server_passwords", DEV / "CampaignMP_Phase7" / "server_passwords.py")
-    templates = [p for p in DEV.glob("CampaignMP_*/*.txt") if "set_pass_admin" in p.read_text(encoding="utf-8", errors="replace")]
+    templates = [p for p in DEV.rglob("*.txt") if "set_pass_admin" in p.read_text(encoding="utf-8", errors="replace")]
     assert len(templates) >= 5
     for t in templates:
         text = t.read_text(encoding="utf-8")
@@ -348,7 +348,7 @@ def test_every_game_server_gets_its_own_passwords():
 def test_no_program_still_uses_the_open_ports():
     """The clients only know their own net link."""
     for name in ("start_battle_bridge.py", "start_battle_stack_sync.py", "start_location_bridge.py", "start_litdum_client.py"):
-        text = (DEV / "CampaignMP_Phase_Lityum" / name).read_text(encoding="utf-8")
+        text = (DEV / "game" / name).read_text(encoding="utf-8")
         assert "27100" not in text and "8765" not in text and "ManagerIpcClient" not in text, name
 
 

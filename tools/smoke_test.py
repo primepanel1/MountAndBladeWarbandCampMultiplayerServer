@@ -46,7 +46,7 @@ from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent
 GAME = DEV.parent
-LIT = "CampaignMP_Phase_Lityum"
+LIT = "game"
 P7 = "CampaignMP_Phase7"
 RT = P7 + "/runtime"
 BATTLE_RT = "CampaignMP_Phase8/runtime"
@@ -101,7 +101,7 @@ def trust_the_server() -> None:
     folder = GAME / SLOTS[HOST] / P7 / "secrets"
     wor_tls.ensure_certificate(folder)
     for slot in clients():
-        path = GAME / SLOTS[slot] / "CampaignMP_Phase_Lityum" / "known_servers.json"
+        path = GAME / SLOTS[slot] / "game" / "known_servers.json"
         try:
             known = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

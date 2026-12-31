@@ -5,7 +5,7 @@ import pytest
 from conftest import DEV
 from test_towns_lua import ENGINE, Client
 
-SRC = DEV / "CampaignMP_Phase_Lityum" / "litdum_src"
+SRC = DEV / "game" / "litdum_src"
 CASTLE, VILLAGE, LANDS = 45, 93, 37
 LORD, LORD_PARTY = 300, 500
 OWNER, SIEGE, READY = 1016, 1017, 1018

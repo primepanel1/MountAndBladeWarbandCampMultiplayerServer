@@ -106,7 +106,7 @@ class NativeWindowsBackend:
         ]
         # Console Hub sets WOR_EMBEDDED=1 → no separate Python/LOC window.
         try:
-            sys.path.insert(0, str(WARBAND / "CampaignMP_Phase_Lityum"))
+            sys.path.insert(0, str(WARBAND / "game"))
             from wor_embed import embedded, popen_flags_no_window, startupinfo_hidden
         except Exception:
             embedded = lambda: False  # noqa: E731
@@ -131,7 +131,7 @@ class NativeWindowsBackend:
             proc = subprocess.Popen(cmd, **kw)
         else:
             flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
-            launcher = WARBAND / "LAUNCHER_PRIME" / "launch_with_banner.py"
+            launcher = WARBAND / "launcher" / "launch_with_banner.py"
             if launcher.is_file():
                 argv = [
                     sys.executable,
@@ -156,7 +156,7 @@ class NativeWindowsBackend:
                 print("[loc] ready %s UDP %d pid=%s" % (mp_scene, port, pid), flush=True)
                 # Register LOC Python console into server window org group
                 try:
-                    tile = WARBAND / "CampaignMP_Phase_Lityum" / "console_tile.py"
+                    tile = WARBAND / "game" / "console_tile.py"
                     if tile.is_file():
                         subprocess.call(
                             [

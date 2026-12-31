@@ -5,7 +5,7 @@ from pathlib import Path
 
 from lupa.luajit21 import LuaRuntime
 
-LUA = Path(__file__).resolve().parents[1] / "CampaignMP_Phase_Lityum" / "lua_dual.lua"
+LUA = Path(__file__).resolve().parents[1] / "game" / "lua_dual.lua"
 
 ENGINE = r"""
 W = { t = 0, parties = {}, next = 300, pos = {}, said = {}, spawns = 0 }

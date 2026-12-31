@@ -15,8 +15,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LAUNCHER = HERE / "LAUNCHER_PRIME"
-LIT = HERE / "CampaignMP_Phase_Lityum"
+LAUNCHER = HERE / "launcher"
+LIT = HERE / "game"
 
 SERVER_KEYS = (
     "controller_host",

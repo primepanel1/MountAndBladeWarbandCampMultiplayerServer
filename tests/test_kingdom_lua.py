@@ -201,7 +201,7 @@ def test_the_menu_forgets_a_kingdom_that_is_gone(m):
 
 def test_the_module_calls_what_lua_has():
     module = (SRC / "module_remote_player.py").read_text(encoding="utf-8") + (SRC / "module_rp_quiet.py").read_text(encoding="utf-8")
-    lua = (DEV / "CampaignMP_Phase_Lityum" / "lua_dual.lua").read_text(encoding="utf-8")
+    lua = (DEV / "game" / "lua_dual.lua").read_text(encoding="utf-8")
     called = set(re.findall(r'"@(wor_king_\w+)"', module))
     assert called == set(re.findall(r"_G\.(wor_king_\w+) = function", lua))
     assert int(re.search(r"RP_KING_ROWS = (\d+)", module)[1]) == 10
