@@ -118,12 +118,14 @@ class Server:
 
 
 @pytest.fixture(scope="session")
-def postgres() -> str:
+def postgres():
     """One for all test files, also those that run side by side. It may lose
     its data when the PC fails, which makes it fast."""
     folder = DEV / "_build" / "test_database"
-    return pg_server.ensure(folder / "pgdata", folder / "database.key", idle=30,
-                            settings="fsync = off\nfull_page_writes = off\nmax_connections = 200\n")
+    url = pg_server.ensure(folder / "pgdata", folder / "database.key", idle=30,
+                           settings="fsync = off\nfull_page_writes = off\nmax_connections = 200\n")
+    with psycopg.connect(url, autocommit=True):      # without a user it stops, also between two tests far apart
+        yield url
 
 
 @pytest.fixture
