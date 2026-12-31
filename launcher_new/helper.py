@@ -187,7 +187,6 @@ class Launcher:
         self.stop.clear()
         proc = None
         try:
-            self.send({"event": "playing", "on": True})
             self.step(0)
             try:
                 who = sa.check_session()
@@ -210,6 +209,7 @@ class Launcher:
         except BaseException:
             self.end_game(proc)
             raise
+        self.send({"event": "playing", "on": True})       # from now on the X only minimises
         threading.Thread(target=self.watch, args=(proc,), daemon=True).start()
 
     def wait_for(self, proc, path: Path) -> None:
@@ -280,8 +280,20 @@ def only_one():
     return lock
 
 
+def own_pipes() -> tuple:
+    """The two pipes to the window, for this program alone. Everything started
+    from here gets an empty stdin instead: Windows holds a new program that
+    looks at a pipe somebody is reading, for as long as nothing comes."""
+    pipes = open(os.dup(0), "rb"), open(os.dup(1), "wb")
+    nothing = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1):
+        os.dup2(nothing, fd)
+    os.close(nothing)
+    return pipes
+
+
 def main() -> int:
-    pipe_in, pipe_out = sys.stdin.buffer, sys.stdout.buffer
+    pipe_in, pipe_out = own_pipes()
     guard = threading.Lock()
 
     def send(message: dict) -> None:

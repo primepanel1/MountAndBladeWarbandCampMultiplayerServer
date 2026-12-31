@@ -176,3 +176,33 @@ def test_it_talks_through_its_pipe():
         assert run.wait(10) == 0
     finally:
         run.kill()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the launcher is for Windows")
+def test_programs_it_starts_do_not_hang_on_its_pipe():
+    """31.12.2026: whatever the game's start code ran without a stdin of its own
+    got the launcher's pipe, and Windows holds a new program that looks at a
+    pipe somebody is reading. The game never opened."""
+    code = ("import sys, runpy, subprocess, threading\n"
+            "h = runpy.run_path(sys.argv[1])\n"
+            "given, _ = h['own_pipes']()\n"
+            "threading.Thread(target=given.readline, daemon=True).start()\n"
+            "threading.Event().wait(0.5)\n"
+            "r = subprocess.run([sys.executable, '-c', 'print(input())'], capture_output=True, text=True, timeout=8)\n"
+            "sys.stderr.write('EOFError' if 'EOFError' in r.stderr else 'read something')\n"
+            "sys.stderr.flush(); __import__('os')._exit(0)\n")
+    run = subprocess.Popen([sys.executable, "-c", code, str(DEV / "launcher_new" / "helper.py")],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        assert run.stderr.read().decode().endswith("EOFError") and run.stdout.read() == b""
+    finally:
+        run.kill()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows processes")
+def test_a_game_that_has_ended_does_not_count_as_running():
+    clicker = load_module("menu_clicker", DEV / "game" / "menu" / "start_pause_poc.py")
+    run = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    assert clicker._pid_alive(run.pid)
+    run.communicate(b"\n")
+    assert run.poll() is not None and not clicker._pid_alive(run.pid)      # run still holds its handle

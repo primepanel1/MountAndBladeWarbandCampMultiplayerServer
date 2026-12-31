@@ -724,8 +724,11 @@ def _pid_alive(pid: int) -> bool:
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return False
+    # A program that has ended can still be opened while its starter holds on to it.
+    code = wintypes.DWORD()
+    kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
     kernel32.CloseHandle(handle)
-    return True
+    return code.value == 259          # STILL_ACTIVE
 
 
 def _spawn_menu_clicker(pid: int, ready: Path) -> None:
