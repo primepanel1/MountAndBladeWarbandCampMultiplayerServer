@@ -1,7 +1,9 @@
 """The new launcher's hidden helper: what its window asks for, without a window."""
 import json
 import os
+import random
 import re
+import struct
 import subprocess
 import sys
 import types
@@ -206,3 +208,42 @@ def test_a_game_that_has_ended_does_not_count_as_running():
     assert clicker._pid_alive(run.pid)
     run.communicate(b"\n")
     assert run.poll() is not None and not clicker._pid_alive(run.pid)      # run still holds its handle
+
+
+def slow_dxt1(im) -> bytes:
+    """One block after the other, as plain as the format is described."""
+    w, h = im.size
+    out = b""
+    for y in range(0, h, 4):
+        for x in range(0, w, 4):
+            pix = [im.getpixel((x + i % 4, y + i // 4)) for i in range(16)]
+            light = [2 * r + 3 * g + b for r, g, b in pix]
+            ends = [pix[light.index(max(light))], pix[light.index(min(light))]]
+            short = [(r >> 3) << 11 | (g >> 2) << 5 | b >> 3 for r, g, b in ends]
+            if short[0] < short[1]:
+                ends, short = ends[::-1], short[::-1]
+            a, b = ends
+            colors = [a, b, [(2 * p + q) // 3 for p, q in zip(a, b)], [(p + 2 * q) // 3 for p, q in zip(a, b)]]
+            bits = 0
+            for i, p in enumerate(pix):
+                far = [sum((c - d) ** 2 for c, d in zip(p, q)) for q in colors]
+                bits |= far.index(min(far)) << 2 * i
+            out += struct.pack("<HHI", *short, bits if short[0] != short[1] else 0)
+    return out
+
+
+def test_the_loading_pictures_are_encoded_right():
+    image = pytest.importorskip("PIL.Image")
+    pytest.importorskip("numpy")
+    art = load_module("boot_art_encoder", DEV / "game" / "menu" / "start_pause_poc.py")
+    rnd = random.Random(5)
+    for top, step in ((256, 1), (12, 1), (4, 60)):
+        im = image.new("RGB", (32, 24))
+        im.putdata([tuple(rnd.randrange(top) * step % 256 for _ in range(3)) for _ in range(32 * 24)])
+        assert art.encode_dxt1_opaque(im) == slow_dxt1(im)
+        both = im.convert("RGBA")
+        both.putalpha(image.linear_gradient("L").resize((32, 24)))
+        five = art.encode_dxt5_rgba(both)
+        assert b"".join(five[i + 8:i + 16] for i in range(0, len(five), 16)) == slow_dxt1(im)
+        alpha = list(both.getchannel("A").crop((0, 0, 4, 4)).getdata())
+        assert (five[0], five[1]) == (max(alpha), min(alpha))

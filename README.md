@@ -71,9 +71,10 @@ To only compile the code, add `--no-bundles`.
 
 1. `server\start_server.bat`. The first start writes eight invite codes to
    `server\server\campaign\secrets\INVITE_CODES.txt`.
-2. `client_a\start_client.bat`. In the login window tick "İlk kez giriyorum" (first time here), choose a name and a
+2. `client_a\WarOfRealms.exe` (`py -3 wor.py launcher` builds it and needs [Rust](https://rustup.rs); then
+   `py -3 wor.py deploy`), or `client_a\start_client.bat`, which works without it and shows the logs. In the login window tick "İlk kez giriyorum" (first time here), choose a name and a
    password and enter the first code. Wait until the game reaches the menu.
-3. `client_b\start_client.bat`, the same with the second code.
+3. The same in `client_b\` with the second code.
 
 Every account gets a player number from 0 to 7; the server has room for eight. From another PC, enter the server's
 address in the login window. `py -3 build_wor_bundles.py --target client` makes the one `client\` folder to give to players.
@@ -135,12 +136,13 @@ code: for a server on the internet, invite only people you trust.
 
 | You changed | Then run |
 |---|---|
+| `launcher_new\ui`, `launcher_new\src-tauri` | `py -3 wor.py launcher`, then `py -3 wor.py deploy` |
 | `lua_dual.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 wor.py deploy` |
 | `game\litdum_src\*.py` (module source) | `py -3 wor.py build`, then `py -3 wor.py deploy` |
 | The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 wor.py setup --rebuild --no-bundles`, then `py -3 wor.py deploy` |
 
 Close the server and the games before running these. `py -3 wor.py` lists all commands: `setup`, `test`, `build`,
-`deploy`, `play` (the live test) and `package` (the setup file).
+`launcher`, `deploy`, `play` (the live test) and `package` (the setup file).
 
 A clone or bundles from before 0.11 still have the old folder names (`CampaignMP_...`). Close everything and run
 `py -3 tools/new_folders.py . ../server ../client_a ../client_b` once. Accounts, the world and keys move along. The setup
@@ -160,7 +162,8 @@ file does this by itself when it updates an installation.
 |---|---|
 | `game\` | The player's side: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), the link to the server, the bridges into battles and towns, build scripts |
 | `game\menu\` | Starts the game and clicks through its menu; the new character |
-| `launcher\` | Game launcher (PyQt5) |
+| `launcher_new\` | The launcher, `WarOfRealms.exe`: its window (Rust and Tauri, `src-tauri\` and `ui\`) and `helper.py`, which logs in and starts the game |
+| `launcher\` | The launcher before it (PyQt5), pictures and languages |
 | `server\campaign\` | Everything about the campaign server; the campaign's game folder (`runtime\`), the database and the keys are here too |
 | `server\campaign\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`), tournaments together (`arena.py`) |
 | `server\battle\` | The battle's game folder |

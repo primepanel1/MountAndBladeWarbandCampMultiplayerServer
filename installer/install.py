@@ -42,7 +42,7 @@ Source code and help:
 https://github.com/smmpanelscripts1/MountAndBladeWarbandCampMultiplayerServer
 """
 HOW = {
-    "player": "Start: the War Of Realms shortcut on the desktop (or start_client.bat, which shows its log windows).\n"
+    "player": "Start: the War Of Realms shortcut on the desktop (WarOfRealms.exe here).\n"
               "You need the server's address and, the first time, an invite code from its owner.",
     "server": "Start: start_server.bat. The first start writes the invite codes to\n"
               "server\\campaign\\secrets\\INVITE_CODES.txt: one for each player.\n"
@@ -108,15 +108,14 @@ def entry_files(role: str) -> None:
 def shortcuts(role: str) -> None:
     """On the desktop and in the start menu."""
     name = "War Of Realms" if role == "player" else "War Of Realms Server"
-    target, args = ((ROOT / "python" / "pythonw.exe", '"%s"' % (ROOT / "start_client.py")) if role == "player"
-                    else (ROOT / "start_server.bat", ""))
+    target = ROOT / ("WarOfRealms.exe" if role == "player" else "start_server.bat")
     code = ("$s = New-Object -ComObject WScript.Shell;"
             "foreach ($d in 'Desktop','Programs') {"
             "$l = $s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($d)) ($env:WOR_NAME + '.lnk')));"
-            "$l.TargetPath = $env:WOR_TARGET; $l.Arguments = $env:WOR_ARGS; $l.WorkingDirectory = $env:WOR_ROOT;"
+            "$l.TargetPath = $env:WOR_TARGET; $l.Arguments = ''; $l.WorkingDirectory = $env:WOR_ROOT;"
             "$l.IconLocation = $env:WOR_ICON; $l.Save() }")
     subprocess.run([steam.POWERSHELL, "-NoProfile", "-Command", code], check=True,
-                   env=dict(os.environ, WOR_NAME=name, WOR_TARGET=str(target), WOR_ARGS=args, WOR_ROOT=str(ROOT),
+                   env=dict(os.environ, WOR_NAME=name, WOR_TARGET=str(target), WOR_ROOT=str(ROOT),
                             WOR_ICON=str(ROOT / "launcher" / "launcher.ico")))
 
 

@@ -117,3 +117,29 @@ def test_an_installed_copy_reads_its_paths(tmp_path):
     out = subprocess.run([sys.executable, "-c", "import install_paths as p; print(p.installed(), p.game_dir(), "
                                                 "p.workshop_dir())"], cwd=lit, capture_output=True, text=True).stdout
     assert out.split() == ["True", "D:\\Oyun", "D:\\Mod"]
+
+
+def test_the_shortcut_opens_the_new_launcher(monkeypatch):
+    import install
+
+    seen = {}
+    monkeypatch.setattr(install.subprocess, "run", lambda a, env, **k: seen.update(env))
+    install.shortcuts("player")
+    assert seen["WOR_TARGET"] == str(install.ROOT / build_installer.build_launcher.NAME)
+    install.shortcuts("server")
+    assert seen["WOR_TARGET"].endswith("start_server.bat")
+
+
+def test_the_launcher_goes_into_a_client_folder_once(tmp_path, monkeypatch):
+    launcher = build_installer.build_launcher
+    monkeypatch.setattr(launcher, "BUILT", tmp_path / "built.exe")
+    assert launcher.copy_to(tmp_path / "client") == [launcher.HELPER]        # not built: only its helper
+    launcher.BUILT.write_bytes(b"x")
+    assert launcher.copy_to(tmp_path / "client") == [launcher.NAME]
+    assert launcher.copy_to(tmp_path / "client") == []
+
+
+def test_the_setup_file_has_the_launchers_helper_but_not_its_source():
+    files = {}
+    build_installer.add_source(files)
+    assert [n for n in files if n.startswith("launcher_new/")] == [build_installer.build_launcher.HELPER]

@@ -56,8 +56,9 @@ def bake_boot_art() -> Path:
         raise FileNotFoundError("no launcher background art in launcher")
     im = Image.open(src)
     wide = _cover_resize(im, 2048, 1024)
-    for name in ("loadscreen.dds", "loadscreen2.dds", "load_screen_2.dds", "main_menu_nord.dds"):
-        write_dxt1_dds(BOOT_ART / name, wide)
+    write_dxt1_dds(BOOT_ART / "loadscreen.dds", wide)
+    for name in ("loadscreen2.dds", "load_screen_2.dds", "main_menu_nord.dds"):
+        shutil.copyfile(BOOT_ART / "loadscreen.dds", BOOT_ART / name)
     # Engine ESC parchment texture (1024x512) — our launcher art, not Litdum tomb scene.
     esc = _cover_resize(im, 1024, 512)
     write_dxt1_dds(BOOT_ART / "escape_menu.dds", esc)

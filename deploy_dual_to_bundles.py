@@ -123,6 +123,7 @@ def copy(src: Path, dst: Path, dry: bool) -> bool:
 def main() -> int:
     dry = "--dry-run" in sys.argv
     sys.path.insert(0, str(DEV / "tools"))
+    import build_launcher
     import new_folders
 
     old = [n for n in BUNDLES if new_folders.old_names(ROOT / n)]
@@ -169,6 +170,10 @@ def main() -> int:
                         continue
                     (dst_mod / "languages" / lang_dir.name).mkdir(parents=True, exist_ok=True)
                     total += copy(lang_dir / "ui.csv", dst_mod / "languages" / lang_dir.name / "ui.csv", dry)
+        if bundle in CLIENTS and not dry:
+            for name in build_launcher.copy_to(broot):
+                print("  ", bundle + "/" + name)
+                total += 1
         copy_file = broot / LIT / "client_copy.txt"
         if bundle in CLIENTS and not copy_file.is_file():     # its number among the clients on this PC
             total += 1

@@ -4,6 +4,7 @@
     py -3 wor.py setup     prepare a fresh clone (tools/setup_dev.py; its options go behind it)
     py -3 wor.py test      all unit tests, side by side (or: test tests/test_map_lua.py)
     py -3 wor.py build     compile the map module after a change in game/litdum_src
+    py -3 wor.py launcher  build the launcher's window (needs Rust)
     py -3 wor.py deploy    copy the changed files to ../server and ../client_*
     py -3 wor.py play      the live test: a server and two games on this PC (takes the mouse)
     py -3 wor.py package   the setup file for players, in _installer
@@ -20,6 +21,7 @@ from pathlib import Path
 
 DEV = Path(__file__).resolve().parent
 SCRIPTS = {"setup": "tools/setup_dev.py", "build": "game/build_litdum_dual.py", "deploy": "deploy_dual_to_bundles.py",
+           "launcher": "tools/build_launcher.py",
            "play": "tools/smoke_test.py", "package": "installer/build_installer.py"}
 PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 PORT_TAKEN = "WinError 10048"

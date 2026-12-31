@@ -173,10 +173,6 @@ def _cover_resize(im, tw: int, th: int):
     return im.crop((left, top, left + tw, top + th))
 
 
-def _rgb565(r, g, b):
-    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-
-
 def _dxt1_header(width, height):
     linear = (width * height) // 2
     return struct.pack(
@@ -206,50 +202,46 @@ def _dxt1_header(width, height):
     )
 
 
-def encode_dxt1_opaque(im) -> bytes:
+def _blocks(im, mode: str):
+    """The picture as (number of 4x4 blocks, 16 pixels, channels)."""
     import numpy as np
 
-    im = im.convert("RGB")
+    im = im.convert(mode)
     w, h = im.size
-    w = w - (w % 4)
-    h = h - (h % 4)
+    w, h = w - w % 4, h - h % 4
     if im.size != (w, h):
         im = im.crop((0, 0, w, h))
-    rgb = np.frombuffer(im.tobytes(), dtype=np.uint8).reshape(h, w, 3)
-    blocks = bytearray()
-    for y in range(0, h, 4):
-        row = rgb[y : y + 4]
-        for x in range(0, w, 4):
-            pix = row[:, x : x + 4].reshape(16, 3).astype(np.int32)
-            lum = pix[:, 0] * 2 + pix[:, 1] * 3 + pix[:, 2]
-            c0 = pix[int(lum.argmax())]
-            c1 = pix[int(lum.argmin())]
-            p0 = _rgb565(int(c0[0]), int(c0[1]), int(c0[2]))
-            p1 = _rgb565(int(c1[0]), int(c1[1]), int(c1[2]))
-            if p0 == p1:
-                blocks += struct.pack("<HHI", p0, p0, 0)
-                continue
-            if p0 < p1:
-                p0, p1 = p1, p0
-                c0, c1 = c1.copy(), c0.copy()
-            r0, g0, b0 = int(c0[0]), int(c0[1]), int(c0[2])
-            r1, g1, b1 = int(c1[0]), int(c1[1]), int(c1[2])
-            palette = np.array(
-                (
-                    (r0, g0, b0),
-                    (r1, g1, b1),
-                    ((2 * r0 + r1) // 3, (2 * g0 + g1) // 3, (2 * b0 + b1) // 3),
-                    ((r0 + 2 * r1) // 3, (g0 + 2 * g1) // 3, (b0 + 2 * b1) // 3),
-                ),
-                dtype=np.int32,
-            )
-            diff = pix[:, None, :] - palette[None, :, :]
-            idx = (diff * diff).sum(axis=2).argmin(axis=1)
-            bits = 0
-            for i, v in enumerate(idx):
-                bits |= int(v) << (i * 2)
-            blocks += struct.pack("<HHI", p0, p1, bits)
-    return bytes(blocks)
+    a = np.frombuffer(im.tobytes(), dtype=np.uint8).reshape(h // 4, 4, w // 4, 4, len(mode))
+    return a.transpose(0, 2, 1, 3, 4).reshape(-1, 16, len(mode)).astype(np.int32)
+
+
+def _color_blocks(rgb):
+    """The 8 bytes of colour of each block: its brightest and darkest pixel and
+    two steps between them. All blocks at once: one by one took 18 s of every start."""
+    import numpy as np
+
+    every = np.arange(len(rgb))
+    lum = rgb @ np.array((2, 3, 1), dtype=np.int32)
+    ends = np.stack((rgb[every, lum.argmax(1)], rgb[every, lum.argmin(1)]), axis=1)
+    short = ((ends[..., 0] & 0xF8) << 8) | ((ends[..., 1] & 0xFC) << 3) | (ends[..., 2] >> 3)
+    swap = short[:, 0] < short[:, 1]
+    ends[swap], short[swap] = ends[swap][:, ::-1], short[swap][:, ::-1]
+    a, b = ends[:, 0], ends[:, 1]
+    palette = np.stack((a, b, (2 * a + b) // 3, (a + 2 * b) // 3), axis=1)
+    best = ((rgb[:, :, None, :] - palette[:, None, :, :]) ** 2).sum(axis=3).argmin(axis=2)
+    bits = (best.astype(np.uint32) << (np.arange(16, dtype=np.uint32) * 2)).sum(axis=1, dtype=np.uint32)
+    bits[short[:, 0] == short[:, 1]] = 0
+    out = np.empty(len(rgb), dtype=[("ends", "<u2", 2), ("bits", "<u4")])
+    out["ends"], out["bits"] = short, bits
+    return out
+
+
+def _in_parts(blocks, encode) -> bytes:
+    return b"".join(encode(blocks[i:i + 16384]).tobytes() for i in range(0, len(blocks), 16384))
+
+
+def encode_dxt1_opaque(im) -> bytes:
+    return _in_parts(_blocks(im, "RGB"), _color_blocks)
 
 
 def write_dxt1_dds(path: Path, im, size=None) -> None:
@@ -298,74 +290,22 @@ def _dxt5_header(width, height):
     )
 
 
-def encode_dxt5_rgba(im) -> bytes:
+def _alpha_color_blocks(rgba):
     import numpy as np
 
-    im = im.convert("RGBA")
-    w, h = im.size
-    w = w - (w % 4)
-    h = h - (h % 4)
-    if im.size != (w, h):
-        im = im.crop((0, 0, w, h))
-    rgba = np.frombuffer(im.tobytes(), dtype=np.uint8).reshape(h, w, 4)
-    blocks = bytearray()
-    for y in range(0, h, 4):
-        row = rgba[y : y + 4]
-        for x in range(0, w, 4):
-            pix = row[:, x : x + 4].reshape(16, 4).astype(np.int32)
-            a = pix[:, 3]
-            a0 = int(a.max())
-            a1 = int(a.min())
-            if a0 > a1:
-                palette_a = [
-                    a0,
-                    a1,
-                    (6 * a0 + a1) // 7,
-                    (5 * a0 + 2 * a1) // 7,
-                    (4 * a0 + 3 * a1) // 7,
-                    (3 * a0 + 4 * a1) // 7,
-                    (2 * a0 + 5 * a1) // 7,
-                    (a0 + 6 * a1) // 7,
-                ]
-            else:
-                palette_a = [a0, a0, a0, a0, a0, a0, a0, a0]
-            abits = 0
-            pal_a = np.array(palette_a, dtype=np.int32)
-            adiff = np.abs(a[:, None] - pal_a[None, :])
-            aidx = adiff.argmin(axis=1)
-            for i, v in enumerate(aidx):
-                abits |= int(v) << (i * 3)
-            rgb = pix[:, :3]
-            lum = rgb[:, 0] * 2 + rgb[:, 1] * 3 + rgb[:, 2]
-            c0 = rgb[int(lum.argmax())]
-            c1 = rgb[int(lum.argmin())]
-            p0 = _rgb565(int(c0[0]), int(c0[1]), int(c0[2]))
-            p1 = _rgb565(int(c1[0]), int(c1[1]), int(c1[2]))
-            if p0 == p1:
-                color = struct.pack("<HHI", p0, p0, 0)
-            else:
-                if p0 < p1:
-                    p0, p1 = p1, p0
-                    c0, c1 = c1.copy(), c0.copy()
-                r0, g0, b0 = int(c0[0]), int(c0[1]), int(c0[2])
-                r1, g1, b1 = int(c1[0]), int(c1[1]), int(c1[2])
-                palette = np.array(
-                    (
-                        (r0, g0, b0),
-                        (r1, g1, b1),
-                        ((2 * r0 + r1) // 3, (2 * g0 + g1) // 3, (2 * b0 + b1) // 3),
-                        ((r0 + 2 * r1) // 3, (g0 + 2 * g1) // 3, (b0 + 2 * b1) // 3),
-                    ),
-                    dtype=np.int32,
-                )
-                diff = rgb[:, None, :] - palette[None, :, :]
-                idx = (diff * diff).sum(axis=2).argmin(axis=1)
-                bits = 0
-                for i, v in enumerate(idx):
-                    bits |= int(v) << (i * 2)
-                color = struct.pack("<HHI", p0, p1, bits)
-            blocks += struct.pack("<BB", a0, a1) + abits.to_bytes(6, "little") + color
-    return bytes(blocks)
+    a = rgba[:, :, 3]
+    top, low = a.max(1), a.min(1)
+    steps = [top, low] + [((7 - i) * top + i * low) // 7 for i in range(1, 7)]
+    best = np.abs(a[:, :, None] - np.stack(steps, axis=1)[:, None, :]).argmin(axis=2)
+    bits = (best.astype(np.uint64) << (np.arange(16, dtype=np.uint64) * np.uint64(3))).sum(axis=1, dtype=np.uint64)
+    out = np.empty(len(rgba), dtype=[("alpha", "<u8"), ("color", "V8")])
+    out["alpha"] = top.astype(np.uint64) | low.astype(np.uint64) << np.uint64(8) | bits << np.uint64(16)
+    out["color"] = _color_blocks(rgba[:, :, :3]).view("V8")
+    return out
+
+
+def encode_dxt5_rgba(im) -> bytes:
+    return _in_parts(_blocks(im, "RGBA"), _alpha_color_blocks)
 
 
 def write_dxt5_dds(path: Path, im) -> None:

@@ -420,12 +420,9 @@ def launch_litdum_client() -> subprocess.Popen | None:
         print("WARN location ticks:", exc)
 
     _patch_wse2_icons()
-    from install_boot_art import BOOT_ART, bake_boot_art
+    from install_boot_art import BOOT_ART
 
-    try:
-        load_art = bake_boot_art() / "loadscreen.dds"
-    except Exception:
-        load_art = BOOT_ART / "loadscreen.dds"
+    load_art = BOOT_ART / "loadscreen.dds"        # made by install_boot_art() above
     if not load_art.is_file():
         load_art = dest / "Textures" / "loadscreen.dds"
     apply_shared_boot_art(load_art)

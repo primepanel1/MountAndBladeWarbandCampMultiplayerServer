@@ -427,6 +427,11 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
 
     # --- launcher ----------------------------------------------------------- #
     cp.tree(WARBAND / "launcher", out / "launcher")
+    if not cp.dry_run:
+        sys.path.insert(0, str(DEV / "tools"))
+        import build_launcher
+
+        build_launcher.copy_to(out)
 
     # find_warband_exe() looks for mb_warband.exe next to the launcher / root.
     cp.one(ENGINE_ROOT / "mb_warband.exe", out / "mb_warband.exe")
@@ -591,10 +596,11 @@ CLIENT_README = """WoR CLIENT bundle
 Self-contained. No junctions, no dependency on the Steam Warband install.
 Copy this whole folder anywhere (desktop is fine) and run:
 
-    start_client.bat
+    WarOfRealms.exe
 
-The launcher opens. OYUNA BASLA -> profile -> HARITAYA CIK starts one game
-client that connects to the configured server.
+Log in, then OYUNA BASLA starts the game and connects it to the server.
+(start_client.bat does the same with a window that shows all logs. It is also
+the way in when WarOfRealms.exe was not built: py -3 wor.py launcher.)
 
 config.json (server addresses)
 ------------------------------

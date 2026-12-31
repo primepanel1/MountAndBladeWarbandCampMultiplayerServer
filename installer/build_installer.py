@@ -6,7 +6,8 @@
 It holds this repository's files, a Python 3.11 with the packages we use and a
 .NET 8 runtime (for the decompiler), all taken from this PC. No game file, no
 WSE2, no Workshop mod: setup takes those from the player's own copies.
-Needs Windows, the packages of installer/requirements.txt and the .NET 8 runtime.
+Needs Windows, the packages of installer/requirements.txt, the .NET 8 runtime and
+Rust, which builds the launcher's window.
 """
 from __future__ import annotations
 
@@ -22,13 +23,15 @@ import zipfile
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(DEV / "server/campaign" / "external_controller"))
+sys.path[:0] = [str(DEV / "server/campaign" / "external_controller"), str(DEV / "tools")]
+import build_launcher  # noqa: E402
 from wor_version import VERSION  # noqa: E402
 
 CSC = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 PACKAGES = ("PyQt5", "PyQt5-Qt5", "PyQt5-sip", "numpy", "pillow", "bitstruct", "cryptography", "cffi", "pycparser")
 NOT_SOURCE = ("tests/", ".github/", "requirements-dev.txt", ".gitignore", ".gitattributes", "installer/Setup.cs",
-              "installer/build_installer.py", "installer/requirements.txt", "CONTRIBUTING.md")
+              "installer/build_installer.py", "installer/requirements.txt", "CONTRIBUTING.md",
+              "launcher_new/ui/", "launcher_new/src-tauri/", "tools/build_launcher.py")      # inside WarOfRealms.exe
 LIB_SKIP = {"site-packages", "test", "tests", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv", "__pycache__",
             "pydoc_data"}
 DLL_SKIP = re.compile(r"_test|_ctypes_test|_tkinter|tcl86|tk86|xxlimited|\.cat$|\.ico$|\.pdb$|_msi", re.I)
@@ -103,6 +106,7 @@ def main() -> int:
         sys.exit("Use Python 3.11: it goes into the setup file")
     files: dict = {}
     add_source(files)
+    files[build_launcher.NAME] = build_launcher.build()
     add_python(files)
     add_dotnet(files)
     out = args.out.resolve()
