@@ -63,10 +63,13 @@ def main() -> int:
         return 1
     text = "War Of Realms kaldırılsın mı? Bu klasör silinir:\nRemove War Of Realms? This folder is deleted:\n\n%s" % ROOT
     if role == "server":
-        text += ("\n\nHesaplar ve dünya da silinir (server\\campaign\\wor.db). Saklamak istiyorsan önce kopyala."
+        text += ("\n\nHesaplar ve dünya da silinir (server\\campaign\\pgdata). Saklamak istiyorsan önce yedekle: accounts.bat backup, sonra server\\campaign\\backups klasörünü kopyala."
                  "\nThe accounts and the world are deleted too.")
     if "--yes" not in sys.argv and ask(text, 0x134) != 6:       # yes/no, warning, "no" is the default
         return 1
+    if role == "server" and (ROOT / "server/campaign/pgdata").is_dir():
+        subprocess.run([sys.executable, str(ROOT / "server/campaign/external_controller/pg_server.py"), "stop"],
+                       creationflags=0x08000000)
     try:
         unlink_folders(ROOT)
     except OSError as exc:

@@ -4,7 +4,8 @@
     py -3.11 installer/build_installer.py [--out _installer]
 
 It holds this repository's files, a Python 3.11 with the packages we use and a
-.NET 8 runtime (for the decompiler), all taken from this PC. No game file, no
+.NET 8 runtime (for the decompiler), all taken from this PC, and PostgreSQL for the
+server (tools/get_postgres.py). No game file, no
 WSE2, no Workshop mod: setup takes those from the player's own copies.
 Needs Windows, the packages of installer/requirements.txt, the .NET 8 runtime and
 Rust, which builds the launcher's window.
@@ -25,10 +26,12 @@ from pathlib import Path
 DEV = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(DEV / "server/campaign" / "external_controller"), str(DEV / "tools")]
 import build_launcher  # noqa: E402
+import get_postgres  # noqa: E402
 from wor_version import VERSION  # noqa: E402
 
 CSC = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
-PACKAGES = ("PyQt5", "PyQt5-Qt5", "PyQt5-sip", "numpy", "pillow", "bitstruct", "cryptography", "cffi", "pycparser")
+PACKAGES = ("PyQt5", "PyQt5-Qt5", "PyQt5-sip", "numpy", "pillow", "bitstruct", "cryptography", "cffi", "pycparser",
+            "psycopg", "psycopg-binary", "typing_extensions", "tzdata")
 NOT_SOURCE = ("tests/", ".github/", "requirements-dev.txt", ".gitignore", ".gitattributes", "installer/Setup.cs",
               "installer/build_installer.py", "installer/requirements.txt", "CONTRIBUTING.md",
               "launcher_new/ui/", "launcher_new/src-tauri/", "tools/build_launcher.py")      # inside WarOfRealms.exe
@@ -109,6 +112,8 @@ def main() -> int:
     files[build_launcher.NAME] = build_launcher.build()
     add_python(files)
     add_dotnet(files)
+    pgsql = get_postgres.ensure()
+    files.update(("engine/pgsql/" + p.relative_to(pgsql).as_posix(), p) for p in pgsql.rglob("*") if p.is_file())
     out = args.out.resolve()
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)

@@ -22,9 +22,9 @@ def denied(answer: str) -> str:
 
 
 @pytest.fixture
-def db(tmp_path, monkeypatch):
+def db(database, monkeypatch):
     monkeypatch.setitem(store.SCRYPT, "n", 16)
-    s = store.Store(tmp_path / "accounts.db")
+    s = store.Store(database)
     yield s
     s.close()
 
@@ -183,10 +183,10 @@ def test_an_old_invite_and_an_old_session_end(db, monkeypatch):
 def test_the_database_holds_no_secret_in_the_clear(db):
     code = db.new_invite()
     token = db.new_session(db.register("Anna", PASSWORD, code)["id"])
-    db._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    raw = db.path.read_bytes()
+    raw = repr(db.rows())
+    assert "Anna" in raw
     for secret in (PASSWORD, token, code, code.replace("-", "")):
-        assert secret.encode() not in raw
+        assert secret not in raw
 
 
 def test_the_real_password_hash_is_slow():

@@ -27,9 +27,11 @@ if str(HERE) not in sys.path:
 
 import wor_tls  # noqa: E402
 from protocol import PLAYER_SLOTS, letter  # noqa: E402
+from pg_server import DatabaseError  # noqa: E402
 from store import Store  # noqa: E402
 
 SECRETS_DIR = HERE.parent / "secrets"
+BACKUPS = HERE.parent / "backups"
 
 
 def when(t) -> str:
@@ -48,6 +50,18 @@ def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
     if command == "code":
         wor_tls.ensure_certificate(SECRETS_DIR)
         return wor_tls.server_code(wor_tls.certificate_fingerprint(SECRETS_DIR))
+    if command == "backup":
+        file = Path(name) if name else BACKUPS / time.strftime("wor-%Y%m%d-%H%M%S.dump")
+        db.backup(file.resolve())
+        return "saved: %s" % file.resolve()
+    if command == "restore":
+        if not Path(name).is_file():
+            raise SystemExit("no such file: %r" % name)
+        db.must_be_alone()
+        kept = BACKUPS / time.strftime("before-restore-%Y%m%d-%H%M%S.dump")
+        db.backup(kept)
+        db.restore(Path(name).resolve())
+        return "put back: %s\nwhat was there before: %s" % (name, kept)
     if command == "audit":
         return "\n".join("%s  %s  %-7s %s" % (when(r["at"]), letter(r["slot"]).upper() if r["slot"] in PLAYER_SLOTS else "-",
                                               r["kind"], r["detail"]) for r in reversed(db.notes())) or "nothing"
@@ -67,11 +81,15 @@ def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("list", "invite", "code", "kick", "ban", "unban", "password", "remove", "audit"))
+    ap.add_argument("command", choices=("list", "invite", "code", "kick", "ban", "unban", "password", "remove", "audit",
+                                        "backup", "restore"))
     ap.add_argument("name", nargs="?", default="")
     ap.add_argument("reason", nargs="*")
     args = ap.parse_args()
-    print(run(Store(), args.command, args.name, " ".join(args.reason)))
+    try:
+        print(run(Store(), args.command, args.name, " ".join(args.reason)))
+    except DatabaseError as exc:
+        raise SystemExit(str(exc)) from None
     return 0
 
 

@@ -77,5 +77,5 @@ If you fix a bug in the server, add a test that fails without the fix.
 - The server decides: never change a battle result or the world state by trusting data sent by a client.
 - A new request to the server must not work without a login. Add it to `ENDPOINTS` in `tests/test_guard.py`, and never
   take the player's number from the request: use the slot he logged in as.
-- Never log or commit passwords, session keys, invite codes, `wor.db` or anything from `secrets\`.
+- Never log or commit passwords, session keys, invite codes, a database backup or anything from `secrets\`.
 - Never hard-code script ids. They shift when a script is added; read them from the compiled `scripts.txt`.

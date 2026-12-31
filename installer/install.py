@@ -47,7 +47,7 @@ HOW = {
     "server": "Start: start_server.bat. The first start writes the invite codes to\n"
               "server\\campaign\\secrets\\INVITE_CODES.txt: one for each player.\n"
               "Ports to open for players: " + PORTS + "\n"
-              "Back up server\\campaign\\wor.db. Never give the secrets folder away.",
+              "Back up accounts and world: accounts.bat backup. Never give the secrets folder away.",
 }
 
 
@@ -179,6 +179,7 @@ def install(args) -> int:
         native_layer(setup)
         (LIT / "client_copy.txt").write_text("0\n", encoding="ascii")
         shutil.copy2(game / "mb_warband.exe", ROOT)
+        shutil.rmtree(ROOT / "engine" / "pgsql", ignore_errors=True)       # the server's database
         setup.link(ROOT / "languages", game / "languages")
     else:
         setup.step("Setting up the world host")

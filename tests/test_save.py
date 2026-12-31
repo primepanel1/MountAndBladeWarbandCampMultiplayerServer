@@ -64,6 +64,16 @@ def test_the_old_save_file_is_taken_over_once(start_server):
     assert start_server().hub.world_hours == 5
 
 
+def test_an_old_save_is_whole_at_once(start_server):
+    """31.12.2026: a server closed before its first own save had kept the players and lost the world."""
+    link_server.STATE_FILE.write_text(json.dumps({"world_hours": 5, "npc_epoch": 3, "tables": {"NP": "lords"},
+                                                  "players": {"0": STATE}}), encoding="utf-8")
+    start_server()
+    hub = start_server().hub
+    assert (hub.world_hours, hub.npc_epoch, hub.npc_tables["NP"]["table"]) == (5, 3, "lords")
+    assert hub.player_state == {0: STATE}
+
+
 def test_an_old_save_has_nothing_for_the_third_player(start_server):
     """Player number 2 used to be the world host; it never saved a character."""
     link_server.STATE_FILE.write_text(json.dumps({"world_hours": 5, "npc_epoch": 3, "tables": {},

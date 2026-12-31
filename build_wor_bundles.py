@@ -574,7 +574,8 @@ new password, and what the cheat check found: accounts.bat
 Whoever logs in from a new PC is asked whether this is the right server. Tell
 him its code: accounts.bat code
 
-server\\campaign\\wor.db holds the accounts and the whole world: back it up.
+The accounts and the whole world are in the server's own PostgreSQL database
+(server\\campaign\\pgdata). Back up: accounts.bat backup. Put back: accounts.bat restore <file>
 server\\campaign\\secrets holds the server's keys: never give that folder away.
 
 LitdumBattle IPC

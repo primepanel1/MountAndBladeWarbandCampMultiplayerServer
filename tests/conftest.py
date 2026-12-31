@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import random
 import os
+import secrets as random_names
 import importlib.util
 import socket
 import sys
@@ -10,7 +11,9 @@ import threading
 import urllib.request
 from pathlib import Path
 
+import psycopg
 import pytest
+from psycopg import conninfo
 
 DEV = Path(__file__).resolve().parent.parent
 CTRL = DEV / "server/campaign" / "external_controller"
@@ -23,6 +26,7 @@ sys.path.append(str(LIT))      # last: some of its scripts share a name with CTR
 
 import controller  # noqa: E402
 import link_server  # noqa: E402
+import pg_server  # noqa: E402
 import store  # noqa: E402
 import wor_tls  # noqa: E402
 from fake_player import FakePlayer, wait_for  # noqa: E402
@@ -59,8 +63,8 @@ def free_port() -> int:
 
 
 class Server:
-    def __init__(self, db_path: Path, secrets: Path) -> None:
-        self.db = store.Store(db_path)
+    def __init__(self, database: str, secrets: Path) -> None:
+        self.db = store.Store(database)
         for name in NAMES[len(self.db.accounts()):]:
             self.db.register(name, PASSWORD, self.db.new_invite())
         self.tokens = [self.db.new_session(a["id"]) for a in self.db.accounts()]
@@ -114,6 +118,26 @@ class Server:
 
 
 @pytest.fixture(scope="session")
+def postgres() -> str:
+    """One for all test files, also those that run side by side. It may lose
+    its data when the PC fails, which makes it fast."""
+    folder = DEV / "_build" / "test_database"
+    return pg_server.ensure(folder / "pgdata", folder / "database.key", idle=30,
+                            settings="fsync = off\nfull_page_writes = off\nmax_connections = 200\n")
+
+
+@pytest.fixture
+def database(postgres):
+    """The address of an empty database (a schema of its own)."""
+    name = "t_" + random_names.token_hex(8)
+    with psycopg.connect(postgres, autocommit=True) as db:
+        db.execute("CREATE SCHEMA " + name)
+    yield conninfo.make_conninfo(postgres, options="-csearch_path=" + name)
+    with psycopg.connect(postgres, autocommit=True) as db:
+        db.execute("DROP SCHEMA %s CASCADE" % name)
+
+
+@pytest.fixture(scope="session")
 def secrets_dir(tmp_path_factory) -> Path:
     folder = tmp_path_factory.mktemp("secrets")
     wor_tls.ensure_certificate(folder)
@@ -121,7 +145,7 @@ def secrets_dir(tmp_path_factory) -> Path:
 
 
 @pytest.fixture
-def start_server(tmp_path, monkeypatch, secrets_dir):
+def start_server(tmp_path, monkeypatch, secrets_dir, database):
     """start_server() -> a running server; again -> a restart on the same save."""
     cache = tmp_path / "battle_cache"
     monkeypatch.setattr(link_server, "STATE_FILE", tmp_path / "world_state.json")
@@ -137,7 +161,7 @@ def start_server(tmp_path, monkeypatch, secrets_dir):
         while running:
             running.pop().close()
         monkeypatch.setattr(controller, "WORLD", controller.WorldState())
-        s = Server(tmp_path / "wor.db", secrets_dir)
+        s = Server(database, secrets_dir)
         running.append(s)
 
         def relaunch(fight) -> None:  # the real one starts the game

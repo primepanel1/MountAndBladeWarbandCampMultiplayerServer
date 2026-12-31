@@ -103,7 +103,12 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
 - **Battles and towns on another machine** (optional, off by default): the server can use battle and town servers that run in a
   Pterodactyl panel. `python server\campaign\panel_setup.py` asks for the panel's address and an API key, and
   `"panel": true` in `server\config.json` turns it on. [pterodactyl/](pterodactyl/README.md) sets the panel up.
-- **Back up** `server\server\campaign\wor.db` (SQLite: accounts and world). Never share the `secrets` folder.
+- **The database** is PostgreSQL. The server brings its own (`server\engine\pgsql`, data in `server\server\campaign\pgdata`),
+  starts it, and lets it stop when nobody uses it. It listens on 127.0.0.1 only. To use another PostgreSQL, write its address
+  (`postgresql://user:password@host/name`) into `server\server\campaign\secrets\database_url.txt`. The `wor.db` of a version
+  before 0.11 is taken over at the first start.
+- **Back up** with `server\accounts.bat backup` (also while the server runs); the file goes to `server\server\campaign\backups`.
+  `accounts.bat restore <file>` puts it back while the server is closed. Never share the `secrets` folder.
 
 [SECURITY.md](SECURITY.md) says how to report a security problem, what the server checks and what it cannot. This is young
 code: for a server on the internet, invite only people you trust.

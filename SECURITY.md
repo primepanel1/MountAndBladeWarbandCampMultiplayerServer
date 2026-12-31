@@ -13,7 +13,7 @@ are the same, so update both.
 
 | Who | Is trusted with |
 |---|---|
-| The server's owner | Everything on the server. The files in `server/campaign/secrets` and `wor.db` belong to nobody else. |
+| The server's owner | Everything on the server. The files in `server/campaign/secrets`, `pgdata` and `backups` belong to nobody else. |
 | The world host (runs next to the server) | What happens in the world: lords, parties, sieges, diplomacy. It logs in with a key that is new at every start, and only from the same PC. |
 | A player | His own position, money, items, soldiers and experience, within what the server's checks allow. Nothing that belongs to another player or to the world. |
 | Other programs on a player's PC | They run as the same Windows user as the game, so they are not kept out. Web pages open in a browser are. |
@@ -44,6 +44,8 @@ are the same, so update both.
 - **Local ports**: the net link on a player's PC (127.0.0.x:80) answers only addresses that begin with this copy's key, and
   nothing that comes from a web page. The server's own port (27100) and the location manager's (8765) listen on 127.0.0.1 and
   need keys that are new at every start.
+- **Database**: the server's own PostgreSQL listens on 127.0.0.1 and wants the password in `secrets/database.key`, which is made at
+  the first start. `tools/get_postgres.py` refuses a download with another SHA-256 than the one this project was tested with.
 - **Setup**: `tools/setup_dev.py` and the installer refuse a `WSE2.zip` with another SHA-256 than the one this project was
   tested with. `--any-wse2` switches that off for developers.
 

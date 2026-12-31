@@ -23,6 +23,7 @@ from pathlib import Path
 DEV = Path(__file__).resolve().parent.parent
 LIT = DEV / "game"
 sys.path[:0] = [str(LIT), str(DEV / "tools")]
+import get_postgres  # noqa: E402
 import install_paths  # noqa: E402
 import ms_headers  # noqa: E402
 
@@ -96,7 +97,7 @@ def problems(zip_path: Path | None) -> list[str]:
         out.append("Use Python 3.11 or 3.12 (the module compiler needs lib2to3, which 3.13 no longer has)")
     if not (BASE / "module_scripts.py").is_file() and not has_dotnet8():
         out.append(".NET 8 runtime is missing (x64)")
-    missing = [m for m in ("PyQt5", "bitstruct", "PIL", "numpy", "cryptography")
+    missing = [m for m in ("PyQt5", "bitstruct", "PIL", "numpy", "cryptography", "psycopg")
                if not works(sys.executable, "-c", "import " + m)]
     if missing:
         out.append("Python packages missing (%s): py -3 -m pip install -r requirements.txt" % ", ".join(missing))
@@ -309,6 +310,7 @@ def main() -> int:
         return 0
     UPSTREAM.mkdir(exist_ok=True)
     unpack_wse2(args.wse2_zip, strict=not args.any_wse2)
+    get_postgres.ensure()
     make_base()
     native_item_ids()
     if not (LIT / "litdum_src" / "module_scripts.py").is_file():

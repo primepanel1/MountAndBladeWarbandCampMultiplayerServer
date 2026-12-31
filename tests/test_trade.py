@@ -327,7 +327,7 @@ def test_both_agree_at_the_same_moment(server):
     a.ok(tid, 2), b.ok(tid, 2), a.ok(tid, 2), b.ok(tid, 2)
     a.wait("done"), b.wait("done")
     assert len(a.events("done")) == len(b.events("done")) == 1
-    assert server.db._one("SELECT COUNT(*) FROM trades")[0] == 1
+    assert server.db._one("SELECT COUNT(*) AS n FROM trades")["n"] == 1
 
 
 # ---- who may trade ----

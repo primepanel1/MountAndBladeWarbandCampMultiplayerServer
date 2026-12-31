@@ -55,6 +55,7 @@ FILES = (
     *((LIT + "/" + n, LIT + "/" + n) for n in ("install_paths.py", "wor_embed.py", "install_boot_art.py",
                                                "setup_litdum_battle.py", "start_litdum.py")),
     *(("server/towns/" + n,) * 2 for n in ("setup_location_mp.py", "setup_location_camp.py")),
+    ("server/campaign/external_controller/pg_server.py", "server/campaign/external_controller/pg_server.py"),
     ("server/campaign/external_controller/store.py", "server/campaign/external_controller/store.py"),
     ("server/campaign/external_controller/audit.py", "server/campaign/external_controller/audit.py"),
     *(("server/campaign/external_controller/" + n,) * 2 for n in ("trade.py", "social.py", "towns.py", "siege.py", "kingdom.py", "arena.py", "reach.py")),
@@ -135,6 +136,7 @@ def main() -> int:
     dry = "--dry-run" in sys.argv
     sys.path.insert(0, str(DEV / "tools"))
     import build_launcher
+    import get_postgres
     import new_folders
 
     old = [n for n in BUNDLES if new_folders.old_names(ROOT / n)]
@@ -191,6 +193,12 @@ def main() -> int:
             for name in build_launcher.copy_to(broot):
                 print("  ", bundle + "/" + name)
                 total += 1
+        if bundle == "server" and get_postgres.ready() and not get_postgres.ready(broot / "engine" / "pgsql"):
+            print("   server/engine/pgsql")
+            total += 1
+            if not dry:
+                shutil.rmtree(broot / "engine" / "pgsql", ignore_errors=True)
+                shutil.copytree(get_postgres.TARGET, broot / "engine" / "pgsql")
         copy_file = broot / LIT / "client_copy.txt"
         if bundle in CLIENTS and not copy_file.is_file():     # its number among the clients on this PC
             total += 1

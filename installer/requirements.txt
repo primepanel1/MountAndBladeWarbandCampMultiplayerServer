@@ -8,3 +8,6 @@ bitstruct==8.24.0
 cryptography==50.0.2
 cffi==2.1.1
 pycparser==3.0
+psycopg[binary]==3.3.11
+typing_extensions==4.16.0
+tzdata==2026.6

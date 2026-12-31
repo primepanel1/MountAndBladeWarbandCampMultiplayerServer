@@ -296,8 +296,11 @@ class LinkHub:
         else:
             try:
                 data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-                for slot, state in data.get("players", {}).items():
-                    self.store.save_player(int(slot), str(state))
+                # All of it now: with only the players saved, a server closed
+                # before its first save would start with an empty world.
+                world = {k: data[k] for k in ("saved", "world_hours", "npc_epoch") if k in data}
+                world.update({"table_" + tag: data.get("tables", {}).get(tag, "") for tag in NPC_TAGS})
+                self.store.take_in(world, {int(k): str(v) for k, v in data.get("players", {}).items()})
                 self.log_ok("STATE %s taken over into the database" % STATE_FILE.name)
             except FileNotFoundError:
                 self.log_ok("STATE nothing saved - new world")

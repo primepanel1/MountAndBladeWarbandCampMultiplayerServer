@@ -34,8 +34,8 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
@@ -72,19 +72,21 @@ def clients() -> list[int]:
 def test_accounts() -> list[str]:
     """A copy of the world with a test player per client. Their session keys."""
     sys.path.insert(0, str(GAME / SLOTS[HOST] / P7 / "external_controller"))
+    import pg_server
     import store
 
-    live_db = GAME / SLOTS[HOST] / P7 / "wor.db"
-    for old in LOGS.glob("test.db*"):
-        old.unlink()
-    path = LOGS / "test.db"
-    if live_db.is_file():
-        src, dst = sqlite3.connect(live_db.as_uri() + "?mode=ro", uri=True), sqlite3.connect(path)
-        src.backup(dst)
-        src.close()
-        dst.close()
-    os.environ["WOR_DB"] = str(path)       # without a database the server takes world_state.json over
-    db = store.Store(path)
+    os.environ.pop("WOR_DB", None)
+    live, rows = GAME / SLOTS[HOST] / P7 / "pgdata", {}
+    if live.is_dir():
+        db = store.Store(pg_server.ensure())
+        rows = db.rows()
+        db.close()
+    folder = LOGS / "test_database"         # without rows the server takes world_state.json over
+    pg_server.stop(folder / "pgdata")
+    shutil.rmtree(folder, ignore_errors=True)
+    os.environ["WOR_DB"] = pg_server.ensure(folder / "pgdata", folder / "database.key", idle=60)
+    db = store.Store()
+    db.fill(rows)
     for acc in db.accounts():
         db.remove(acc["name"])
     keys = [db.new_session(db.register(name, secrets.token_urlsafe(12), db.new_invite())["id"], remember=False)
@@ -461,10 +463,16 @@ def duel() -> None:
 
 def saved_gold(slot: int) -> int:
     """What the server has stored for this player."""
-    db = sqlite3.connect(os.environ["WOR_DB"], timeout=10)
-    row = db.execute("SELECT state FROM players WHERE slot=?", (slot,)).fetchone()
-    db.close()
-    return int(row[0].split("|")[2]) if row else -1
+    state = stored_rows("players").get(slot)
+    return int(state.split("|")[2]) if state else -1
+
+
+def stored_rows(table: str) -> dict:
+    """The server's players or quests: number -> state."""
+    import psycopg
+
+    with psycopg.connect(os.environ["WOR_DB"], connect_timeout=10) as db:
+        return dict(db.execute("SELECT slot, state FROM %s ORDER BY slot" % table).fetchall())
 
 
 def cheat() -> None:
@@ -488,10 +496,7 @@ def cheat() -> None:
 
 
 def saved_states() -> list:
-    db = sqlite3.connect(os.environ["WOR_DB"], timeout=10)
-    rows = db.execute("SELECT state FROM players WHERE slot IN (0, 1) ORDER BY slot").fetchall()
-    db.close()
-    return [r[0] for r in rows]
+    return [state for slot, state in stored_rows("players").items() if slot in (0, 1)]
 
 
 def goods(state: str) -> tuple:
@@ -763,10 +768,8 @@ def quests() -> None:
         raise RuntimeError("the quests are not saved whole: %s" % before)
 
     def stored() -> bool:
-        db = sqlite3.connect(os.environ["WOR_DB"], timeout=10)
-        row = db.execute("SELECT state FROM quests WHERE slot=0").fetchone()
-        db.close()
-        return bool(row) and "q3," in row[0] and "looters" in row[0]
+        state = stored_rows("quests").get(0, "")
+        return "q3," in state and "looters" in state
 
     wait(lambda _st: stored(), 15, "the server has player A's %d quests" % sum(k[0] == "q" for k in before))
     restart(0)
