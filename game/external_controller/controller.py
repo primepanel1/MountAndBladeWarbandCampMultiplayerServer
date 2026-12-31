@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LIT = HERE.parent
 WARBAND = LIT.parent
-P7 = WARBAND / "CampaignMP_Phase7"
+P7 = WARBAND / "server/campaign"
 P7_CTRL = P7 / "external_controller"
 
 if str(P7_CTRL) not in sys.path:

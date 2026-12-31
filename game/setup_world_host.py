@@ -7,15 +7,15 @@ owner) and its clock is the world clock; the two players only follow.
 
     py -3 setup_world_host.py [bundle_dir]      (default: ..\\..\\server)
 
-What it builds in <bundle>/CampaignMP_Phase7/runtime:
-  - root files from dev CampaignMP_Phase7/runtime (copies), lua51.dll = the
+What it builds in <bundle>/server/campaign/runtime:
+  - root files from dev server/campaign/runtime (copies), lua51.dll = the
     FFI LuaJIT of wse2_native (the native layer closes menus on the host),
     mb_warband_wse2_w.exe = mutex-patched copy ("WSE2 MutW0")
   - engine folders: junctions to the folders the dev runtime uses
   - Modules/LitdumSrcW: the compiled LitdumSrcA text files (all build patches
     included) with one change, `$g_rp_local_slot` = 100 instead of 0; asset
     folders are junctions to LitdumSrcA's; its own lua folder
-  - CampaignMP_PausePoC/start_pause_poc.py (menu clicker) if the bundle lacks it
+  - game/menu/start_pause_poc.py (menu clicker) if the bundle lacks it
 
 Never writes into the Workshop folder: asset folders are junctions, files
 are copied after unlinking the destination.
@@ -30,12 +30,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent            # dev/game
 DEV = HERE.parent
-SRC_RT = DEV / "CampaignMP_Phase7" / "runtime"
+SRC_RT = DEV / "server/campaign" / "runtime"
 SRC_MOD = HERE / "runtime" / "Modules" / "LitdumSrcA"
 NATIVE_DLL = DEV / "wse2_native" / "out" / "lua51.dll"
 NATIVE_LUA = DEV / "wse2_native" / "wor_native.lua"
 LUA_MAIN = HERE / "lua_dual.lua"
-PAUSE_POC = DEV / "CampaignMP_PausePoC" / "start_pause_poc.py"
+PAUSE_POC = DEV / "game/menu" / "start_pause_poc.py"
 
 HOST_MODULE = "LitdumSrcW"
 HOST_EXE = "mb_warband_wse2_w.exe"
@@ -108,7 +108,7 @@ def slot_patch(scripts: bytes, variables: Path) -> bytes:
 
 def main() -> int:
     bundle = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else (DEV.parent / "server")
-    rt = bundle / "CampaignMP_Phase7" / "runtime"
+    rt = bundle / "server/campaign" / "runtime"
     log("world host -> %s" % rt)
     for need in (SRC_RT / "mb_warband_wse2.exe", SRC_MOD / "scripts.txt", NATIVE_DLL, LUA_MAIN):
         if not need.is_file():
@@ -162,7 +162,7 @@ def main() -> int:
     log("module files updated: %d" % n)
 
     # 4. menu clicker for bundles without the PausePoC folder
-    poc = bundle / "CampaignMP_PausePoC" / "start_pause_poc.py"
+    poc = bundle / "game/menu" / "start_pause_poc.py"
     if poc.resolve() != PAUSE_POC.resolve():
         put_file(PAUSE_POC, poc)
 

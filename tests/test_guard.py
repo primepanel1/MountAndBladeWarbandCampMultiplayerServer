@@ -103,7 +103,7 @@ def test_a_request_must_come_the_way_the_game_makes_it(server):
 @pytest.fixture
 def manager(tmp_path, monkeypatch):
     """The real location manager and its port, with servers that only pretend."""
-    monkeypatch.syspath_prepend(str(DEV / "CampaignMP_Phase11"))
+    monkeypatch.syspath_prepend(str(DEV / "server/towns/manager"))
     from location_manager import ipc, manager as lm
 
     class Backend:
@@ -334,8 +334,8 @@ def test_a_refused_state_is_put_back(server):
 
 # ---- the game servers' own passwords ----
 def test_every_game_server_gets_its_own_passwords():
-    sp = load_module("server_passwords", DEV / "CampaignMP_Phase7" / "server_passwords.py")
-    templates = [p for p in DEV.rglob("*.txt") if "set_pass_admin" in p.read_text(encoding="utf-8", errors="replace")]
+    sp = load_module("server_passwords", DEV / "server/campaign" / "server_passwords.py")
+    templates = [p for g in ("game/*.txt", "server/*/*.txt", "archive/*/*.txt") for p in DEV.glob(g) if "set_pass_admin" in p.read_text(encoding="utf-8", errors="replace")]
     assert len(templates) >= 5
     for t in templates:
         text = t.read_text(encoding="utf-8")

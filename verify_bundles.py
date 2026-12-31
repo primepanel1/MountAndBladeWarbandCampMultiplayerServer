@@ -27,18 +27,18 @@ PRUNE_SUFFIX = {".log", ".pyc"}
 PRUNE_NAMES = {"rgl_log.txt", "dedicated_rgl_log.txt", "profiles.dat"}
 
 SERVER_PAIRS = (
-    ("CampaignMP_Phase8/runtime", "CampaignMP_Phase8/runtime"),
-    ("CampaignMP_Phase10/runtime", "CampaignMP_Phase10/runtime"),
-    ("CampaignMP_Phase11", "CampaignMP_Phase11"),
+    ("server/battle/runtime", "server/battle/runtime"),
+    ("server/towns/runtime", "server/towns/runtime"),
+    ("server/towns/manager", "server/towns/manager"),
     ("game/external_controller", "game/external_controller"),
-    ("CampaignMP_Phase7/external_controller", "CampaignMP_Phase7/external_controller"),
+    ("server/campaign/external_controller", "server/campaign/external_controller"),
 )
 
 CLIENT_PAIRS = (
-    ("CampaignMP_Phase7/runtime", "CampaignMP_Phase7/runtime"),
-    ("CampaignMP_Phase8/runtime", "CampaignMP_Phase8/runtime"),
-    ("CampaignMP_Phase10/runtime", "CampaignMP_Phase10/runtime"),
-    ("CampaignMP_Phase11", "CampaignMP_Phase11"),
+    ("server/campaign/runtime", "server/campaign/runtime"),
+    ("server/battle/runtime", "server/battle/runtime"),
+    ("server/towns/runtime", "server/towns/runtime"),
+    ("server/towns/manager", "server/towns/manager"),
     ("launcher", "launcher"),
     ("game/external_controller", "game/external_controller"),
 )
@@ -46,13 +46,13 @@ CLIENT_PAIRS = (
 # Only the modules each bundle is supposed to ship. Anything else living in the
 # dev tree's Modules folder (Diplomacy43Plus, LocationCampA, ...) is unrelated.
 SERVER_MODULES = {
-    "CampaignMP_Phase8/runtime": ("LitdumBattle", "Native", "Phase8Battle"),
-    "CampaignMP_Phase10/runtime": ("LocationMP",),
+    "server/battle/runtime": ("LitdumBattle", "Native", "Phase8Battle"),
+    "server/towns/runtime": ("LocationMP",),
     "game/runtime": ("LitdumBattle",),
 }
 
 CLIENT_MODULES = {
-    "CampaignMP_Phase7/runtime": (
+    "server/campaign/runtime": (
         "Native",
         "RemotePlayerPhase7A",
         "RemotePlayerPhase7B",
@@ -60,8 +60,8 @@ CLIENT_MODULES = {
         "LitdumSrc",
         "LitdumSrcA",
     ),
-    "CampaignMP_Phase8/runtime": ("LitdumBattle", "Native", "Phase8Battle"),
-    "CampaignMP_Phase10/runtime": ("LocationMP",),
+    "server/battle/runtime": ("LitdumBattle", "Native", "Phase8Battle"),
+    "server/towns/runtime": ("LocationMP",),
     "game/runtime": ("LitdumSrc", "LitdumSrcA", "LitdumBattle"),
 }
 

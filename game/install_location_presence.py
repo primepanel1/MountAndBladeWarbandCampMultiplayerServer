@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
-P10 = LIT.parent / "CampaignMP_Phase10"
+P10 = LIT.parent / "server/towns"
 
 LOCATION_MISSION_PATCHES = (
     ("mst_town_default town_default", "mst_conversation_encounter"),
@@ -56,7 +56,7 @@ def install_presence_lua(lua_dir: Path, player_slot: str) -> None:
     src = LIT / "lua_location_presence.lua"
     if src.is_file():
         shutil.copy2(src, lua_dir / "location_presence.lua")
-    p11 = LIT.parent / "CampaignMP_Phase11" / "lua" / "lua_request_location.lua"
+    p11 = LIT.parent / "server/towns/manager" / "lua" / "lua_request_location.lua"
     if p11.is_file():
         shutil.copy2(p11, lua_dir / "location_request.lua")
     for name in ("location_registry.lua", "spawn_profiles.lua"):

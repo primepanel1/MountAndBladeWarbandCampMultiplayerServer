@@ -19,9 +19,9 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P7 = WARBAND / "CampaignMP_Phase7"
-P10 = WARBAND / "CampaignMP_Phase10"
-P11 = WARBAND / "CampaignMP_Phase11"
+P7 = WARBAND / "server/campaign"
+P10 = WARBAND / "server/towns"
+P11 = WARBAND / "server/towns/manager"
 BATTLE_PORT = 7248
 PORT = 7250
 LOG = LIT / "location_bridge.log"

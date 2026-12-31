@@ -11,7 +11,7 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P7 = WARBAND / "CampaignMP_Phase7"
+P7 = WARBAND / "server/campaign"
 STOP = LIT / "nopause_watchdog_stop.txt"
 LOG = LIT / "nopause_watchdog.log"
 

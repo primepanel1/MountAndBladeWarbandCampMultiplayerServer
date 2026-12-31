@@ -13,8 +13,8 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P7 = WARBAND / "CampaignMP_Phase7"
-P8 = WARBAND / "CampaignMP_Phase8"
+P7 = WARBAND / "server/campaign"
+P8 = WARBAND / "server/battle"
 RT = P8 / "runtime"
 MOD = RT / "Modules" / "LitdumBattle"
 MODULE_NAME = "LitdumBattle"

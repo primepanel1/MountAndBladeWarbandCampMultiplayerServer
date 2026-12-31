@@ -28,8 +28,8 @@ import ms_headers  # noqa: E402
 
 GAME = install_paths.game_dir()
 WORKSHOP = install_paths.workshop_dir()
-P7, P8, P10 = (DEV / ("CampaignMP_Phase%d" % n) for n in (7, 8, 10))
-DIST = DEV / "CampaignMP_WSE2_PoC" / "wse2_dist"
+P7, P8, P10 = (DEV / "server" / n for n in ("campaign", "battle", "towns"))
+DIST = DEV / "engine" / "wse2_dist"
 SDK = DIST / "WSE2 SDK"
 UPSTREAM = DEV / "_upstream"
 BASE = UPSTREAM / "base"

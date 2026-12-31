@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 DEV = Path(__file__).resolve().parent.parent
-CTRL = DEV / "CampaignMP_Phase7" / "external_controller"
+CTRL = DEV / "server/campaign" / "external_controller"
 LIT = DEV / "game"
 for p in (Path(__file__).resolve().parent, CTRL):
     if str(p) not in sys.path:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WARBAND = HERE.parent
-P7_RT = WARBAND / "CampaignMP_Phase7" / "runtime"
+P7_RT = WARBAND / "server/campaign" / "runtime"
 from install_paths import workshop_dir  # noqa: E402
 
 WORKSHOP = workshop_dir()

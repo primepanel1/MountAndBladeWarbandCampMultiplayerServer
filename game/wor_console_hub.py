@@ -60,8 +60,8 @@ except ImportError:
 SERVER_JOBS = (
     ("HTTP controller", "game/external_controller/controller.py",
      "game/external_controller", []),
-    ("Location manager", "CampaignMP_Phase11/start_location_manager.py",
-     "CampaignMP_Phase11", []),
+    ("Location manager", "server/towns/manager/start_location_manager.py",
+     "server/towns/manager", []),
     ("Battle daemon", "game/start_battle_daemon.py",
      "game", []),
     # Non-player campaign that simulates the world; runs only where
@@ -345,8 +345,8 @@ class Hub(QMainWindow):
         if role == "server":
             battle_log = bundle / "game" / "litdum_battle.log"
             self.tabs.addTab(FileTailTab("Battle log", battle_log), "Battle log")
-            loc_dir = bundle / "CampaignMP_Phase10" / "runtime" / "loc_logs"
-            loc_rt = bundle / "CampaignMP_Phase10" / "runtime"
+            loc_dir = bundle / "server/towns" / "runtime" / "loc_logs"
+            loc_rt = bundle / "server/towns" / "runtime"
             self.tabs.addTab(LocLogsTab(loc_dir, loc_rt), "LOC logs")
 
         note = QLabel(

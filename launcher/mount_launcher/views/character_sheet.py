@@ -124,7 +124,7 @@ OVAL_PNG = PROFILE_DIR / "party_oval.png"
 
 
 def _poc_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / "CampaignMP_PausePoC"
+    return Path(__file__).resolve().parents[3] / "game/menu"
 
 
 def _ensure_poc() -> Path:

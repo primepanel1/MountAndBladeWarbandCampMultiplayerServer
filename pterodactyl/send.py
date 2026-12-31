@@ -24,7 +24,7 @@ DEV = HERE.parent
 SERVER = DEV.parent / "server"
 FOLDER = "wor-pterodactyl"
 
-PARTS = {"battle": ("CampaignMP_Phase8/runtime", "LitdumBattle"), "location": ("CampaignMP_Phase10/runtime", "LocationMP")}
+PARTS = {"battle": ("server/battle/runtime", "LitdumBattle"), "location": ("server/towns/runtime", "LocationMP")}
 # A server neither shows nor plays anything, and nothing of past games or of this PC goes along.
 NO_FOLDERS = {"music", "sounds", "textures", "textureshd", "directx", "logs", "loc_logs", "dumps", "appdata", "phase8battle"}
 NO_FILES = re.compile(r"mb_warband_wse2(_p\w+)?\.exe|wse2_launcher\.exe|.*rgl_log\.txt|battle_result\.txt|(connect|join)_pass\.txt"
@@ -83,8 +83,8 @@ def places(registry: list, parties: str) -> tuple:
 def collect(server: Path = SERVER) -> dict:
     """{path there: its bytes, or the file here}"""
     out: dict = {**game_files("battle", server), **game_files("location", server)}
-    rows, text = places(json.loads((DEV / "CampaignMP_Phase10/location_registry.json").read_text(encoding="utf-8")),
-                        (server / "CampaignMP_Phase7/runtime/Modules/LitdumSrcW/parties.txt").read_text(encoding="utf-8", errors="replace"))
+    rows, text = places(json.loads((DEV / "server/towns/location_registry.json").read_text(encoding="utf-8")),
+                        (server / "server/campaign/runtime/Modules/LitdumSrcW/parties.txt").read_text(encoding="utf-8", errors="replace"))
     out["places.json"] = (json.dumps(rows, ensure_ascii=False, indent=0) + "\n").encode("utf-8")
     out["image/places.txt"] = text.encode("ascii")
     for name in MINE:

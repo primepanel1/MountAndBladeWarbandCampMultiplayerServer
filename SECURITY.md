@@ -13,7 +13,7 @@ are the same, so update both.
 
 | Who | Is trusted with |
 |---|---|
-| The server's owner | Everything on the server. The files in `CampaignMP_Phase7/secrets` and `wor.db` belong to nobody else. |
+| The server's owner | Everything on the server. The files in `server/campaign/secrets` and `wor.db` belong to nobody else. |
 | The world host (runs next to the server) | What happens in the world: lords, parties, sieges, diplomacy. It logs in with a key that is new at every start, and only from the same PC. |
 | A player | His own position, money, items, soldiers and experience, within what the server's checks allow. Nothing that belongs to another player or to the world. |
 | Other programs on a player's PC | They run as the same Windows user as the game, so they are not kept out. Web pages open in a browser are. |
@@ -32,7 +32,7 @@ are the same, so update both.
 - **Battles**: each has a new password, and each player gets a new name to join with, which only he is told. The battle
   server gives a player's place to nobody else.
 - **Towns**: a player can only have a town server opened where he stands. There is a limit per player and for the whole
-  server (`max_running`, `max_starts_per_player` and `idle_close_sec` in `CampaignMP_Phase11/location_manager_config.json`), and
+  server (`max_running`, `max_starts_per_player` and `idle_close_sec` in `server/towns/manager/location_manager_config.json`), and
   servers nobody uses are closed.
 - **Cheat check** (`audit.py`): every report of a player's game is compared with the last one. What cannot be true is refused
   and his game is put back; growth that is only unusual is written down (`server\accounts.bat audit`). It covers money, soldiers and

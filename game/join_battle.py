@@ -16,7 +16,7 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P7 = WARBAND / "CampaignMP_Phase7"
+P7 = WARBAND / "server/campaign"
 RT = LIT / "runtime"
 LIT_ITEMS = LIT / "litdum_src" / "ID_items.py"
 NAT_ITEMS = P7 / "Module_system 1.171" / "ID_items.py"

@@ -264,7 +264,7 @@ class InventoryOverlay(QWidget, DraggableLayoutHost):
                 import sys
                 from pathlib import Path
 
-                poc = Path(__file__).resolve().parents[3] / "CampaignMP_PausePoC"
+                poc = Path(__file__).resolve().parents[3] / "game/menu"
                 if str(poc) not in sys.path:
                     sys.path.insert(0, str(poc))
                 from character import kit_as_profile_player, load

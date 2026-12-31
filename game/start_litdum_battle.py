@@ -16,7 +16,7 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P8 = WARBAND / "CampaignMP_Phase8"
+P8 = WARBAND / "server/battle"
 
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
@@ -32,8 +32,8 @@ PIDS = own_file("litdum_battle_pids.txt")
 BLOG = own_file("litdum_battle.log")
 PORT = 7248
 
-if str(WARBAND / "CampaignMP_Phase7") not in sys.path:
-    sys.path.append(str(WARBAND / "CampaignMP_Phase7"))
+if str(WARBAND / "server/campaign") not in sys.path:
+    sys.path.append(str(WARBAND / "server/campaign"))
 import server_passwords  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 

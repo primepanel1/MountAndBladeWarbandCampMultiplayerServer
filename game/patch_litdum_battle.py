@@ -8,7 +8,7 @@ from pathlib import Path
 import battle_server
 
 LIT = Path(__file__).resolve().parent
-P8 = LIT.parent / "CampaignMP_Phase8"
+P8 = LIT.parent / "server/battle"
 RT = battle_server.RT
 MOD = LIT / "runtime" / "Modules" / "LitdumBattle"
 WARBAND = LIT.parent

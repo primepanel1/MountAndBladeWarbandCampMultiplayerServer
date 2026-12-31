@@ -20,7 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LIT = HERE / "game"
-P11 = HERE / "CampaignMP_Phase11"
+P11 = HERE / "server/towns/manager"
 CONFIG = HERE / "config.json"
 
 NEW_CONSOLE = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
@@ -140,7 +140,7 @@ def ensure_litdum_battle_junction() -> None:
     if sys.platform != "win32":
         return
     lit_mod = LIT / "runtime" / "Modules" / "LitdumBattle"
-    p8_mod = HERE / "CampaignMP_Phase8" / "runtime" / "Modules" / "LitdumBattle"
+    p8_mod = HERE / "server/battle" / "runtime" / "Modules" / "LitdumBattle"
     if not lit_mod.is_dir():
         return
     if p8_mod.exists():

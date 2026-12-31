@@ -22,24 +22,24 @@ def send():
 def server(tmp_path):
     root = tmp_path / "server"
     for name, text in {
-        "CampaignMP_Phase8/runtime/mb_warband_wse2_dedicated.exe": "exe",
-        "CampaignMP_Phase8/runtime/mb_warband_wse2_p8a.exe": "the player's",
-        "CampaignMP_Phase8/runtime/Textures/a.dds": "picture",
-        "CampaignMP_Phase8/runtime/dedicated_rgl_log.txt": "log",
-        "CampaignMP_Phase8/runtime/Modules/LitdumBattle/lua/main.lua": "lua",
-        "CampaignMP_Phase8/runtime/Modules/LitdumBattle/lua/connect_pass.txt": "secret",
-        "CampaignMP_Phase8/runtime/Modules/LitdumBattle/lua/battle_result.txt": "old",
-        "CampaignMP_Phase8/runtime/Modules/Other/module.ini": "x",
-        "CampaignMP_Phase10/runtime/LocationMP.txt": "start",
-        "CampaignMP_Phase10/runtime/LocationMP_town_6_castle.txt": "set_pass secret",
-        "CampaignMP_Phase10/runtime/Modules/LocationMP/module.ini": "x",
+        "server/battle/runtime/mb_warband_wse2_dedicated.exe": "exe",
+        "server/battle/runtime/mb_warband_wse2_p8a.exe": "the player's",
+        "server/battle/runtime/Textures/a.dds": "picture",
+        "server/battle/runtime/dedicated_rgl_log.txt": "log",
+        "server/battle/runtime/Modules/LitdumBattle/lua/main.lua": "lua",
+        "server/battle/runtime/Modules/LitdumBattle/lua/connect_pass.txt": "secret",
+        "server/battle/runtime/Modules/LitdumBattle/lua/battle_result.txt": "old",
+        "server/battle/runtime/Modules/Other/module.ini": "x",
+        "server/towns/runtime/LocationMP.txt": "start",
+        "server/towns/runtime/LocationMP_town_6_castle.txt": "set_pass secret",
+        "server/towns/runtime/Modules/LocationMP/module.ini": "x",
     }.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    parties = root / "CampaignMP_Phase7/runtime/Modules/LitdumSrcW/parties.txt"
+    parties = root / "server/campaign/runtime/Modules/LitdumSrcW/parties.txt"
     parties.parent.mkdir(parents=True)
-    registry = json.loads((DEV / "CampaignMP_Phase10/location_registry.json").read_text(encoding="utf-8"))
+    registry = json.loads((DEV / "server/towns/location_registry.json").read_text(encoding="utf-8"))
     ids = sorted({e["location_id"] for e in registry if re.fullmatch(r"(town|castle|village)_\d+", e["location_id"])})
     parties.write_text("".join("1 %d %d p_%s The_%s%s\n" % (i, i, p, p, " 0" * 15) for i, p in enumerate(ids)))
     return root

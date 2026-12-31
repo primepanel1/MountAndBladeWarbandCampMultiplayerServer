@@ -38,27 +38,27 @@ FILES = (
     (LIT + "/patch_litdum_battle.py", LIT + "/patch_litdum_battle.py"),
     (LIT + "/run_battle_dedicated_console.py", LIT + "/run_battle_dedicated_console.py"),
     (LIT + "/LitdumBattle.txt", LIT + "/LitdumBattle.txt"),
-    ("CampaignMP_Phase10/LocationMP.txt", "CampaignMP_Phase10/LocationMP.txt"),
-    ("CampaignMP_Phase10/lua_location.lua", "CampaignMP_Phase10/lua_location.lua"),
-    ("CampaignMP_Phase10/start_location_test.py", "CampaignMP_Phase10/start_location_test.py"),
-    ("CampaignMP_Phase10/lua_location.lua", "CampaignMP_Phase10/runtime/Modules/LocationMP/lua/main.lua"),
-    ("CampaignMP_Phase11/start_location_manager.py", "CampaignMP_Phase11/start_location_manager.py"),
-    ("CampaignMP_Phase11/start_server_manager_gui.py", "CampaignMP_Phase11/start_server_manager_gui.py"),
-    ("CampaignMP_Phase11/location_manager/ipc/__init__.py", "CampaignMP_Phase11/location_manager/ipc/__init__.py"),
-    *(("CampaignMP_Phase11/" + n,) * 2 for n in ("location_manager_config.json", "location_manager/manager.py",
+    ("server/towns/LocationMP.txt", "server/towns/LocationMP.txt"),
+    ("server/towns/lua_location.lua", "server/towns/lua_location.lua"),
+    ("server/towns/start_location_test.py", "server/towns/start_location_test.py"),
+    ("server/towns/lua_location.lua", "server/towns/runtime/Modules/LocationMP/lua/main.lua"),
+    ("server/towns/manager/start_location_manager.py", "server/towns/manager/start_location_manager.py"),
+    ("server/towns/manager/start_server_manager_gui.py", "server/towns/manager/start_server_manager_gui.py"),
+    ("server/towns/manager/location_manager/ipc/__init__.py", "server/towns/manager/location_manager/ipc/__init__.py"),
+    *(("server/towns/manager/" + n,) * 2 for n in ("location_manager_config.json", "location_manager/manager.py",
                                                  "location_manager/models.py", "location_manager/ipc/protocol.py")),
-    ("CampaignMP_Phase11/location_manager/backends/native_windows.py",
-     "CampaignMP_Phase11/location_manager/backends/native_windows.py"),
-    ("CampaignMP_Phase7/server_passwords.py", "CampaignMP_Phase7/server_passwords.py"),
-    ("CampaignMP_Phase7/external_controller/wor_tls.py", "CampaignMP_Phase7/external_controller/wor_tls.py"),
-    ("CampaignMP_Phase7/external_controller/wor_version.py", "CampaignMP_Phase7/external_controller/wor_version.py"),
+    ("server/towns/manager/location_manager/backends/native_windows.py",
+     "server/towns/manager/location_manager/backends/native_windows.py"),
+    ("server/campaign/server_passwords.py", "server/campaign/server_passwords.py"),
+    ("server/campaign/external_controller/wor_tls.py", "server/campaign/external_controller/wor_tls.py"),
+    ("server/campaign/external_controller/wor_version.py", "server/campaign/external_controller/wor_version.py"),
     *((LIT + "/" + n, LIT + "/" + n) for n in ("install_paths.py", "wor_embed.py", "install_boot_art.py",
                                                "setup_litdum_battle.py", "start_litdum.py")),
-    *(("CampaignMP_Phase10/" + n,) * 2 for n in ("setup_location_mp.py", "setup_location_camp.py")),
-    ("CampaignMP_Phase7/external_controller/store.py", "CampaignMP_Phase7/external_controller/store.py"),
-    ("CampaignMP_Phase7/external_controller/audit.py", "CampaignMP_Phase7/external_controller/audit.py"),
-    *(("CampaignMP_Phase7/external_controller/" + n,) * 2 for n in ("trade.py", "social.py", "towns.py", "siege.py", "kingdom.py", "arena.py", "reach.py")),
-    ("CampaignMP_Phase7/external_controller/accounts.py", "CampaignMP_Phase7/external_controller/accounts.py"),
+    *(("server/towns/" + n,) * 2 for n in ("setup_location_mp.py", "setup_location_camp.py")),
+    ("server/campaign/external_controller/store.py", "server/campaign/external_controller/store.py"),
+    ("server/campaign/external_controller/audit.py", "server/campaign/external_controller/audit.py"),
+    *(("server/campaign/external_controller/" + n,) * 2 for n in ("trade.py", "social.py", "towns.py", "siege.py", "kingdom.py", "arena.py", "reach.py")),
+    ("server/campaign/external_controller/accounts.py", "server/campaign/external_controller/accounts.py"),
     (LIT + "/start_battle_stack_sync.py", LIT + "/start_battle_stack_sync.py"),
     (LIT + "/join_battle.py", LIT + "/join_battle.py"),
     (LIT + "/wor_console_hub.py", LIT + "/wor_console_hub.py"),
@@ -66,18 +66,18 @@ FILES = (
     (LIT + "/start_world_host.py", LIT + "/start_world_host.py"),
     (LIT + "/setup_world_host.py", LIT + "/setup_world_host.py"),
     (LIT + "/start_litdum_client.py", LIT + "/start_litdum_client.py"),
-    ("CampaignMP_Phase7/external_controller/link_server.py",
-     "CampaignMP_Phase7/external_controller/link_server.py"),
-    ("CampaignMP_Phase7/external_controller/controller.py",
-     "CampaignMP_Phase7/external_controller/controller.py"),
+    ("server/campaign/external_controller/link_server.py",
+     "server/campaign/external_controller/link_server.py"),
+    ("server/campaign/external_controller/controller.py",
+     "server/campaign/external_controller/controller.py"),
     # Lityum wrapper (battle end -> DUEL closed); the hub runs this one.
     (LIT + "/external_controller/controller.py", LIT + "/external_controller/controller.py"),
-    ("CampaignMP_Phase7/external_controller/battle.py",
-     "CampaignMP_Phase7/external_controller/battle.py"),
-    ("CampaignMP_Phase7/external_controller/protocol.py",
-     "CampaignMP_Phase7/external_controller/protocol.py"),
+    ("server/campaign/external_controller/battle.py",
+     "server/campaign/external_controller/battle.py"),
+    ("server/campaign/external_controller/protocol.py",
+     "server/campaign/external_controller/protocol.py"),
     # Engine-menu clicker (waits for menu_ready.txt, 60 s since 12.12.2026)
-    ("CampaignMP_PausePoC/start_pause_poc.py", "CampaignMP_PausePoC/start_pause_poc.py"),
+    ("game/menu/start_pause_poc.py", "game/menu/start_pause_poc.py"),
     *((p, p) for p in ("launcher/mount_launcher/" + f for f in (
         "app.py", "services/__init__.py", "services/language.py", "services/pause_poc.py",
         "services/server_sync.py", "services/warband_worker.py", "services/brf_reader.py",
@@ -87,22 +87,22 @@ FILES = (
 MODULES = ("LitdumSrcA",)
 # Battles and towns: every player and the server need the same compiled text.
 FIGHT_MODULES = ((LIT + "/runtime/Modules/LitdumBattle",
-                  (LIT + "/runtime/Modules/LitdumBattle", "CampaignMP_Phase8/runtime/Modules/LitdumBattle")),
-                 ("CampaignMP_Phase10/runtime/Modules/LocationMP", ("CampaignMP_Phase10/runtime/Modules/LocationMP",)))
+                  (LIT + "/runtime/Modules/LitdumBattle", "server/battle/runtime/Modules/LitdumBattle")),
+                 ("server/towns/runtime/Modules/LocationMP", ("server/towns/runtime/Modules/LocationMP",)))
 # Text of the engine's own screens (network error boxes, server list ...),
 # read by Warband from Modules/<mod>/languages/<lang>/ui.csv over the game's
 # languages folder. Checked live 12.12.2026 (ui_camp on the map bar).
 UI_TEXT = LIT + "/ui_text"
 UI_MODULES = ("LitdumSrcA", "LitdumBattle")
-UI_MODULE_HOMES = (LIT + "/runtime/Modules", "CampaignMP_Phase7/runtime/Modules", "CampaignMP_Phase8/runtime/Modules")
-MODULE_HOMES = (LIT + "/runtime/Modules", "CampaignMP_Phase7/runtime/Modules")
+UI_MODULE_HOMES = (LIT + "/runtime/Modules", "server/campaign/runtime/Modules", "server/battle/runtime/Modules")
+MODULE_HOMES = (LIT + "/runtime/Modules", "server/campaign/runtime/Modules")
 # WSE2 native layer (12.12.2026): FFI-enabled LuaJIT built by
 # wse2_native/build_luajit_ffi.py (same commit + WSE2 sandbox as the stock
 # DLL) and wor_native.lua (hooks). Clients only; the dedicated server keeps
 # the stock DLL. The stock DLL is kept once as lua51.dll.wse2_orig.
 NATIVE_DLL = "wse2_native/out/lua51.dll"
-NATIVE_RUNTIMES = ("CampaignMP_Phase7/runtime",  # campaign
-                   "CampaignMP_Phase8/runtime")  # battle client
+NATIVE_RUNTIMES = ("server/campaign/runtime",  # campaign
+                   "server/battle/runtime")  # battle client
 NATIVE_LUA = "wse2_native/wor_native.lua"
 
 

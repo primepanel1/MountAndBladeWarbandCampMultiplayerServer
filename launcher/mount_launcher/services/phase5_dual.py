@@ -73,7 +73,7 @@ def _wait_controller(timeout: float = 12.0) -> None:
         time.sleep(0.25)
     raise WarbandLaunchError(
         "Phase 5 controller HTTP yanıt vermedi.\n"
-        "CampaignMP_Phase5\\external_controller\\controller.py çalışıyor mu?"
+        "archive\\phase5\\external_controller\\controller.py çalışıyor mu?"
     )
 
 
@@ -203,7 +203,7 @@ def start_phase5_controller(warband_root: Path, progress: PROGRESS_CB | None) ->
         _progress(progress, "Controller zaten çalışıyor")
         return
     controller = (
-        warband_root / "CampaignMP_Phase5" / "external_controller" / "controller.py"
+        warband_root / "archive/phase5" / "external_controller" / "controller.py"
     )
     if not controller.is_file():
         raise WarbandLaunchError(f"controller.py yok:\n{controller}")

@@ -24,7 +24,7 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P7 = WARBAND / "CampaignMP_Phase7"
+P7 = WARBAND / "server/campaign"
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
 if str(P7 / "external_controller") not in sys.path:

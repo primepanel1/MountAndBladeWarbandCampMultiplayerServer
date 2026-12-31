@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WARBAND = HERE.parent
-P7_RT = WARBAND / "CampaignMP_Phase7" / "runtime"
+P7_RT = WARBAND / "server/campaign" / "runtime"
 LIT_RT = HERE / "runtime"
 DEFAULT_MOD = "Diplomacy43Plus"
 

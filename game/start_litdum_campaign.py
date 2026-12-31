@@ -14,9 +14,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WARBAND = HERE.parent
-P7_RT = WARBAND / "CampaignMP_Phase7" / "runtime"
-P11 = WARBAND / "CampaignMP_Phase11"
-POC_DIR = WARBAND / "CampaignMP_PausePoC"
+P7_RT = WARBAND / "server/campaign" / "runtime"
+P11 = WARBAND / "server/towns/manager"
+POC_DIR = WARBAND / "game/menu"
 OUT = HERE / "runtime" / "Modules" / "LitdumSrc"
 MOD = "LitdumSrc"
 READY_NAME = "menu_ready.txt"
@@ -198,7 +198,7 @@ def launch_litdum_campaign():
         raise
     # Bridge watches campaign_a — register this single client as campaign_a
     try:
-        p7 = str(WARBAND / "CampaignMP_Phase7")
+        p7 = str(WARBAND / "server/campaign")
         if p7 not in sys.path:
             sys.path.insert(0, p7)
         from phase7_clients import read_pids, write_pids

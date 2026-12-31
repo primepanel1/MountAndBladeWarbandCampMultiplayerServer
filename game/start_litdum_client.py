@@ -13,10 +13,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WARBAND = HERE.parent
-P7 = WARBAND / "CampaignMP_Phase7"
+P7 = WARBAND / "server/campaign"
 P7_RT = P7 / "runtime"
-P11 = WARBAND / "CampaignMP_Phase11"
-POC_DIR = WARBAND / "CampaignMP_PausePoC"
+P11 = WARBAND / "server/towns/manager"
+POC_DIR = WARBAND / "game/menu"
 RT = HERE / "runtime"
 
 READY_NAME = "menu_ready.txt"

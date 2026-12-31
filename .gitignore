@@ -18,22 +18,22 @@
 !/.github/**
 
 # Data files that are part of the source
-!/CampaignMP_PausePoC/character.json
-!/CampaignMP_PausePoC/PAUSE_POC.txt
-!/CampaignMP_Phase7/Native.txt
-!/CampaignMP_Phase7/PHASE7.txt
-!/CampaignMP_Phase8/Native.txt
-!/CampaignMP_Phase8/PHASE8.txt
-!/CampaignMP_Phase10/LocationMP.txt
-!/CampaignMP_Phase10/PHASE10.txt
-!/CampaignMP_Phase10/location_registry.json
-!/CampaignMP_Phase10/spawn_profiles.json
-!/CampaignMP_Phase11/PHASE11.txt
-!/CampaignMP_Phase11/location_manager_config.json
+!/game/menu/character.json
+!/archive/menu/PAUSE_POC.txt
+!/server/campaign/Native.txt
+!/server/campaign/PHASE7.txt
+!/server/battle/Native.txt
+!/server/battle/PHASE8.txt
+!/server/towns/LocationMP.txt
+!/server/towns/PHASE10.txt
+!/server/towns/location_registry.json
+!/server/towns/spawn_profiles.json
+!/server/towns/manager/PHASE11.txt
+!/server/towns/manager/location_manager_config.json
 !/game/LITYUM.txt
 !/game/LitdumBattle.txt
 !/game/ui_text/**
-!/CampaignMP_WSE2_PoC/Native.txt
+!/archive/wse2_poc/Native.txt
 !/launcher/*-ascii.txt
 !/launcher/bacground-1.jpeg
 !/launcher/bacground-2.jpeg
@@ -57,9 +57,9 @@ __pycache__/
 **/runtime/
 **/runtime_b/
 **/runtime[0-9]/
-/CampaignMP_WSE2_PoC/wse2_dist/
-/CampaignMP_WSE2_PoC/_download/
-/CampaignMP_Phase5/
+/engine/wse2_dist/
+/engine/_download/
+/archive/phase5/
 **/Module_system */
 **/Module_data */
 /game/decomp_tool/

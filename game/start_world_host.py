@@ -17,12 +17,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent              # <bundle>/game
 BUNDLE = HERE.parent
-P7 = BUNDLE / "CampaignMP_Phase7"
+P7 = BUNDLE / "server/campaign"
 RT = P7 / "runtime"
 MODULE = "LitdumSrcW"
 EXE = RT / "mb_warband_wse2_w.exe"
 LUA = RT / "Modules" / MODULE / "lua"
-POC = BUNDLE / "CampaignMP_PausePoC" / "start_pause_poc.py"
+POC = BUNDLE / "game/menu" / "start_pause_poc.py"
 NET_LINK = HERE / "start_net_link.py"
 STOP = HERE / "world_host_stop.txt"
 LOG = HERE / "world_host.log"

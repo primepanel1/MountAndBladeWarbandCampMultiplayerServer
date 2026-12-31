@@ -11,7 +11,7 @@ from mount_launcher.services.warband import WarbandLaunchError
 
 WARBAND_ROOT = Path(__file__).resolve().parents[3]
 LIT_DIR = WARBAND_ROOT / "game"
-POC_DIR = WARBAND_ROOT / "CampaignMP_PausePoC"
+POC_DIR = WARBAND_ROOT / "game/menu"
 
 
 def _ensure_path(folder: Path) -> None:

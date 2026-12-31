@@ -12,7 +12,7 @@ import pytest
 
 from conftest import DEV, load_module
 
-sys.path[:0] = [str(DEV / "CampaignMP_Phase7"), str(DEV / "CampaignMP_Phase7" / "external_controller")]
+sys.path[:0] = [str(DEV / "server/campaign"), str(DEV / "server/campaign" / "external_controller")]
 import battle  # noqa: E402
 import panel_api  # noqa: E402
 
@@ -123,7 +123,7 @@ def test_off_unless_the_owner_says_so(tmp_path, monkeypatch):
 
 @pytest.fixture
 def towns(panel, monkeypatch):
-    monkeypatch.syspath_prepend(str(DEV / "CampaignMP_Phase11"))
+    monkeypatch.syspath_prepend(str(DEV / "server/towns/manager"))
     from location_manager import ipc, manager as lm
     from location_manager.backends import panel as backend
 
@@ -267,14 +267,14 @@ def test_only_an_address_is_taken_as_one():
 
 def test_the_server_bundle_has_the_parts():
     text = (DEV / "build_wor_bundles.py").read_text(encoding="utf-8")
-    server = text[:text.index('"CampaignMP_Phase11", out / "CampaignMP_Phase11"', text.index("Phase 11: location manager") + 200)]
+    server = text[:text.index('"server/towns/manager", out / "server/towns/manager"', text.index("Phase 11: location manager") + 200)]
     for name in ("panel_api.py", "panel_setup.py", "panel_battle.py"):
         assert '"%s"' % name in server, name
 
 
 def test_the_town_window_looks_where_the_server_said(monkeypatch, tmp_path):
     """Opening it used to write 127.0.0.1 over the address."""
-    towns = load_module("p10_location_test", DEV / "CampaignMP_Phase10" / "start_location_test.py")
+    towns = load_module("p10_location_test", DEV / "server/towns" / "start_location_test.py")
     monkeypatch.setattr(towns, "MOD", tmp_path)
     towns.write_mp_team(0, True, port=7301, host="game.example")
     assert (tmp_path / "lua" / "connect_addr.txt").read_text().strip() == "game.example:7301"

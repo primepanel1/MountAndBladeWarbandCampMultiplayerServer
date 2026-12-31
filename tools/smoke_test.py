@@ -47,9 +47,9 @@ from pathlib import Path
 DEV = Path(__file__).resolve().parent.parent
 GAME = DEV.parent
 LIT = "game"
-P7 = "CampaignMP_Phase7"
+P7 = "server/campaign"
 RT = P7 + "/runtime"
-BATTLE_RT = "CampaignMP_Phase8/runtime"
+BATTLE_RT = "server/battle/runtime"
 RECRUIT = 46      # Swadian recruit
 LORDS = range(261, 381)
 STATUS = "http://127.0.0.1:27100/warband/link/status"
@@ -620,7 +620,7 @@ def social() -> None:
 def town() -> None:
     """Player A walks into a keep: its server lets him in with the password
     he got over the link, and not with another one."""
-    towns = {s: GAME / SLOTS[s] / "CampaignMP_Phase10/runtime/Modules/LocationMP/lua" for s in (0, HOST)}
+    towns = {s: GAME / SLOTS[s] / "server/towns/runtime/Modules/LocationMP/lua" for s in (0, HOST)}
     spawn("location bridge", SLOTS[0], LIT + "/start_location_bridge.py")
     ask = lua_dir(0) / "location_request.txt"
     began = time.time()
@@ -1278,7 +1278,7 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
     say("starting the server")
     spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
-    spawn("location manager", SLOTS[HOST], "CampaignMP_Phase11/start_location_manager.py")
+    spawn("location manager", SLOTS[HOST], "server/towns/manager/start_location_manager.py")
     spawn("battle daemon", SLOTS[HOST], LIT + "/start_battle_daemon.py")
     spawn("world host", SLOTS[HOST], LIT + "/start_world_host.py")
     wait(lambda st: live(st, HOST), 180, "world host is on the map")
@@ -1398,7 +1398,7 @@ def main() -> int:
     LOGS = DEV / "_smoke"
     LOGS.mkdir(exist_ok=True)
 
-    sys.path.insert(0, str(DEV / "CampaignMP_Phase7"))
+    sys.path.insert(0, str(DEV / "server/campaign"))
     import profiles_util
 
     config = GAME / SLOTS[HOST] / "config.json"

@@ -30,19 +30,19 @@ def lit_dir() -> Path:
 
 
 def poc_dir() -> Path:
-    return _from_env("WOR_POC_DIR") or (_phases_root() / "CampaignMP_PausePoC")
+    return _from_env("WOR_POC_DIR") or (_phases_root() / "game/menu")
 
 
 def p7_dir() -> Path:
-    return _from_env("WOR_P7_DIR") or (_phases_root() / "CampaignMP_Phase7")
+    return _from_env("WOR_P7_DIR") or (_phases_root() / "server/campaign")
 
 
 def p10_dir() -> Path:
-    return _from_env("WOR_P10_DIR") or (_phases_root() / "CampaignMP_Phase10")
+    return _from_env("WOR_P10_DIR") or (_phases_root() / "server/towns")
 
 
 def p11_dir() -> Path:
-    return _from_env("WOR_P11_DIR") or (_phases_root() / "CampaignMP_Phase11")
+    return _from_env("WOR_P11_DIR") or (_phases_root() / "server/towns/manager")
 
 
 def launcher_dir() -> Path:
@@ -70,7 +70,7 @@ def client_config_path() -> Path:
 def campaign_module_dirs(name: str) -> list[Path]:
     """Every distinct on-disk copy of a campaign module.
 
-    The dev tree links CampaignMP_Phase7\\runtime\\Modules\\<name> to the Litdum
+    The dev tree links server\\campaign\\runtime\\Modules\\<name> to the Litdum
     runtime, so both paths are one folder and this returns a single entry. A
     packaged bundle carries two real copies and the game only ever touches the
     Phase 7 one, so callers must consider both to stay in sync with it.
@@ -128,10 +128,10 @@ def export_env(
         os.environ["WOR_SERVER_DIR"] = str(server_dir_path)
     mapping = {
         "WOR_LIT_DIR": bundle_dir / "game",
-        "WOR_POC_DIR": bundle_dir / "CampaignMP_PausePoC",
-        "WOR_P7_DIR": bundle_dir / "CampaignMP_Phase7",
-        "WOR_P10_DIR": bundle_dir / "CampaignMP_Phase10",
-        "WOR_P11_DIR": bundle_dir / "CampaignMP_Phase11",
+        "WOR_POC_DIR": bundle_dir / "game/menu",
+        "WOR_P7_DIR": bundle_dir / "server/campaign",
+        "WOR_P10_DIR": bundle_dir / "server/towns",
+        "WOR_P11_DIR": bundle_dir / "server/towns/manager",
         "WOR_LAUNCHER_DIR": bundle_dir / "launcher",
     }
     for key, path in mapping.items():

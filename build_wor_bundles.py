@@ -12,10 +12,10 @@ direct children. Every script in the project computes the Warband root as
 `Path(__file__).parent.parent`, so nothing has to be rewired.
 
     server\\                          client\\
-      CampaignMP_Phase7\\               mb_warband.exe
-      CampaignMP_Phase8\\               launcher\\
-      CampaignMP_Phase10\\              game\\
-      CampaignMP_Phase11\\              CampaignMP_Phase7\\
+      server\\campaign\\               mb_warband.exe
+      server\\battle\\               launcher\\
+      server\\towns\\              game\\
+      server\\towns\\manager\\              server\\campaign\\
       game\\         ...
       launcher\\  (banners)       start_client.bat
       start_server.bat
@@ -49,7 +49,7 @@ from pathlib import Path
 # Steam engine assets live one level up in the Warband install root.
 DEV = Path(__file__).resolve().parent
 INSTALL = DEV.parent
-WARBAND = DEV  # phase sources (CampaignMP_*, launcher, WSE2)
+WARBAND = DEV  # phase sources (game, server, launcher, engine)
 ENGINE_ROOT = INSTALL  # Data/Textures/mb_warband.exe etc.
 
 # Directory names never worth copying into a bundle.
@@ -283,7 +283,7 @@ def link_litdum_battle_junction(bundle_root: Path) -> None:
         print("  skip LitdumBattle junction (non-Windows)")
         return
     lit_mod = bundle_root / "game" / "runtime" / "Modules" / "LitdumBattle"
-    p8_mod = bundle_root / "CampaignMP_Phase8" / "runtime" / "Modules" / "LitdumBattle"
+    p8_mod = bundle_root / "server/battle" / "runtime" / "Modules" / "LitdumBattle"
     if not lit_mod.is_dir():
         print("  WARN LitdumBattle source missing at %s" % lit_mod)
         return
@@ -308,8 +308,8 @@ def build_server(out: Path, cp: Copier) -> None:
     print("\n=== SERVER bundle -> %s ===" % out)
 
     # --- Phase 7: HTTP controller + shared helpers -------------------------- #
-    p7 = WARBAND / "CampaignMP_Phase7"
-    d7 = out / "CampaignMP_Phase7"
+    p7 = WARBAND / "server/campaign"
+    d7 = out / "server/campaign"
     cp.tree(p7 / "external_controller", d7 / "external_controller")
     cp.files(
         p7,
@@ -328,8 +328,8 @@ def build_server(out: Path, cp: Copier) -> None:
     )
 
     # --- Phase 8 runtime: battle dedicated (UDP 7248) ----------------------- #
-    p8 = WARBAND / "CampaignMP_Phase8"
-    d8 = out / "CampaignMP_Phase8"
+    p8 = WARBAND / "server/battle"
+    d8 = out / "server/battle"
     cp.glob(p8, d8, "*.py")
     cp.glob(p8, d8, "*.txt")
     cp.glob(p8, d8, "*.ini")
@@ -340,8 +340,8 @@ def build_server(out: Path, cp: Copier) -> None:
         cp.tree(r8 / "Modules" / mod, dr8 / "Modules" / mod, label="Phase8/Modules/%s" % mod)
 
     # --- Phase 10: location registry + LocationMP + dedicated --------------- #
-    p10 = WARBAND / "CampaignMP_Phase10"
-    d10 = out / "CampaignMP_Phase10"
+    p10 = WARBAND / "server/towns"
+    d10 = out / "server/towns"
     cp.glob(p10, d10, "*.py")
     cp.glob(p10, d10, "*.json")
     cp.glob(p10, d10, "*.txt")
@@ -353,7 +353,7 @@ def build_server(out: Path, cp: Copier) -> None:
             label="Phase10/Modules/LocationMP")
 
     # --- Phase 11: location manager ---------------------------------------- #
-    cp.tree(WARBAND / "CampaignMP_Phase11", out / "CampaignMP_Phase11")
+    cp.tree(WARBAND / "server/towns/manager", out / "server/towns/manager")
 
     # --- Litdum: battle prep + shared config ------------------------------- #
     lit = WARBAND / "game"
@@ -390,8 +390,8 @@ def build_server(out: Path, cp: Copier) -> None:
         ("ID_items.py",),
     )
     cp.files(
-        WARBAND / "CampaignMP_Phase7" / "Module_system 1.171",
-        out / "CampaignMP_Phase7" / "Module_system 1.171",
+        WARBAND / "server/campaign" / "Module_system 1.171",
+        out / "server/campaign" / "Module_system 1.171",
         ("ID_items.py",),
     )
     # start_server.py runs this controller, so it has to travel with the bundle.
@@ -402,8 +402,8 @@ def build_server(out: Path, cp: Copier) -> None:
             label="Litdum/Modules/LitdumBattle")
 
     # --- WSE2 binaries ------------------------------------------------------ #
-    cp.tree(WARBAND / "CampaignMP_WSE2_PoC" / "wse2_dist",
-            out / "CampaignMP_WSE2_PoC" / "wse2_dist",
+    cp.tree(WARBAND / "engine" / "wse2_dist",
+            out / "engine" / "wse2_dist",
             label="WSE2_PoC/wse2_dist")
 
     # --- console banners (scripts import launcher\console_banner) ---- #
@@ -448,8 +448,8 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
                 label="Litdum/Modules/%s" % mod)
 
     # --- Phase 7 runtime: WSE2 client exes + engine ------------------------ #
-    p7 = WARBAND / "CampaignMP_Phase7"
-    d7 = out / "CampaignMP_Phase7"
+    p7 = WARBAND / "server/campaign"
+    d7 = out / "server/campaign"
     cp.glob(p7, d7, "*.py")
     cp.tree(p7 / "Module_system 1.171", d7 / "Module_system 1.171")
     cp.tree(p7 / "external_controller", d7 / "external_controller")
@@ -468,8 +468,8 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
                 label="Phase7/Modules/%s" % mod)
 
     # --- Phase 8: A7+B7 battle path ---------------------------------------- #
-    p8 = WARBAND / "CampaignMP_Phase8"
-    d8 = out / "CampaignMP_Phase8"
+    p8 = WARBAND / "server/battle"
+    d8 = out / "server/battle"
     cp.glob(p8, d8, "*.py")
     cp.glob(p8, d8, "*.txt")
     r8 = p8 / "runtime"
@@ -480,8 +480,8 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
                 label="Phase8/Modules/%s" % mod)
 
     # --- Phase 10: LocationMP client --------------------------------------- #
-    p10 = WARBAND / "CampaignMP_Phase10"
-    d10 = out / "CampaignMP_Phase10"
+    p10 = WARBAND / "server/towns"
+    d10 = out / "server/towns"
     cp.glob(p10, d10, "*.py")
     cp.glob(p10, d10, "*.json")
     cp.glob(p10, d10, "*.txt")
@@ -493,23 +493,23 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
             label="Phase10/Modules/LocationMP")
 
     # --- Phase 11: bridge IPC client + seamless lua ------------------------ #
-    cp.tree(WARBAND / "CampaignMP_Phase11", out / "CampaignMP_Phase11")
+    cp.tree(WARBAND / "server/towns/manager", out / "server/towns/manager")
 
     # --- PausePoC helpers (optional; skip if pruned from dev) -------------- #
-    poc = WARBAND / "CampaignMP_PausePoC"
+    poc = WARBAND / "game/menu"
     if poc.is_dir():
-        dpoc = out / "CampaignMP_PausePoC"
+        dpoc = out / "game/menu"
         cp.glob(poc, dpoc, "*.py")
         cp.tree(poc / "runtime", dpoc / "runtime")
 
     # --- Phase 5 (optional A5+B5 test button) ------------------------------ #
-    p5 = WARBAND / "CampaignMP_Phase5"
+    p5 = WARBAND / "archive/phase5"
     if p5.is_dir():
-        cp.tree(p5, out / "CampaignMP_Phase5")
+        cp.tree(p5, out / "archive/phase5")
 
     # --- WSE2 binaries ------------------------------------------------------ #
-    cp.tree(WARBAND / "CampaignMP_WSE2_PoC" / "wse2_dist",
-            out / "CampaignMP_WSE2_PoC" / "wse2_dist",
+    cp.tree(WARBAND / "engine" / "wse2_dist",
+            out / "engine" / "wse2_dist",
             label="WSE2_PoC/wse2_dist")
 
     if not cp.dry_run:
@@ -551,7 +551,7 @@ config.json
                         roughly one processor core while it runs
   panel                 true: the battles and the towns run in a Pterodactyl
                         panel on another machine, not on this PC. First run
-                        CampaignMP_Phase7\\panel_setup.py once
+                        server\\campaign\\panel_setup.py once
   location_base_port    first UDP port for location dedications
   ipc_port              manager IPC
 
@@ -562,15 +562,15 @@ Allow inbound TCP 27101 and UDP 7241-7248, 7250-7749. Nothing else.
 Players and accounts
 --------------------
 On its first start the server writes eight invite codes, one per player, to
-CampaignMP_Phase7\\secrets\\INVITE_CODES.txt. Give each player one, with this
+server\\campaign\\secrets\\INVITE_CODES.txt. Give each player one, with this
 machine's address; he registers in the login window. More codes, kick, ban, a
 new password, and what the cheat check found: accounts.bat
 
 Whoever logs in from a new PC is asked whether this is the right server. Tell
 him its code: accounts.bat code
 
-CampaignMP_Phase7\\wor.db holds the accounts and the whole world: back it up.
-CampaignMP_Phase7\\secrets holds the server's keys: never give that folder away.
+server\\campaign\\wor.db holds the accounts and the whole world: back it up.
+server\\campaign\\secrets holds the server's keys: never give that folder away.
 
 LitdumBattle IPC
 ----------------

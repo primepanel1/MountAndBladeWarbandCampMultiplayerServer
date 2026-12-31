@@ -20,8 +20,8 @@ CONSOLE_PID = own_file("battle_console.pid")
 
 if str(LIT) not in sys.path:
     sys.path.insert(0, str(LIT))
-if str(WARBAND / "CampaignMP_Phase7") not in sys.path:
-    sys.path.insert(0, str(WARBAND / "CampaignMP_Phase7"))
+if str(WARBAND / "server/campaign") not in sys.path:
+    sys.path.insert(0, str(WARBAND / "server/campaign"))
 
 from start_litdum_battle import PORT, port_listening  # noqa: E402
 

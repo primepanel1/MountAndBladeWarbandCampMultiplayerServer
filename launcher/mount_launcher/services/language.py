@@ -6,10 +6,10 @@ import os
 from pathlib import Path
 
 WARBAND_ROOT = Path(__file__).resolve().parents[3]
-P7_RUNTIME = WARBAND_ROOT / "CampaignMP_Phase7" / "runtime"
+P7_RUNTIME = WARBAND_ROOT / "server/campaign" / "runtime"
 POC_LANG = (
     WARBAND_ROOT
-    / "CampaignMP_PausePoC"
+    / "game/menu"
     / "runtime"
     / "Modules"
     / "PausePoCWait"

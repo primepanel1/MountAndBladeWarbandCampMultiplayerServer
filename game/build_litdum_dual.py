@@ -123,7 +123,7 @@ def compile_campaign():
         lua_dst.write_bytes(lua_src.read_bytes())
         print("installed lua", lua_dst)
     # Phase 11 seamless location request (used by location_mp_enter_* / Zendar).
-    req_src = ROOT.parent / "CampaignMP_Phase11" / "lua" / "lua_request_location.lua"
+    req_src = ROOT.parent / "server/towns/manager" / "lua" / "lua_request_location.lua"
     if req_src.is_file():
         shutil.copy2(str(req_src), str(lua_dst.parent / "location_request.lua"))
     msfiles = lua_dst.parent / "msfiles"
@@ -140,7 +140,7 @@ def main():
     if rc:
         return rc
     # Re-apply town/castle/village seamless MP patch (no menu restore — keeps Zendar).
-    patch = ROOT.parent / "CampaignMP_Phase11" / "patch_seamless_menus.py"
+    patch = ROOT.parent / "server/towns/manager" / "patch_seamless_menus.py"
     if patch.is_file():
         print("==== patch_seamless_menus.py ====")
         rc = subprocess.call([sys.executable, str(patch)], cwd=str(patch.parent))

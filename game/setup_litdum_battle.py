@@ -14,7 +14,7 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P8 = WARBAND / "CampaignMP_Phase8"
+P8 = WARBAND / "server/battle"
 SRC = LIT / "runtime" / "Modules" / "LitdumSrc"
 OUT = LIT / "runtime" / "Modules" / "LitdumBattle"
 from install_paths import workshop_dir  # noqa: E402

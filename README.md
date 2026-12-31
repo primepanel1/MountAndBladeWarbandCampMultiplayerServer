@@ -70,7 +70,7 @@ To only compile the code, add `--no-bundles`.
 ## Running (two players on one PC)
 
 1. `server\start_server.bat`. The first start writes eight invite codes to
-   `server\CampaignMP_Phase7\secrets\INVITE_CODES.txt`.
+   `server\server\campaign\secrets\INVITE_CODES.txt`.
 2. `client_a\start_client.bat`. In the login window tick "İlk kez giriyorum" (first time here), choose a name and a
    password and enter the first code. Wait until the game reaches the menu.
 3. `client_b\start_client.bat`, the same with the second code.
@@ -100,9 +100,9 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
 - **Several battles** can run at the same time, each on its own server process and port (7248, 7247, ...). `"battle_servers"`
   in `server\config.json` sets how many (4 by default, 8 at most).
 - **Battles and towns on another machine** (optional, off by default): the server can use battle and town servers that run in a
-  Pterodactyl panel. `python CampaignMP_Phase7\panel_setup.py` asks for the panel's address and an API key, and
+  Pterodactyl panel. `python server\campaign\panel_setup.py` asks for the panel's address and an API key, and
   `"panel": true` in `server\config.json` turns it on. [pterodactyl/](pterodactyl/README.md) sets the panel up.
-- **Back up** `server\CampaignMP_Phase7\wor.db` (SQLite: accounts and world). Never share the `secrets` folder.
+- **Back up** `server\server\campaign\wor.db` (SQLite: accounts and world). Never share the `secrets` folder.
 
 [SECURITY.md](SECURITY.md) says how to report a security problem, what the server checks and what it cannot. This is young
 code: for a server on the internet, invite only people you trust.
@@ -143,7 +143,7 @@ Close the server and the games before running these.
 
 ## Making a release
 
-1. Raise `VERSION` in `CampaignMP_Phase7\external_controller\wor_version.py`. Clients and servers only play together
+1. Raise `VERSION` in `server\campaign\external_controller\wor_version.py`. Clients and servers only play together
    when the first two numbers are equal: raise the second one when the modules or the link between them changed.
 2. `py -3.11 installer/build_installer.py` builds the setup file in `_installer\` to try it here.
 3. Push a tag with that version (`v0.5.0`). GitHub builds the file again and makes a **draft** release, which is
@@ -154,9 +154,9 @@ Close the server and the games before running these.
 | Folder | Purpose |
 |---|---|
 | `game\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
-| `CampaignMP_Phase7\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`), tournaments together (`arena.py`) |
-| `CampaignMP_Phase8\`, `CampaignMP_Phase10\`, `CampaignMP_Phase11\` | Battle runtime, town/castle scenes, scene server manager |
-| `CampaignMP_PausePoC\`, `CampaignMP_WSE2_PoC\` | Helpers and early experiments |
+| `server\campaign\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`), tournaments together (`arena.py`) |
+| `server\battle\`, `server\towns\`, `server\towns\manager\` | Battle runtime, town/castle scenes, scene server manager |
+| `game\menu\`, `archive\wse2_poc\` | Helpers and early experiments |
 | `launcher\` | Game launcher (PyQt5) |
 | `wse2_native\` | Native hooks into WSE2 (LuaJIT FFI) |
 | `patches\litdum_src\` | Our changes to the module source |

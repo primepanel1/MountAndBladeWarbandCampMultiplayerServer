@@ -19,7 +19,7 @@ You need Ubuntu Server 24.04 (nothing else on ports 80 and 8080), an SSH key for
 2. On that machine: `sudo bash ~/wor-pterodactyl/setup.sh` installs Docker, the panel and Wings, builds the image,
    makes all servers and starts them. It asks for the password of the panel's admin. Allow twenty minutes.
 3. In the panel, top right: your account, *API Credentials*, make a key.
-4. On this PC: `py -3 CampaignMP_Phase7\panel_setup.py` (in `server\`) asks for the panel's address and that key.
+4. On this PC: `py -3 server\campaign\panel_setup.py` (in `server\`) asks for the panel's address and that key.
 5. Put `"panel": true` in `server\config.json` and restart the server. `false` brings the battles and towns back to
    this PC.
 

@@ -9,7 +9,7 @@ from mount_launcher.config import BASE_DIR, CONFIG_PATH
 
 WARBAND_ROOT = BASE_DIR.parent
 LIT_DIR = WARBAND_ROOT / "game"
-P11_DIR = WARBAND_ROOT / "CampaignMP_Phase11"
+P11_DIR = WARBAND_ROOT / "server/towns/manager"
 RUNTIME_SERVER_PATH = LIT_DIR / "launcher_server.json"
 LOCATION_MGR_CONFIG = P11_DIR / "location_manager_config.json"
 CLIENT_CONFIG_PATH = WARBAND_ROOT / "client" / "config.json"

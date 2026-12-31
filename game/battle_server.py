@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
-P8 = LIT.parent / "CampaignMP_Phase8"
+P8 = LIT.parent / "server/battle"
 FIRST_RT = P8 / "runtime"
 
 

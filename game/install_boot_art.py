@@ -14,8 +14,8 @@ from pathlib import Path
 
 LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
-P10 = WARBAND / "CampaignMP_Phase10"
-POC = WARBAND / "CampaignMP_PausePoC"
+P10 = WARBAND / "server/towns"
+POC = WARBAND / "game/menu"
 PRIME = WARBAND / "launcher"
 from install_paths import workshop_dir  # noqa: E402
 
@@ -199,7 +199,7 @@ def install_battle_art_in_bundles() -> None:
         # Client bundles run the battle from a separate Phase8 copy (no junction).
         for mod in (
             lit / "runtime" / "Modules" / "LitdumBattle",
-            WARBAND.parent / bundle / "CampaignMP_Phase8" / "runtime" / "Modules" / "LitdumBattle",
+            WARBAND.parent / bundle / "server/battle" / "runtime" / "Modules" / "LitdumBattle",
         ):
             if _is_junction(mod):
                 continue
@@ -235,7 +235,7 @@ def restore_escape_buttons(mod: Path) -> None:
     path = mod / "game_variables.txt"
     if not path.is_file():
         return
-    native = WARBAND / "CampaignMP_Phase7" / "runtime" / "Modules" / "Native" / "game_variables.txt"
+    native = WARBAND / "server/campaign" / "runtime" / "Modules" / "Native" / "game_variables.txt"
     if not native.is_file():
         return
     keys = (

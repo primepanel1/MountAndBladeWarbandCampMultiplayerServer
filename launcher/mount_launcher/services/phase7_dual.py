@@ -18,7 +18,7 @@ def launch_phase7_dual(cfg: dict, progress: PROGRESS_CB | None = None) -> str:
     warband_exe = find_warband_exe(cfg.get("game_executable", ""))
     if not warband_exe:
         raise WarbandLaunchError("mb_warband.exe bulunamadı.")
-    start = warband_exe.parent / "CampaignMP_Phase7" / "start_phase7.py"
+    start = warband_exe.parent / "server/campaign" / "start_phase7.py"
     if not start.is_file():
         raise WarbandLaunchError("start_phase7.py yok:\n%s" % start)
     if progress:

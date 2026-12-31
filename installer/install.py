@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LIT = ROOT / "game"
 sys.path[:0] = [str(ROOT / "installer"), str(ROOT / "tools"), str(LIT), str(ROOT),
-                str(ROOT / "CampaignMP_Phase7" / "external_controller")]
+                str(ROOT / "server/campaign" / "external_controller")]
 
 import steam  # noqa: E402
 from wor_version import VERSION  # noqa: E402
@@ -45,9 +45,9 @@ HOW = {
     "player": "Start: the War Of Realms shortcut on the desktop (or start_client.bat, which shows its log windows).\n"
               "You need the server's address and, the first time, an invite code from its owner.",
     "server": "Start: start_server.bat. The first start writes the invite codes to\n"
-              "CampaignMP_Phase7\\secrets\\INVITE_CODES.txt: one for each player.\n"
+              "server\\campaign\\secrets\\INVITE_CODES.txt: one for each player.\n"
               "Ports to open for players: " + PORTS + "\n"
-              "Back up CampaignMP_Phase7\\wor.db. Never give the secrets folder away.",
+              "Back up server\\campaign\\wor.db. Never give the secrets folder away.",
 }
 
 

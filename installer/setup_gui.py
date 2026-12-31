@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PAYLOAD = HERE.parent
-sys.path[:0] = [str(HERE), str(PAYLOAD / "tools"), str(PAYLOAD / "CampaignMP_Phase7" / "external_controller")]
+sys.path[:0] = [str(HERE), str(PAYLOAD / "tools"), str(PAYLOAD / "server/campaign" / "external_controller")]
 
 from PyQt5.QtCore import QProcess, QProcessEnvironment, Qt, QThread, QTimer  # noqa: E402
 from PyQt5.QtGui import QIcon  # noqa: E402
@@ -201,7 +201,7 @@ class Window(QWidget):
         if self.busy() or self.done:
             return
         folder = Path(self.folder.text().strip() or ".")
-        have_wse2 = (folder / "CampaignMP_WSE2_PoC" / "wse2_dist" / "mb_warband_wse2.exe").is_file()
+        have_wse2 = (folder / "engine" / "wse2_dist" / "mb_warband_wse2.exe").is_file()
         self.mark("game", bool(self.game), str(self.game) if self.game else
                   t("Bulunamadı. Steam'den kur.", "Not found. Install it in Steam."))
         self.mark("mod", bool(self.mod), t("Bulundu", "Found") if self.mod else

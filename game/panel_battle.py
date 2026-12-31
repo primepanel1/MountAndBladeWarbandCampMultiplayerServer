@@ -13,7 +13,7 @@ from pathlib import Path
 
 import battle_server
 
-P7 = Path(__file__).resolve().parents[1] / "CampaignMP_Phase7"
+P7 = Path(__file__).resolve().parents[1] / "server/campaign"
 for _p in (P7 / "external_controller", P7):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))

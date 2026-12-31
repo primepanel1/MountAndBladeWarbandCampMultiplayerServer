@@ -22,7 +22,7 @@ import zipfile
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(DEV / "CampaignMP_Phase7" / "external_controller"))
+sys.path.insert(0, str(DEV / "server/campaign" / "external_controller"))
 from wor_version import VERSION  # noqa: E402
 
 CSC = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
