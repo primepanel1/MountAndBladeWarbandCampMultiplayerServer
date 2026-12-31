@@ -171,7 +171,7 @@ file does this by itself when it updates an installation.
 | `tools\`, `tests\` | Setup, compile and patch tools; the tests |
 | `pterodactyl\` | Battle and town servers in a Pterodactyl panel on a Linux machine (optional) |
 | `installer\` | The setup file for players and servers |
-| `archive\` | Early experiments, kept for reference. Nothing uses them |
+| `archive\` | Early experiments, kept for reference. Only the old two-client test scripts still look here |
 
 ## Why are some files not in the repo?
 
