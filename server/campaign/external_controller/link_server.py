@@ -97,7 +97,7 @@ PLAYER_LINE_MAX = 256 * 1024
 TABLE = re.compile(r"[\w,:;/. ~+-]*", re.ASCII)       # what a world table may consist of
 PVE_WAIT_SEC = 15.0           # one attack at a time: the world host has this long to answer
 PVE_FORGET_SEC = 60.0
-MAX_WAITING = 32              # connections that have not logged in yet
+MAX_WAITING = 64              # connections that have not logged in yet
 MAX_LINES_PER_SEC = 1000
 MAX_REQUESTS = 8              # at the same time, per client
 TRY_SEC = 600.0               # wrong logins are counted this long:
@@ -968,7 +968,7 @@ def listen(host: str, port: int, backlog: int, patience: float = 5.0) -> socket.
 
 def start_link_server(hub: LinkHub, port: int, stop_event: threading.Event, tls: ssl.SSLContext,
                       gate: Gate) -> None:
-    srv = listen("0.0.0.0", port, 16)
+    srv = listen("0.0.0.0", port, MAX_WAITING)
     srv.settimeout(0.5)
 
     waiting = threading.BoundedSemaphore(MAX_WAITING)

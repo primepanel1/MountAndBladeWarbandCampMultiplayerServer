@@ -1,6 +1,6 @@
 # War of Realms: a multiplayer campaign for Warband
 
-A mod project that makes the campaign map of Mount & Blade: Warband playable together. Up to eight players travel in
+A mod project that makes the campaign map of Mount & Blade: Warband playable together. Up to 32 players travel in
 the same world, lords and caravans are synchronised from the server, and battles are fought on a separate
 battle server. Work in progress.
 
@@ -69,14 +69,15 @@ To only compile the code, add `--no-bundles`.
 
 ## Running (two players on one PC)
 
-1. `server\start_server.bat`. The first start writes eight invite codes to
+1. `server\start_server.bat`. The first start writes 32 invite codes to
    `server\server\campaign\secrets\INVITE_CODES.txt`.
 2. `client_a\WarOfRealms.exe` (`py -3 wor.py launcher` builds it and needs [Rust](https://rustup.rs); then
    `py -3 wor.py deploy`), or `client_a\start_client.bat`, which works without it and shows the logs. In the login window tick "İlk kez giriyorum" (first time here), choose a name and a
    password and enter the first code. Wait until the game reaches the menu.
 3. The same in `client_b\` with the second code.
 
-Every account gets a player number from 0 to 7; the server has room for eight. From another PC, enter the server's
+Every account gets a player number from 0 to 31; the server has room for 32 (`MAX_PLAYERS` in
+`server/campaign/external_controller/protocol.py`). Up to 16 players fight in one battle and up to 8 in a tournament. From another PC, enter the server's
 address in the login window. `py -3 build_wor_bundles.py --target client` makes the one `client\` folder to give to players.
 
 ## Accounts and security

@@ -1302,7 +1302,7 @@ local function dedicated_tick()
       first_ready = tick_n
     end
     local all_in = here_n[0] == want_n[0] and here_n[1] == want_n[1]
-    if spawn_begun or (sides_in and (all_in or tick_n - first_ready >= JOIN_WAIT_TICKS)) then
+    if spawn_begun or (sides_in and (all_in or tick_n - first_ready >= math.max(JOIN_WAIT_TICKS, 30 + 4 * (want_n[0] + want_n[1])))) then
       if not spawn_begun then
         enqueue_armies(st.armies)
         score_base = { [0] = lhs("team_get_score", 0) or 0, [1] = lhs("team_get_score", 1) or 0 }

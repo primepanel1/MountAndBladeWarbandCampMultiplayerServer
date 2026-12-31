@@ -18,6 +18,7 @@ TOWNS = range(22, 44)
 WAIT_SEC = 60.0
 NEAR = 3.0                   # map units: in the same town
 ROUNDS = (8, 5, 3)           # fighters in each team
+MOST = ROUNDS[0]             # players: an arena has eight places for a team
 # trp_regular_fighter, veteran, champion, sword sister, hired blade, mercenary swordsman
 FIGHTERS = ((11, 12, 33), (12, 33, 142), (13, 34, 142))
 
@@ -103,6 +104,8 @@ class Arena:
         w = self.waiting.get(town)
         if w and not self._near(slot, w):
             return "You are too far away."
+        if w and len(w["slots"]) >= MOST:
+            return "This tournament is full."
         return ""
 
     def _near(self, slot: int, w: dict) -> bool:
@@ -121,7 +124,7 @@ class Arena:
                     continue
                 others = [p for p in PLAYER_SLOTS if p not in w["slots"] and self.hub.link_up(p) and not self.busy(p)
                           and not self.towns.has_played(p, town) and self._near(p, w)]
-                if time.time() < w["until"] and (others or len(w["slots"]) < 2):
+                if time.time() < w["until"] and len(w["slots"]) < MOST and (others or len(w["slots"]) < 2):
                     continue                     # somebody may still come
                 del self.waiting[town]
                 if len(w["slots"]) < 2:

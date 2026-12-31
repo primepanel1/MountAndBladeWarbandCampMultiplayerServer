@@ -50,6 +50,17 @@ def test_two_in_the_town_fight_on_one_side(server, town):
     assert all(server.hub.towns.has_played(s, TOWN) for s in (0, 1))
 
 
+def test_a_full_tournament_begins_at_once(server, town):
+    players = town(*range(arena.MOST + 1))
+    for n, p in enumerate(players[:arena.MOST], 1):
+        assert server.relaunches == 0
+        enter(p)
+        wait_for(lambda: len(waiting()) == n or server.relaunches, what="his place")
+    wait_for(lambda: server.relaunches == 1, what="the fight")         # the ninth is still near, nobody waits for him
+    assert controller.WORLD.fight_of(0)["sides"] == [list(range(arena.MOST)), []]
+    assert not server.hub.towns.has_played(arena.MOST, TOWN)
+
+
 def test_nobody_else_comes(server, town, monkeypatch):
     monkeypatch.setattr(arena, "WAIT_SEC", 0.5)
     a, b = town(0, 1)

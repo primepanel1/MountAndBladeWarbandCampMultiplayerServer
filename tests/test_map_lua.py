@@ -30,9 +30,9 @@ def run(w, slots, ms, me=0, check=None):
     return track
 
 
-def test_seven_others_move_exactly_like_one(tmp_path, monkeypatch):
-    many = run(World(tmp_path, monkeypatch), range(1, 8), 20000)
-    for s in (1, 4, 7):
+def test_many_others_move_exactly_like_one(tmp_path, monkeypatch):
+    many = run(World(tmp_path, monkeypatch), range(1, 32), 20000)
+    for s in (1, 7, 31):
         (tmp_path / str(s)).mkdir()
         alone = run(World(tmp_path / str(s), monkeypatch), [s], 20000)
         assert many[s] == alone[s] and len(alone[s]) > 1000

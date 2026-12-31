@@ -54,7 +54,7 @@ def test_chat_to_somebody_who_is_not_here(server):
     a, = linked(server, 0)
     a.event("CHAT", "1|hello")
     assert a.wait_event("CHAT").endswith(" is not here.")
-    for bad in ("0|me", "9|x", "|x", "*"):
+    for bad in ("0|me", "99|x", "|x", "*"):
         a.event("CHAT", bad)
     a.event("CHAT", "*|end")
     wait_for(lambda: got(a, "CHAT")[-1] == "all|0|Anna|end", what="the last one")

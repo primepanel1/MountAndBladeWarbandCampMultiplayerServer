@@ -483,7 +483,7 @@ local function link_write(t)
   end
 end
 
--- ---- The other players (up to seven) ----
+-- ---- The other players ----
 -- The module's scripts for "the other player" work on the $g_rp_other_*
 -- globals. Every player has its own copy of them here; oth.use loads it before
 -- a script runs. Between frames the globals hold the nearest player, for the
@@ -569,7 +569,7 @@ function oth.say(o, text)
 end
 
 function oth.add(slot, pres)
-  local o = { slot = slot, name = "Player " .. string.char(65 + slot), v = {}, corr = oth.new_corr(), said = pres }
+  local o = { slot = slot, name = "Player " .. (slot + 1), v = {}, corr = oth.new_corr(), said = pres }
   for k, d in pairs(oth.VARS) do
     o.v[k] = d
   end

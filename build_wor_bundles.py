@@ -566,7 +566,7 @@ Allow inbound TCP 27101 and UDP 7241-7248, 7250-7749. Nothing else.
 
 Players and accounts
 --------------------
-On its first start the server writes eight invite codes, one per player, to
+On its first start the server writes 32 invite codes, one per player, to
 server\\campaign\\secrets\\INVITE_CODES.txt. Give each player one, with this
 machine's address; he registers in the login window. More codes, kick, ban, a
 new password, and what the cheat check found: accounts.bat

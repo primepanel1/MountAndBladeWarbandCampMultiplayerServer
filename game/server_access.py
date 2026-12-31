@@ -100,7 +100,7 @@ def player_number() -> int:
 
 
 def profile_names(prefix: str) -> list:
-    """PlayerA..PlayerH: the names the game's own servers know players by."""
+    """PlayerA, PlayerB ...: the names the game's own servers know players by."""
     return [prefix + letter(s).upper() for s in PLAYER_SLOTS]
 
 

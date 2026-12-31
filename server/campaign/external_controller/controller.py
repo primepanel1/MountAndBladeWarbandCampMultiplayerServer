@@ -1053,7 +1053,7 @@ def send_help(slot: int, data: str) -> None:
 
 
 def helpers_for(slot: int) -> list:
-    """The players close by who can be asked to join slot's battle."""
+    """The players close by who can be asked to join slot's battle, the nearest first."""
     if LINK is None:
         return []
     ready = [s for s in PLAYER_SLOTS if s != int(slot) and LINK.link_up(s) and saved_army(s)]
@@ -1070,8 +1070,8 @@ def helpers_for(slot: int) -> list:
             if WORLD._presence_locked(slot_name(s)) != PRESENCE_LIVE or s in trading:
                 continue
             if near_locked(slot, s, HELP_RANGE):
-                out.append(s)
-    return out
+                out.append(((st["x"] - me["x"]) ** 2 + (st["y"] - me["y"]) ** 2, s))
+    return [s for _far, s in sorted(out)]
 
 
 def near_locked(one: int, other: int, distance: float) -> bool:
@@ -1111,6 +1111,7 @@ def start_pve_battle(slot: int, kind: str, pid: str, npc_stacks: str) -> str:
         return "you are trading"
     # A siege: the camp is asked to join, who went into the castle defends it.
     friends, inside = SIEGES.sides(slot, int(pid)) if kind == "C" else (helpers_for(slot), [])
+    friends, inside = battle.fair(friends, inside)
     armies = {s: saved_army(s) for s in inside}
     if not stacks and not inside:
         if kind != "C":
@@ -1255,6 +1256,8 @@ def on_join(slot: int, kind: str, data: str) -> None:
             why = "You are busy yourself."
         elif not near_locked(slot, ally, HELP_RANGE):
             why = "You are too far away from the battle."
+        elif not battle.room(fight, slot):
+            why = "The battle is full."
         elif fight["state"] == battle.GATHERING:
             why = ""
             fight["invited"][slot] = True

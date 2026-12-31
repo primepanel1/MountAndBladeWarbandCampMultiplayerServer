@@ -36,7 +36,10 @@ PORT = 7250
 MODULE_NAME = "LocationMP"
 CONFIG_NAME = "LocationMP.txt"
 # Must NOT reuse PlayerA/PlayerB while campaign windows hold those profiles.
-LOCATION_MP_PROFILES = tuple("Location" + c for c in "ABCDEFGH")      # one per player number
+sys.path.append(str(P7 / "external_controller"))
+from protocol import PLAYER_SLOTS, letter  # noqa: E402
+
+LOCATION_MP_PROFILES = tuple("Location" + letter(s).upper() for s in PLAYER_SLOTS)
 
 _BODY84 = bytes.fromhex(
     "00000000ffffffff0100008001000000dbb66ddbb66ddb36dbb61d00000000"
@@ -82,7 +85,7 @@ def _profiles_util():
 
 
 def mp_profile_name(player_slot: str) -> str:
-    return "Location" + player_slot[-1:]
+    return "Location" + player_slot.removeprefix("Player")
 
 
 def prepare_mp_client_env(slot: str, player_slot: str) -> dict:

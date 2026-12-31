@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-from protocol import letter
+from protocol import BATTLE_PLAYERS, letter
 
 FILE_NAME = "battle.json"
 WHERE_NAME = "where.json"      # address and port, when the battle is not on this PC (panel_battle.py)
@@ -34,6 +34,23 @@ def new(state: str, battle_id: int, side0: List[int], side1: List[int], npc: dic
 
 def players(fight: dict) -> List[int]:
     return [int(s) for side in fight["sides"] for s in side]
+
+
+def room(fight: dict, slot: int) -> bool:
+    """Is there a place for this player? Until the battle begins, everybody who
+    was asked and has not said no has one."""
+    others = set(players(fight))
+    if fight["state"] == GATHERING:
+        others.update(int(s) for s, answer in fight.get("invited", {}).items() if answer is not False)
+    return len(others - {int(slot)}) < BATTLE_PLAYERS
+
+
+def fair(friends: List[int], others: List[int]) -> Tuple[List[int], List[int]]:
+    """Who of them fits into one battle beside the player who began it. Each
+    side may fill half of it, and what the other side leaves free."""
+    half = BATTLE_PLAYERS // 2
+    ours = max(half, BATTLE_PLAYERS - len(others)) - 1
+    return friends[:ours], others[:max(half, BATTLE_PLAYERS - 1 - len(friends))]
 
 
 def teams(fight: dict) -> Dict[str, int]:

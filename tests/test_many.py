@@ -1,4 +1,4 @@
-"""More than two players: who sees whom, who fights whom, and eight at once."""
+"""More than two players: who sees whom, who fights whom, and everybody at once."""
 import json
 import time
 
@@ -7,10 +7,11 @@ from conftest import HOST, LIT
 from fake_player import wait_for
 
 import controller
+import battle
 import server_access as sa
 import store
 from protocol import (CMD_APPLY_REMOTE, CMD_FIGHT_INVITE, CMD_FIGHT_READY, DUEL_ACCEPT, DUEL_CHALLENGE,
-                      PLAYER_SLOTS)
+                      PLAYER_SLOTS, BATTLE_PLAYERS)
 
 BIAS = controller.COORD_BIAS
 
@@ -145,6 +146,48 @@ def test_several_friends_join_one_battle(server):
     assert not [e for e in ps[3].events if e[1] == "HELP"]
 
 
+def test_a_battle_has_places_for_sixteen(server, monkeypatch):
+    """The nearest are asked; who comes later is told that it is full."""
+    n = BATTLE_PLAYERS + 2
+    ps = [place(server, s, (n - s) * 0.1 if s else 0) for s in range(n)]
+    assert controller.start_pve_battle(0, "Q", "7", "21:30") == ""
+    fight = server.world.fight_of(0)
+    assert set(fight["invited"]) == set(range(3, n))     # 1 and 2 stand farthest away
+    monkeypatch.setattr(controller.ALLIES, "allied", lambda _a, _b: True)
+    controller.on_join(1, "JOIN", "0")
+    wait_for(lambda: any("full" in e[2] for e in ps[1].events if e[1] == "MSG"), what="the refusal")
+    fight["invited"][5] = False                        # he says no: his place is free again
+    controller.on_join(1, "JOIN", "0")
+    assert fight["invited"][1] is True
+    assert not battle.room(fight, 5) and battle.room(fight, 6)      # gone is gone; the others keep theirs
+    for s in (3, 4, *range(7, n)):
+        fight["invited"][s] = True
+    controller.settle_help(fight["battle_id"])         # 6 has not answered: his place is free now
+    assert len(battle.players(fight)) == BATTLE_PLAYERS - 1 and battle.room(fight, 6)
+    fight["sides"][0].append(2)
+    assert not battle.room(fight, 6)
+    assert ps[1] and not [e for e in ps[1].events if e[1] == "HELP"]
+
+
+def test_both_sides_of_a_siege_get_their_places():
+    many = list(range(1, 30))
+    for friends, inside in ((many, []), (many, many), (many[:3], many), (many, many[:2]), ([], many), ([], [])):
+        a, b = battle.fair(friends, inside)
+        assert 1 + len(a) + len(b) == min(BATTLE_PLAYERS, 1 + len(friends) + len(inside))
+        assert a == friends[:len(a)] and b == inside[:len(b)]
+        assert len(b) >= min(len(inside), BATTLE_PLAYERS // 2) and 1 + len(a) >= min(1 + len(friends), BATTLE_PLAYERS // 2)
+
+
+def test_every_player_number_has_its_own_town_profile():
+    from importlib import import_module
+    import sys
+
+    sys.path.append(str(LIT.parent / "server/towns"))
+    town = import_module("start_location_test")
+    names = [town.mp_profile_name(n) for n in sa.profile_names("Player")]
+    assert names == list(town.LOCATION_MP_PROFILES) and len(set(names)) == len(PLAYER_SLOTS)
+
+
 def test_a_new_player_starts_without_a_saved_character(server):
     c = server.join(2)
     c.event("HELLO", "lua")
@@ -154,19 +197,20 @@ def test_a_new_player_starts_without_a_saved_character(server):
 def test_battle_and_town_servers_have_room_for_all(server):
     for name in ("game/LitdumBattle.txt", "server/towns/LocationMP.txt"):
         text = (LIT.parent / name).read_text(encoding="utf-8")
-        assert int(text.split("set_max_players ")[1].split()[0]) >= len(PLAYER_SLOTS)
+        need = BATTLE_PLAYERS if "Battle" in name else len(PLAYER_SLOTS)
+        assert int(text.split("set_max_players ")[1].split()[0]) > need
     names = [sa.profile_names(kind) for kind in ("Player", "Battle", "Location")]
     assert all(len(set(n)) == len(PLAYER_SLOTS) for n in names)
     assert {controller.battle_port(k) for k in range(8)} == set(range(7241, 7249))
 
 
-def test_eight_players_at_once(server):
+def test_the_server_full_of_players(server):
     """Everyone moves for a while; nobody falls behind or is dropped."""
     host = server.join(HOST)
     epoch = host.wait_owner(HOST)
     ps = [place(server, s, s * 10) for s in PLAYER_SLOTS]
     with pytest.raises(store.Denied, match="no free place"):
-        server.db.register("Ninth", "correct horse", server.db.new_invite())
+        server.db.register("One more", "correct horse", server.db.new_invite())
     rows = [[300 + i, i * 100, i * 50, 0] for i in range(350)]
     start, bytes0 = time.time(), {s: sum(map(len, p.lines)) for s, p in enumerate(ps)}
     step = 0

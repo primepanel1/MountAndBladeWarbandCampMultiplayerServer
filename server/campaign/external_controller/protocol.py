@@ -48,14 +48,20 @@ POSITION_SCALE = 1000
 COORD_BIAS = 1000000
 POLL_PATH_SUFFIX = "/{reg1}/{reg2}/{reg3}/{reg4}/{reg5}/{reg6}/{reg7}"
 # Player numbers. The world host is no player and stays clear of them.
-MAX_PLAYERS = 8
+# This is the one place that says how many there are: 64 were tried with the
+# server alone, 32 with a real game. Never more than HOST_SLOT.
+MAX_PLAYERS = 32
 PLAYER_SLOTS = tuple(range(MAX_PLAYERS))
 HOST_SLOT = 100
+# In one battle. LitdumBattle.txt has more places than that: who lost his
+# connection may come back before the old one is gone.
+BATTLE_PLAYERS = 16
 
 
 def letter(slot):
-    """a..h, for file and profile names."""
-    return "abcdefgh"[int(slot)]
+    """a..z, then aa, ab ..., for file and profile names."""
+    n = int(slot)
+    return (chr(96 + n // 26) if n >= 26 else "") + chr(97 + n % 26)
 
 
 def slot_name(slot):
