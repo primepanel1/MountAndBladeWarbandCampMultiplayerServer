@@ -153,6 +153,12 @@ def install(args) -> int:
     fresh = old == dict(info, done=True)
     INFO.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    import new_folders
+
+    if new_folders.old_names(ROOT):       # an update from before 0.11: accounts, world and logins move along
+        print("\n=== New folder names")
+        new_folders.move([ROOT])
+
     import setup_dev as setup          # reads install.json
 
     setup.UPSTREAM.mkdir(exist_ok=True)

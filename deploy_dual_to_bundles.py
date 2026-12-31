@@ -122,6 +122,13 @@ def copy(src: Path, dst: Path, dry: bool) -> bool:
 
 def main() -> int:
     dry = "--dry-run" in sys.argv
+    sys.path.insert(0, str(DEV / "tools"))
+    import new_folders
+
+    old = [n for n in BUNDLES if new_folders.old_names(ROOT / n)]
+    if old:
+        sys.exit("%s: still the old folder names. First: py -3 tools/new_folders.py %s"
+                 % (", ".join(old), " ".join("../" + n for n in old)))
     total = 0
     for bundle in BUNDLES:
         broot = ROOT / bundle
