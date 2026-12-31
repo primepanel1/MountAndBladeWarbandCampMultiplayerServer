@@ -43,6 +43,7 @@
 !/launcher/launcher.ico.gen
 !/launcher/Mount_&_Blade_Warband_logo.png
 !/launcher/profile/layout_uv.json
+!/launcher_new/ui/**
 !/wse2_native/out/lua51.dll
 
 !/pterodactyl/*

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>War Of Realms</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="window">
+  <div id="back" aria-hidden="true"><i></i><i></i></div>
+  <div id="shade" aria-hidden="true"></div>
+  <canvas id="dust" aria-hidden="true"></canvas>
+
+  <header data-tauri-drag-region>
+    <span class="brand">Mount And Blade : War Of Realms</span>
+    <span id="who" hidden></span>
+    <nav>
+      <button class="dot" id="music" title="Müzik"></button>
+      <button class="dot" id="lang" title="Oyun dili"></button>
+      <button class="dot" id="min" title="Küçült"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="dot" id="close" title="Kapat"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- main menu -->
+    <section class="panel" id="s-home" hidden>
+      <img class="logo" src="img/logo.png" alt="Mount &amp; Blade War Of Realms">
+      <p class="server" id="server"><i></i><span></span></p>
+      <div class="rule"></div>
+      <button class="big gold" id="play">OYUNA BAŞLA</button>
+      <button class="note" id="update" hidden></button>
+      <p class="links"><button data-go="character">Karakter</button><b>·</b><button data-go="settings">Ayarlar</button><b>·</b><button id="quit">Çıkış</button></p>
+    </section>
+
+    <!-- login -->
+    <section class="panel" id="s-login" hidden>
+      <img class="logo small" src="img/logo.png" alt="Mount &amp; Blade War Of Realms">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="t-old" aria-selected="true">Giriş yap</button>
+        <button role="tab" id="t-new" aria-selected="false">İlk kez giriyorum</button>
+      </div>
+      <form id="login" novalidate>
+        <label>SUNUCU ADRESİ<input name="server" autocomplete="off" spellcheck="false" placeholder="Örn. sunucu.alanadi.com"></label>
+        <div class="two">
+          <label>AD<input name="name" autocomplete="off" spellcheck="false" maxlength="24"></label>
+          <label class="new">DAVET KODU<input name="invite" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <div class="two">
+          <label>ŞİFRE<input name="password" type="password"></label>
+          <label class="new">ŞİFRE TEKRAR<input name="again" type="password"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="remember" checked><span>Beni hatırla</span></label>
+        <p class="error" id="login-error" role="alert" hidden></p>
+        <div class="go"><button type="button" class="note" id="login-update" hidden>Yeni sürümü indir</button><button class="big gold" id="enter">Bağlan</button></div>
+      </form>
+    </section>
+
+    <!-- a server this PC does not know, or one that changed -->
+    <section class="panel" id="s-trust" hidden>
+      <h1 id="trust-title"></h1>
+      <div class="rule"></div>
+      <p class="text" id="trust-text"></p>
+      <p class="code" id="trust-code"></p>
+      <label class="check"><input type="checkbox" id="trust-ok"><span>Kod aynı, bu sunucuya güveniyorum</span></label>
+      <div class="foot"><button class="link" id="trust-no">← Vazgeç</button><button class="big gold" id="trust-yes" disabled>Bağlan</button></div>
+    </section>
+
+    <!-- the game starts -->
+    <section class="panel" id="s-start" hidden>
+      <img class="logo small" src="img/logo.png" alt="Mount &amp; Blade War Of Realms">
+      <div class="rule"></div>
+      <ol id="steps"></ol>
+      <p class="error" id="start-error" role="alert" hidden></p>
+      <div class="foot"><button class="link" id="start-back">← Vazgeç</button><button class="big gold" id="start-again" hidden>Tekrar dene</button></div>
+    </section>
+
+    <!-- character -->
+    <section class="panel wide" id="s-character" hidden>
+      <h1>KARAKTER</h1>
+      <div class="rule"></div>
+      <div class="sheet">
+        <div>
+          <h2>ÖZELLİKLER <em id="p-attr"></em></h2><ul id="attrs"></ul>
+          <h2>SİLAHLAR <em id="p-prof"></em></h2><ul id="profs"></ul>
+        </div>
+        <div>
+          <h2>YETENEKLER <em id="p-skill"></em></h2><ul id="skills" class="cols"></ul>
+        </div>
+      </div>
+      <p class="hint" id="char-hint"></p>
+      <div class="foot"><button class="link" data-go="home">← Geri</button>
+        <div class="tabs slim" id="gender"><button data-g="0">Erkek</button><button data-g="1">Kadın</button></div>
+        <button class="big gold" id="char-save">Kaydet</button></div>
+    </section>
+
+    <!-- settings -->
+    <section class="panel mid" id="s-settings" hidden>
+      <h1>FERMANLAR</h1>
+      <div class="rule"></div>
+      <form id="settings">
+        <h2>HESAP</h2>
+        <div class="row"><span id="account"></span><button type="button" class="big" id="logout">Oturumu kapat</button></div>
+        <h2>OYUN</h2>
+        <label>WARBAND KLASÖRÜ<span class="row"><input name="game" spellcheck="false"><button type="button" class="big" id="browse">Gözat</button></span></label>
+        <label>OYUN DİLİ<select name="lang"></select></label>
+        <h2>SES</h2>
+        <div class="row"><label class="check"><input type="checkbox" name="music"><span>Launcher müziği</span></label><input type="range" name="volume" min="0" max="100" aria-label="Müzik sesi"><output></output></div>
+      </form>
+      <div class="foot"><button class="link" data-go="home">← Geri</button><button class="big gold" id="save">Kaydet</button></div>
+    </section>
+  </main>
+
+  <footer><div class="rule"></div><p id="status">Hazır</p><small id="version"></small></footer>
+</div>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
