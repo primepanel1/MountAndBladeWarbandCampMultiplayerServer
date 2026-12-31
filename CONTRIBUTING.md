@@ -21,10 +21,10 @@ When `main` moves on: first `export` and commit your own `litdum_src` changes, `
 
 ```bat
 py -3 -m pip install -r requirements-dev.txt
-py -3 -m pytest tests -q
+py -3 wor.py test
 ```
 
-These take a few seconds and need no game: they run the real server code against fake players
+These take about a minute and need no game: they run the real server code against fake players
 (`tests/fake_player.py`), and check the Python and Lua syntax, the patches and that nothing private is in the
 repo. GitHub runs them on every PR.
 

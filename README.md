@@ -135,17 +135,22 @@ code: for a server on the internet, invite only people you trust.
 
 | You changed | Then run |
 |---|---|
-| `lua_dual.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 deploy_dual_to_bundles.py` |
-| `game\litdum_src\*.py` (module source) | `py -3 game\build_litdum_dual.py`, then `py -3 deploy_dual_to_bundles.py` |
-| The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 tools/setup_dev.py --rebuild --no-bundles`, then `py -3 deploy_dual_to_bundles.py` |
+| `lua_dual.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 wor.py deploy` |
+| `game\litdum_src\*.py` (module source) | `py -3 wor.py build`, then `py -3 wor.py deploy` |
+| The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 wor.py setup --rebuild --no-bundles`, then `py -3 wor.py deploy` |
 
-Close the server and the games before running these.
+Close the server and the games before running these. `py -3 wor.py` lists all commands: `setup`, `test`, `build`,
+`deploy`, `play` (the live test) and `package` (the setup file).
+
+A clone or bundles from before 0.11 still have the old folder names (`CampaignMP_...`). Close everything and run
+`py -3 tools/new_folders.py . ../server ../client_a ../client_b` once. Accounts, the world and keys move along. The setup
+file does this by itself when it updates an installation.
 
 ## Making a release
 
 1. Raise `VERSION` in `server\campaign\external_controller\wor_version.py`. Clients and servers only play together
    when the first two numbers are equal: raise the second one when the modules or the link between them changed.
-2. `py -3.11 installer/build_installer.py` builds the setup file in `_installer\` to try it here.
+2. `py -3.11 wor.py package` builds the setup file in `_installer\` to try it here.
 3. Push a tag with that version (`v0.5.0`). GitHub builds the file again and makes a **draft** release, which is
    published by hand.
 
@@ -153,16 +158,20 @@ Close the server and the games before running these.
 
 | Folder | Purpose |
 |---|---|
-| `game\` | The main project: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), build and start scripts |
-| `server\campaign\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`), tournaments together (`arena.py`) |
-| `server\battle\`, `server\towns\`, `server\towns\manager\` | Battle runtime, town/castle scenes, scene server manager |
-| `game\menu\`, `archive\wse2_poc\` | Helpers and early experiments |
+| `game\` | The player's side: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), the link to the server, the bridges into battles and towns, build scripts |
+| `game\menu\` | Starts the game and clicks through its menu; the new character |
 | `launcher\` | Game launcher (PyQt5) |
+| `server\campaign\` | Everything about the campaign server; the campaign's game folder (`runtime\`), the database and the keys are here too |
+| `server\campaign\external_controller\` | Campaign server (`controller.py`, `link_server.py`), accounts and database (`store.py`), encryption (`wor_tls.py`), cheat check (`audit.py`), chat and alliances (`social.py`), trade (`trade.py`), taverns, tournaments and saved quests (`towns.py`), tournaments together (`arena.py`) |
+| `server\battle\` | The battle's game folder |
+| `server\towns\` | Town and castle scenes; `manager\` starts their servers |
+| `engine\` | WSE2, unpacked by the setup (not in git) |
 | `wse2_native\` | Native hooks into WSE2 (LuaJIT FFI) |
 | `patches\litdum_src\` | Our changes to the module source |
-| `tools\` | Setup, compile and patch tools |
+| `tools\`, `tests\` | Setup, compile and patch tools; the tests |
 | `pterodactyl\` | Battle and town servers in a Pterodactyl panel on a Linux machine (optional) |
 | `installer\` | The setup file for players and servers |
+| `archive\` | Early experiments, kept for reference. Nothing uses them |
 
 ## Why are some files not in the repo?
 
