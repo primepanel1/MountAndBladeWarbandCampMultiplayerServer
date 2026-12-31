@@ -120,6 +120,17 @@ def copy(src: Path, dst: Path, dry: bool) -> bool:
     return True
 
 
+# A bundle's own: the player's character and what the scripts there write.
+OWN = {"game/menu/character.json"}
+
+
+def sources() -> list:
+    """Every source file of the game, the servers and the launcher."""
+    names = subprocess.run(["git", "ls-files", "-z", "game", "server", "launcher", "archive"], cwd=DEV,
+                           capture_output=True, check=True).stdout.decode("utf-8").split("\0")
+    return [n for n in names if n and n not in OWN]
+
+
 def main() -> int:
     dry = "--dry-run" in sys.argv
     sys.path.insert(0, str(DEV / "tools"))
@@ -131,6 +142,7 @@ def main() -> int:
         sys.exit("%s: still the old folder names. First: py -3 tools/new_folders.py %s"
                  % (", ".join(old), " ".join("../" + n for n in old)))
     total = 0
+    tracked = sources()
     for bundle in BUNDLES:
         broot = ROOT / bundle
         if not broot.is_dir():
@@ -138,6 +150,11 @@ def main() -> int:
         print("==", bundle)
         for rel_src, rel_dst in FILES:
             total += copy(DEV / rel_src, broot / rel_dst, dry)
+        # The list above is what a bundle needs; what else it has must not stay
+        # behind either (31.12.2026: files with the old folder names, 24 in a client).
+        for name in tracked:
+            if (broot / name).is_file():
+                total += copy(DEV / name, broot / name, dry)
         for entry in (DEV / "bundle_entry" / bundle.split("_")[0]).glob("*.*"):
             total += copy(entry, broot / entry.name, dry)
         for src_py in (DEV / LIT / "litdum_src").glob("module_*.py"):
