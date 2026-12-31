@@ -110,6 +110,12 @@ def manager(tmp_path, monkeypatch):
         def __init__(self):
             self.up, self.pid = {}, 100
 
+        def prepare(self, st):
+            pass
+
+        def join_password(self, mp_scene):
+            return ""
+
         def start(self, *, mp_scene, port):
             self.pid += 1
             self.up[self.pid] = port
@@ -124,7 +130,6 @@ def manager(tmp_path, monkeypatch):
         def port_ready(self, port):
             return port in self.up.values()
 
-    monkeypatch.setattr(lm, "write_active_location", lambda *a: None)
     monkeypatch.setattr(ipc, "KEY_FILE", tmp_path / "location_manager.key")
     mgr = lm.LocationManager(backend=Backend())
     mgr.set_logger(lambda line: None)

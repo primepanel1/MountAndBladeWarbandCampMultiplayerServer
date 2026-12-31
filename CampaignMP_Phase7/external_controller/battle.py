@@ -16,6 +16,7 @@ from typing import Dict, List, Tuple
 from protocol import letter
 
 FILE_NAME = "battle.json"
+WHERE_NAME = "where.json"      # address and port, when the battle is not on this PC (panel_battle.py)
 IDLE, CHALLENGED, GATHERING, ACCEPTED = "idle", "challenged", "gathering", "accepted"
 NPC_OWNER = -1
 Stacks = List[Tuple[int, int]]

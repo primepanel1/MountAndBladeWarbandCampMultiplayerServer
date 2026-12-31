@@ -62,6 +62,11 @@ class LoginError(Exception):
         self.code, self.seen = code, seen
 
 
+def address(value) -> str:
+    """A host name or IP address the server sent, "" for anything else."""
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", value) else ""
+
+
 def _read_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

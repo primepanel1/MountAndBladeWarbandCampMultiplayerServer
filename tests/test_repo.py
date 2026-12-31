@@ -67,7 +67,7 @@ PRIVATE = {
     "Windows user folder": rb"[A-Za-z]:[\\/]+Users[\\/]+(?!Public\b|<|%|you\b|name\b)\w+",
     "Steam ID": rb"\b7656119\d{10}\b|\bSTEAM_[01]:[01]:\d+",
     "e-mail address": rb"\b[\w.+-]+@(?!users\.noreply\.)[\w-]+\.(?:com|net|org|io|dev)\b",
-    "secret key": rb"\bgh[pousr]_\w{30,}|\bgithub_pat_\w{20,}|-----BEGIN [A-Z ]*PRIVATE KEY",
+    "secret key": rb"\bgh[pousr]_\w{30,}|\bgithub_pat_\w{20,}|\bptl[ca]_\w{20,}|-----BEGIN [A-Z ]*PRIVATE KEY",
 }
 ALLOWED = {("LAUNCHER_PRIME/mount_launcher/views/settings_page.py", b"192.168.1.50")}   # example text
 

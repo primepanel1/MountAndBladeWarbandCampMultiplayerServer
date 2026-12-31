@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .backends.native_windows import NativeWindowsBackend, write_active_location
+from .backends.native_windows import NativeWindowsBackend
 from .models import LocationState, Status
 from .port_pool import PortPool
 
@@ -47,6 +47,13 @@ def load_registry(path: Path | None = None) -> list[dict]:
 START_WINDOW_SEC = 600.0
 
 
+def pick_backend():
+    """This PC, or a Pterodactyl panel if config.json says so."""
+    from .backends.panel import PanelBackend, panel_api
+
+    return PanelBackend() if panel_api.enabled() else NativeWindowsBackend()
+
+
 class LocationManager:
     """Central dedicated lifecycle for all registry locations (instance :1 for now)."""
 
@@ -54,11 +61,11 @@ class LocationManager:
         self,
         config_path: Path | None = None,
         registry_path: Path | None = None,
-        backend: NativeWindowsBackend | None = None,
+        backend=None,
     ) -> None:
         self.config = load_config(config_path)
         self.registry = load_registry(registry_path)
-        self.backend = backend or NativeWindowsBackend()
+        self.backend = backend or pick_backend()
         self.ports = PortPool(self.config.get("base_port", 7250), self.config.get("port_span", 200))
         self._lock = threading.RLock()
         self._start_lock = threading.Lock()  # serialize dedicated boots (shared module files)
@@ -129,6 +136,12 @@ class LocationManager:
         # TODO: if st.player_count >= st.max_players: create :2
         return st
 
+    def _port_for(self, st: LocationState) -> int:
+        fixed = getattr(self.backend, "port_of", None)
+        if fixed:
+            return fixed(st.mp_scene)
+        return st.port or self.ports.allocate(st.instance_key, self.ports.preferred_port(st.mp_scene, st.instance_id))
+
     def start_location(self, instance_key: str) -> LocationState:
         # One dedicated boot at a time — shared LocationMP module + SceneObj.
         with self._start_lock:
@@ -139,10 +152,7 @@ class LocationManager:
             st = self._states.get(instance_key)
             if st is None:
                 raise KeyError(instance_key)
-            port = st.port or self.ports.allocate(
-                instance_key, self.ports.preferred_port(st.mp_scene, st.instance_id)
-            )
-            st.port = port
+            port = st.port = self._port_for(st)
             # Already healthy.
             if st.process_id and self.backend.is_alive(st.process_id) and self.backend.port_ready(port):
                 st.status = Status.READY
@@ -156,9 +166,7 @@ class LocationManager:
             st.status = Status.STARTING
             st.last_error = ""
         try:
-            write_active_location(
-                st.mp_scene, st.spawn_profile, st.instance_key, st.location_id, st.kind
-            )
+            self.backend.prepare(st)
             pid = self.backend.start(mp_scene=st.mp_scene, port=st.port)
             with self._lock:
                 st.process_id = pid
@@ -273,6 +281,8 @@ class LocationManager:
         if len(mine) >= int(self.config.get("max_starts_per_player", 15)):
             raise RuntimeError("too many places opened, try again in a few minutes")
         over = len(self._running()) + 1 - int(self.config.get("max_running", 16))
+        if getattr(self.backend, "always_open", False):
+            over = 0                   # not on this PC, and all of them are open anyway
         # Somebody may just be on his way in: a minute is left alone.
         if over > 0 and len(self._close_unused(keep, 60.0, over)) < over:
             raise RuntimeError("too many places are open, try again in a few minutes")
@@ -291,15 +301,14 @@ class LocationManager:
 
     def _ensure(self, st: LocationState) -> LocationState:
         with self._lock:
-            port = st.port or self.ports.allocate(
-                st.instance_key, self.ports.preferred_port(st.mp_scene, st.instance_id)
-            )
-            st.port = port
+            st.port = self._port_for(st)
         if self.backend.port_ready(st.port):
             if st.process_id and self.backend.is_alive(st.process_id):
                 st.status = Status.READY
                 return st
             # Alive on port, pid unknown/stale — adopt, do not relaunch.
+            if getattr(self.backend, "always_open", False):
+                st.process_id, st.started_at = st.port, time.time()
             st.status = Status.READY
             return st
         return self.start_location(st.instance_key)

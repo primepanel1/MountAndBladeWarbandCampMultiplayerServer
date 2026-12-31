@@ -80,6 +80,14 @@ class NativeWindowsBackend:
         if not self.exe.is_file():
             raise FileNotFoundError("missing dedicated exe: %s" % self.exe)
 
+    def prepare(self, st) -> None:
+        """All town servers here share one module folder: tell the next one
+        which place it is."""
+        write_active_location(st.mp_scene, st.spawn_profile, st.instance_key, st.location_id, st.kind)
+
+    def join_password(self, mp_scene: str) -> str:
+        return join_password(mp_scene)
+
     def start(self, *, mp_scene: str, port: int, config_name: str | None = None) -> int:
         # Refuse to double-bind — caller should treat existing listener as ready.
         if port_listening(port):

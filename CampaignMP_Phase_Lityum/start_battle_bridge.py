@@ -307,8 +307,8 @@ def main() -> int:
         state = str(st.get("state") or "idle")
         # This client's own config wins: the controller always reports the
         # address as it sees itself (127.0.0.1), which a client on another PC
-        # cannot reach.
-        host = str(cfg.get("battle_host") or st.get("host") or "127.0.0.1")
+        # cannot reach. "address" is only there for a battle on another machine.
+        host = str(server_access.address(st.get("address")) or cfg.get("battle_host") or st.get("host") or "127.0.0.1")
         port = int(st.get("port") or cfg.get("battle_port") or 7248)
         bid = int(st.get("battle_id") or 0)
         result = str(st.get("result") or "")

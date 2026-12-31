@@ -135,11 +135,13 @@ class ManagerIpcServer:
             st = mgr.restart_location(req["key"])
             return {"ok": True, "location": st.to_dict()}
         if cmd == "ensure":
-            from ..backends.native_windows import join_password
-
             st = mgr.ensure_ready(req["mp_scene"], int(req.get("instance_id") or 1),
                                   who=req.get("who"), keep=req.get("keep") or ())
-            return {"ok": True, "location": dict(st.to_dict(), password=join_password(st.mp_scene))}
+            where = dict(st.to_dict(), password=mgr.backend.join_password(st.mp_scene))
+            host = getattr(mgr.backend, "host", "")
+            if host:
+                where["host"] = host           # not on this PC
+            return {"ok": True, "location": where}
         if cmd == "tidy":
             return {"ok": True, "keys": mgr.tidy(req.get("keep") or ())}
         if cmd == "start_category":

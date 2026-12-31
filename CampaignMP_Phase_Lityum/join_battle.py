@@ -29,6 +29,7 @@ for _p in (P7 / "external_controller", P7):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import battle
+import panel_api
 from protocol import letter
 
 # Litdum MP classes: swadian_man_at_arms_multiplayer / vaegir_horseman_multiplayer
@@ -357,7 +358,7 @@ def write_apply(lua_dir: Path, dead_stacks: list[tuple[int, int]]) -> None:
 
 def main() -> int:
     battle_cache_dir()
-    for stale in ("battle_result.txt", "state.txt"):
+    for stale in ("battle_result.txt", "state.txt", battle.WHERE_NAME):
         p = BATTLE_CACHE / stale
         if p.is_file():
             try:
@@ -375,6 +376,11 @@ def main() -> int:
         return 1
     terrain = pick_terrain([read_cached_terrain(letter(s)) for s in battle.players(fight)])
     write_battle_file(fight, terrain, fight.get("scene") or map_for_terrain(terrain))
+    if panel_api.enabled():
+        import panel_battle
+
+        write_battle_state("starting")
+        return panel_battle.run()
     # Asked before the daemon is told: it closes its server at once to start a
     # new one, and a second server for this battle would get in its way.
     daemon = not battle_server.INDEX and wait_daemon_up()

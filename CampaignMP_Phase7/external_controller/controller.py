@@ -584,6 +584,15 @@ def fight_result(fight: dict) -> tuple:
     return "", 0.0
 
 
+def battle_place(fight: dict) -> dict:
+    """Where a battle that runs in the panel is, {} for one on this PC."""
+    try:
+        got = json.loads((battle_cache_dir(fight.get("server", 0)) / battle.WHERE_NAME).read_text(encoding="utf-8"))
+        return {"address": str(got["host"]), "port": int(got["port"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
 def battle_status_json(slot: int | None = None) -> str:
     """slot: the player who asks; he is told about his own battle only. None:
     the owner, who sees the first one and a list of all."""
@@ -639,6 +648,8 @@ def battle_status_json(slot: int | None = None) -> str:
             lambda m: "%s,%s" % (m[1], payload["name"] if int(m[2]) == slot else "Player"), campaign_state)
     if who.get("password"):
         payload["password"] = who["password"]
+    if state == "running":
+        payload.update(battle_place(who))
     if slot is None:
         payload["battles"] = running
     return json.dumps(payload)

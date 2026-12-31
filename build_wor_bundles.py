@@ -321,6 +321,8 @@ def build_server(out: Path, cp: Copier) -> None:
             "setup_runtime.py",
             "join_battle.py",
             "server_passwords.py",
+            "panel_api.py",
+            "panel_setup.py",
             "start_phase8.py",
         ),
     )
@@ -365,6 +367,7 @@ def build_server(out: Path, cp: Copier) -> None:
             "join_battle.py",
             "start_litdum_battle.py",
             "start_battle_daemon.py",
+            "panel_battle.py",
             "run_battle_dedicated_console.py",
             "battle_server.py",
             "start_battle_bridge.py",
@@ -546,6 +549,9 @@ config.json
   battle_servers        how many battles may run at the same time (4; at most 8).
                         Each needs its own port, counted down from 7248, and
                         roughly one processor core while it runs
+  panel                 true: the battles and the towns run in a Pterodactyl
+                        panel on another machine, not on this PC. First run
+                        CampaignMP_Phase7\\panel_setup.py once
   location_base_port    first UDP port for location dedications
   ipc_port              manager IPC
 

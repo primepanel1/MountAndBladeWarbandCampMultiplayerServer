@@ -258,6 +258,13 @@ def main() -> int:
     if stale != "idle":
         blog("Stale battle state %r from last run — reset to idle" % stale)
     write_battle_state("idle")
+    import panel_api
+
+    if panel_api.enabled():
+        blog("The battles run in the panel (config.json), none on this PC")
+        while not STOP.is_file():
+            time.sleep(1.0)
+        return 0
     prepare_default_state()
     write_team(0)
     start_dedicated()

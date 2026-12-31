@@ -219,10 +219,11 @@ def clear_slot_request(slot: str) -> None:
 
 
 def write_connect_addr(port: int, password: str | None = None) -> None:
+    host = SESSION.host or LOCATION_HOST
     lua = MOD / "lua"
     lua.mkdir(parents=True, exist_ok=True)
     (lua / "connect_addr.txt").write_text(
-        "%s:%d\n" % (LOCATION_HOST, int(port)), encoding="ascii"
+        "%s:%d\n" % (host, int(port)), encoding="ascii"
     )
     if password is not None:
         (lua / "connect_pass.txt").write_text(password + "\n", encoding="ascii")
@@ -259,6 +260,7 @@ class Session:
         self.key: str = ""
         self.dedicated_pid: int = 0
         self.port: int = PORT
+        self.host: str = ""            # the server says where, if not at LOCATION_HOST
         self.mp: dict[str, int] = {}
         # slot -> pid we already brought to the front, so the poll loop does not
         # re-assert window state (and clobber the player's own sizing) forever.
@@ -521,6 +523,7 @@ def ensure_dedicated(mp_scene: str) -> bool:
     loc = resp.get("location") or {}
     port = int(loc.get("port") or PORT)
     pid = int(loc.get("process_id") or 0)
+    SESSION.host = server_access.address(loc.get("host"))
     key = loc.get("instance_key") or ("%s:1" % mp_scene)
     write_connect_addr(port, str(loc.get("password") or ""))
     try:
@@ -937,7 +940,9 @@ def main() -> int:
         if not battle_active():
             scene = SESSION.mp_scene or PREWARM_MP_SCENE
             port = SESSION.port or PORT
-            if port_listening(port):
+            if SESSION.host:
+                pass                   # not here, and the server keeps it open
+            elif port_listening(port):
                 if not (SESSION.dedicated_pid and pid_alive(SESSION.dedicated_pid)):
                     sync_dedicated_if_port_live(scene)
             else:
