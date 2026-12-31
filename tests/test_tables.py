@@ -11,6 +11,7 @@ from conftest import HOST, LIT, free_port, load_module
 from fake_player import wait_for
 
 import link_server
+import wor_tls
 
 
 @pytest.fixture
@@ -26,6 +27,8 @@ def sidecar(server, tmp_path, monkeypatch):
     sa = nl.server_access
     monkeypatch.setattr(sa, "server_address", lambda: ("127.0.0.1", server.link_port))
     monkeypatch.setattr(sa, "KNOWN_SERVERS", tmp_path / "known_servers.json")
+    monkeypatch.setattr(sa, "DOOR_KEY", tmp_path / "local_door.key")
+    sa.trust_server("127.0.0.1", server.link_port, wor_tls.certificate_fingerprint(server.secrets))
     door = ("127.0.0.1", free_port())
     monkeypatch.setattr(sa, "local_address", lambda slot: door)
     monkeypatch.setenv(sa.ENV_TOKEN, server.tokens[1])
@@ -126,10 +129,34 @@ def test_no_web_page_gets_through_the_local_door(server, sidecar):
     sa = sidecar.access
     wait_for(lambda: sa.ask(1, "/warband/battle/status"), what="the net link's local door")
     url = sa.local_url(1) + "/warband/battle/status"
-    for headers in ({"Origin": "http://evil.example"}, {"Host": "evil.example"}):
+    # what a browser sends with a picture, a form or a script of another page
+    for headers in ({"Origin": "http://evil.example"}, {"Host": "evil.example"}, {"Sec-Fetch-Site": "cross-site"},
+                    {"Sec-Fetch-Mode": "no-cors"}, {"Referer": "http://evil.example/"}):
         with pytest.raises(urllib.error.HTTPError) as err:
             urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=5)
         assert err.value.code == 403
+    # and without any of them it still does not know the key
+    door = "http://%s:%d" % sa.local_address(1)
+    for path in ("/warband/battle/status", "/warband/duel/0/1000001/1000001/0", "/", "/%s/warband/battle/status" % ("0" * 16)):
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(door + path, timeout=5)
+        assert err.value.code == 403
+
+
+def test_the_local_doors_key_stays_the_same(tmp_path, monkeypatch):
+    import server_access as sa
+
+    monkeypatch.setattr(sa, "DOOR_KEY", tmp_path / "local_door.key")
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(sa.door_key())) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(got) == 8 and set(got) == {sa.door_key()} and len(got[0]) == 16
+    assert [p.name for p in tmp_path.iterdir()] == ["local_door.key"]
+    sa.DOOR_KEY.write_text("broken")
+    assert sa.door_key() == sa.door_key() != "broken"
 
 
 def test_the_sidecar_stops_when_another_login_takes_over(server, sidecar):

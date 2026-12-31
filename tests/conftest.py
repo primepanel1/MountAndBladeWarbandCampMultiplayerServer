@@ -71,7 +71,8 @@ class Server:
         self.players: list[FakePlayer] = []
         self.relaunches = 0
         self.world = controller.WORLD
-        self.hub = link_server.LinkHub(self.world, controller.log_ok, controller.log_err, self.db)
+        self.hub = link_server.LinkHub(self.world, controller.log_ok, controller.log_err, self.db,
+                                       players_simulate=True)       # most tests do without a world host
         controller.attach_link(self.hub)
         controller.start_http(self.http_port, self.stop)
         link_server.start_link_server(self.hub, self.link_port, self.stop, wor_tls.server_context(secrets), self.gate)
@@ -127,6 +128,8 @@ def start_server(tmp_path, monkeypatch, secrets_dir):
     monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", cache)
     monkeypatch.setattr(controller, "MODULE_DIRS", (tmp_path / "mod_a", tmp_path / "mod_b"))
     monkeypatch.setattr(controller, "ADMIN_KEY", "owner-key")
+    monkeypatch.setattr(controller, "SECRETS_DIR", tmp_path / "server_secrets")
+    monkeypatch.setattr(controller, "HOST_MODULE", tmp_path / "no_module")
     monkeypatch.setitem(store.SCRYPT, "n", 16)          # the real cost only slows the tests
     running: list[Server] = []
 

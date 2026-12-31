@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import hmac
+import os
+import secrets
 import socket
+import sys
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .protocol import decode_line, encode
@@ -10,7 +15,26 @@ if TYPE_CHECKING:
     from ..manager import LocationManager
 
 
+P7 = Path(__file__).resolve().parents[3] / "CampaignMP_Phase7"
+KEY_FILE = P7 / "secrets" / "location_manager.key"     # new at every start; only this server's programs read it
+
+
+def new_key() -> str:
+    folder = str(P7 / "external_controller")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    from wor_tls import write_secret
+
+    key = secrets.token_urlsafe(32)
+    write_secret(KEY_FILE, key.encode("ascii"))
+    return key
+
+
 class ManagerIpcServer:
+    """One JSON object a line. Every one must carry the key, and the first one
+    that is wrong ends the connection: a web page can send lines here too, as
+    the text of a form, after the lines of its HTTP request."""
+
     def __init__(self, manager: LocationManager, host: str = "127.0.0.1", port: int = 8765) -> None:
         self.manager = manager
         self.host = host
@@ -18,11 +42,15 @@ class ManagerIpcServer:
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._key = ""
 
     def start(self) -> None:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # On Windows REUSEADDR would let a second program listen here too.
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if os.name == "nt"
+                              else socket.SO_REUSEADDR, 1)
         self._sock.bind((self.host, self.port))
+        self._key = new_key()                    # not before: another manager may be running
         self._sock.listen(16)
         self._sock.settimeout(1.0)
         self._stop.clear()
@@ -60,12 +88,22 @@ class ManagerIpcServer:
                 if not chunk:
                     break
                 buf += chunk
+                if len(buf) > 65536:
+                    return
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
                     if not line.strip():
                         continue
                     try:
                         req = decode_line(line.decode("utf-8", errors="replace"))
+                        if not self._key or not hmac.compare_digest(
+                                str(req.pop("key", "")).encode("utf-8", "replace"), self._key.encode("ascii")):
+                            raise ValueError("wrong key")
+                    except (ValueError, AttributeError, TypeError, RecursionError):
+                        self.manager.log("IPC request without the key refused")
+                        conn.sendall(encode({"ok": False, "error": "refused"}))
+                        return
+                    try:
                         resp = self._dispatch(req)
                     except Exception as exc:
                         resp = {"ok": False, "error": str(exc)}
@@ -99,8 +137,11 @@ class ManagerIpcServer:
         if cmd == "ensure":
             from ..backends.native_windows import join_password
 
-            st = mgr.ensure_ready(req["mp_scene"], int(req.get("instance_id") or 1))
+            st = mgr.ensure_ready(req["mp_scene"], int(req.get("instance_id") or 1),
+                                  who=req.get("who"), keep=req.get("keep") or ())
             return {"ok": True, "location": dict(st.to_dict(), password=join_password(st.mp_scene))}
+        if cmd == "tidy":
+            return {"ok": True, "keys": mgr.tidy(req.get("keep") or ())}
         if cmd == "start_category":
             return {"ok": True, "keys": mgr.start_category(req["category"])}
         if cmd == "stop_category":
@@ -124,6 +165,7 @@ class ManagerIpcClient:
         self.timeout = timeout
 
     def request(self, msg: dict) -> dict:
+        msg = dict(msg, key=KEY_FILE.read_text(encoding="ascii"))
         with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
             sock.sendall(encode(msg))
             buf = b""

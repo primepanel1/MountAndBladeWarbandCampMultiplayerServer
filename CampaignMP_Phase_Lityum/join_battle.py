@@ -29,7 +29,7 @@ for _p in (P7 / "external_controller", P7):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import battle
-from protocol import PLAYER_SLOTS, letter
+from protocol import letter
 
 # Litdum MP classes: swadian_man_at_arms_multiplayer / vaegir_horseman_multiplayer
 A_TROOP_MP = 968
@@ -190,6 +190,16 @@ def daemon_battle_up() -> bool:
         return False
 
 
+def wait_daemon_up(timeout: float = 5.0) -> bool:
+    """A daemon that has just lost its server opens it again within a second."""
+    end = time.time() + timeout
+    while not daemon_battle_up():
+        if time.time() > end:
+            return False
+        time.sleep(0.25)
+    return True
+
+
 def load_ids(path: Path, prefix: str) -> dict[str, int]:
     out: dict[str, int] = {}
     if not path.is_file():
@@ -261,10 +271,6 @@ def map_for_terrain(terrain: int) -> str:
     return TERRAIN_TO_MAP.get(int(terrain), DEFAULT_MAP)
 
 
-# Name each player joins the battle server with (his profile, set by the bridge).
-PROFILE_NAMES = {s: "Player" + letter(s).upper() for s in PLAYER_SLOTS}
-
-
 def write_campaign_state(
     stacks_a: list[tuple[int, int]],
     stacks_b: list[tuple[int, int]],
@@ -304,7 +310,7 @@ def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
         b_horse=kb.get("horse", -1),
     )
     for slot, team in battle.teams(fight).items():
-        text += "human=%s,%d,%s\n" % (slot, team, PROFILE_NAMES[int(slot)])
+        text += "human=%s,%d,%s\n" % (slot, team, battle.name(fight, int(slot)))
     for row in battle.army_rows(fight):
         text += "army=%d,%d,%d,%d\n" % row
     if fight.get("tournament"):
@@ -369,8 +375,11 @@ def main() -> int:
         return 1
     terrain = pick_terrain([read_cached_terrain(letter(s)) for s in battle.players(fight)])
     write_battle_file(fight, terrain, fight.get("scene") or map_for_terrain(terrain))
+    # Asked before the daemon is told: it closes its server at once to start a
+    # new one, and a second server for this battle would get in its way.
+    daemon = not battle_server.INDEX and wait_daemon_up()
     write_battle_state("starting")
-    if not battle_server.INDEX and daemon_battle_up():
+    if daemon:
         print("Battle round signaled - see the Battle Server console")
         return wait_daemon_round()
     print("Battle server %d opens for this battle" % battle_server.INDEX, flush=True)

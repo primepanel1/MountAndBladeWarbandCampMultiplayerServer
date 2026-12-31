@@ -85,10 +85,13 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
   check found.
 - **The link** between a player and the server is TLS 1.3 with AES-256-GCM. The server makes its own certificate;
   the client remembers it, and an invite code already contains its fingerprint, so another server cannot pose as it.
+  Who logs in from a new PC without an invite code is shown the server's code first and compares it with the owner
+  (`server\accounts.bat code`); no password is sent before that.
 - **The server decides** who a connection is, what happens in the world, and how a battle ends. Money, items, soldiers
   and experience are still counted in the player's own game. The server checks every report of them, refuses what is
   impossible, puts that game back to its last good state, and writes unusual growth down. Small, patient cheating is
-  not ruled out yet. `"cheat_check": "log"` in `server\config.json` only writes down and refuses nothing.
+  not ruled out yet. With `"cheat_check": "log"` in `server\config.json` impossible gains are only written
+  down; a report that is not in the right form is still refused.
 - **Battle and town servers** get a new admin password at every start and a join password that only their players are
   told. Their game traffic (UDP) is the engine's own and is not encrypted.
 - **Ports to open** for players on other PCs: TCP 27101 and UDP 7241-7248, 7250-7749. Everything else listens on
@@ -98,8 +101,8 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
   in `server\config.json` sets how many (4 by default, 8 at most).
 - **Back up** `server\CampaignMP_Phase7\wor.db` (SQLite: accounts and world). Never share the `secrets` folder.
 
-This is young code that nobody outside the project has reviewed. For a server on the internet, invite only people you
-trust.
+[SECURITY.md](SECURITY.md) says how to report a security problem, what the server checks and what it cannot. This is young
+code: for a server on the internet, invite only people you trust.
 
 ## Playing together
 

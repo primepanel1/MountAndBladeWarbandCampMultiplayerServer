@@ -34,8 +34,12 @@ TEXT = {
     "session": "Oturumun bitti. Yeniden giriş yap.",
     "old_client": "Oyunun sürümü (%s) sunucununkinden eski. Yeni kurulum dosyasını indirip çalıştır." % VERSION,
     "old_server": "Sunucunun sürümü seninkinden (%s) eski. Sunucu sahibi sunucuyu güncellemeli." % VERSION,
-    "changed": "Bu adresteki sunucunun kimliği tanıdığımızdan farklı. Araya giren biri olabilir. "
-               "Sunucu sahibine sor. Sunucuyu yeniden kurduysa aşağıdaki kutuyu işaretleyip tekrar dene.",
+    "changed": "Bu adresteki sunucunun kimliği tanıdığımızdan farklı. Araya giren biri olabilir. Şifren gönderilmedi. "
+               "Karşına çıkan sunucunun kodu: %s. Sunucu sahibine sor. Sunucuyu yeniden kurduysa ve kod aynıysa "
+               "aşağıdaki kutuyu işaretleyip tekrar dene.",
+    "unknown": "Bu sunucuya bu bilgisayardan ilk kez bağlanıyorsun. Şifren henüz gönderilmedi. Sunucunun kodu: %s. "
+               "Sunucu sahibinin söylediği kodla (davet kodunun son üç grubu) aynıysa aşağıdaki kutuyu işaretleyip "
+               "tekrar dene. Farklıysa bağlanma.",
 }
 UNREACHABLE = "Sunucuya ulaşılamadı. Adresi ve sunucunun açık olduğunu kontrol et."
 
@@ -58,21 +62,22 @@ class _Call(QThread):
     def __init__(self, run, parent=None) -> None:
         super().__init__(parent)
         self._run = run
-        self.who, self.code = None, ""
+        self.who, self.code, self.seen = None, "", ""
 
     def run(self) -> None:
         try:
             self.who = self._run()
         except sa.LoginError as exc:
-            self.code = exc.code
+            self.code, self.seen = exc.code, exc.seen
         except Exception:  # noqa: BLE001  not reachable, or not our server
             self.code = "unreachable"
 
 
 class LoginDialog(QDialog):
-    def __init__(self, parent=None, code: str = "") -> None:
+    def __init__(self, parent=None, code: str = "", seen: str = "") -> None:
         super().__init__(parent)
         self.who = None
+        self._asked = ("", 0, "")        # address and fingerprint the box is about
         self._call = None
         self.setWindowTitle("War Of Realms %s - Giriş" % VERSION)
         self.setMinimumWidth(430)
@@ -92,7 +97,7 @@ class LoginDialog(QDialog):
         self.new_player = QCheckBox("İlk kez giriyorum, davet kodum var")
         self.remember = QCheckBox("Beni hatırla")
         self.remember.setChecked(True)
-        self.trust = QCheckBox("Sunucunun yeni kimliğini kabul ediyorum")
+        self.trust = QCheckBox("Kod aynı, bu sunucuya güveniyorum")
         self.error = QLabel("")
         self.error.setObjectName("error")
         self.error.setWordWrap(True)
@@ -126,7 +131,7 @@ class LoginDialog(QDialog):
         self.go.clicked.connect(self._start)
         cancel.clicked.connect(self.reject)
         self._show_fields(False)
-        self._show_error(code)
+        self._ask_trust(code, host, port, seen)
         (self.password if self.name.text() else self.name).setFocus()
 
     def _show_fields(self, new: bool) -> None:
@@ -140,9 +145,13 @@ class LoginDialog(QDialog):
         self.error.setText(text or (TEXT.get(code, UNREACHABLE) if code else ""))
         self.error.setVisible(bool(self.error.text()))
         self.trust.setChecked(False)
-        self.trust.setVisible(code == "changed")
+        self.trust.setVisible(code in ("changed", "unknown"))
         self.update_page.setVisible(code == "old_client")
         self.adjustSize()
+
+    def _ask_trust(self, code: str, host: str, port: int, seen: str) -> None:
+        self._asked = (host, port, seen)
+        self._show_error(code, TEXT[code] % sa.wor_tls.server_code(seen) if seen else "")
 
     def _start(self) -> None:
         new = self.new_player.isChecked()
@@ -155,10 +164,11 @@ class LoginDialog(QDialog):
             return self._show_error("empty", "İki şifre aynı değil.")
         if new and not self.invite.text().strip():
             return self._show_error("empty", "Davet kodunu yaz.")
-        if self.trust.isChecked():
-            sa.forget_server(host, port)
+        if self.trust.isChecked() and self._asked[:2] == (host, port) and self._asked[2]:
+            sa.trust_server(*self._asked)
         invite, remember = self.invite.text().strip() if new else "", self.remember.isChecked()
         self._show_error("")
+        self._asked = (host, port, "")
         self.go.setEnabled(False)
         self._call = _Call(lambda: sa.login(host, port, name, password, invite, remember), self)
         self._call.finished.connect(self._done)
@@ -172,7 +182,7 @@ class LoginDialog(QDialog):
             self.again.clear()
             self.accept()
         else:
-            self._show_error(self._call.code)
+            self._ask_trust(self._call.code, *self._asked[:2], self._call.seen)
 
     def reject(self) -> None:
         if self._call is None or not self._call.isRunning():
@@ -181,16 +191,16 @@ class LoginDialog(QDialog):
 
 def ensure_login(parent=None) -> dict | None:
     """{"slot", "name", ...} of the logged-in player, None when he gave up."""
-    code = ""
+    code = seen = ""
     try:
         return sa.check_session()
     except sa.LoginError as exc:
-        code = exc.code if sa.session_token() else ""
+        code, seen = (exc.code if sa.session_token() else ""), exc.seen
         if code in ("session", "banned"):
             sa.forget_session()
     except Exception:  # noqa: BLE001
         code = "unreachable"
-    dialog = LoginDialog(parent, code)
+    dialog = LoginDialog(parent, code, seen)
     (dialog.exec_ if hasattr(dialog, "exec_") else dialog.exec)()
     return dialog.who
 

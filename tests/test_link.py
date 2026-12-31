@@ -1,5 +1,7 @@
 """The persistent link: connecting, events, who simulates the world."""
 import threading
+import time
+
 import pytest
 from conftest import HOST, free_port
 from fake_player import wait_for
@@ -108,6 +110,27 @@ def test_with_a_world_host_installed_no_player_ever_owns_the_world(server):
     wait_for(lambda: server.hub.npc_owner == -1, what="a world without owner")
     server.join(HOST).wait_owner(HOST)
     assert {ln.split("|")[2] for ln in a.got("OWN")} == {str(HOST)}
+
+
+def test_players_cannot_push_the_clock_while_the_world_host_starts(server):
+    server.hub.players_simulate = False
+    server.hub.world_hours = 100
+    a = server.join(0, hours=2_000_000)
+    a.wait_line("CLK", lambda s: s == "CLK|100")
+    time.sleep(0.5)
+    host = server.join(HOST, hours=101)
+    a.wait_line("CLK", lambda s: s == "CLK|101")
+    assert set(a.got("CLK")) == {"CLK|100", "CLK|101"} and host
+
+
+def test_a_table_must_look_like_one(server):
+    host = server.join(HOST)
+    epoch = host.wait_owner(HOST)
+    host.table("NP", epoch, "300,1,1,0")
+    for bad in ("300,1,1,0<script>", "300,1,1,\u0663", "300,1,1,0\x07"):
+        host.table("NP", epoch, bad)
+    host.wait_line("ACK", lambda s, e=host.event("X"): s == "ACK|" + e)
+    assert server.hub.npc_tables["NP"]["table"] == "300,1,1,0"
 
 
 def test_world_host_alone_drives_the_clock(server):

@@ -1,9 +1,12 @@
 """What the server lets through: requests, passwords, impossible gains."""
 import json
+import socket
+import threading
+import time
 import urllib.error
 
 import pytest
-from conftest import DEV, HOST, load_module
+from conftest import DEV, HOST, free_port, load_module
 from fake_player import wait_for
 
 import audit
@@ -48,9 +51,149 @@ def test_a_player_cannot_use_the_owners_requests(server):
 def test_towns_are_asked_for_over_the_link(server, monkeypatch):
     asked = []
     monkeypatch.setattr(controller, "ask_location_manager", lambda msg: asked.append(msg) or {"ok": True})
+    controller.DOORS.centers.update({22: (5.0, 5.0), 27: (90.0, 90.0)})
+    a = server.join(0, x=5000, y=6000)
+    a.wait_line("ME")
+    wait_for(lambda: controller.place_of(0), what="the player's place")
+    assert a.ask("/warband/location/ensure/town_1_tavern") == (200, '{"ok": true}')
+    assert asked == [{"cmd": "ensure", "mp_scene": "town_1_tavern", "who": 0, "keep": []}]
+    assert a.ask("/warband/location/ensure/town_6_castle") == (200, '{"ok": true}')      # always open
+    assert asked[1]["keep"] == ["town_1_tavern"]
+    del asked[:]
+    for scene in ("town_6_tavern", "town_23_tavern", "castle_0_exterior", "zendar_arena", "x"):
+        assert json.loads(a.ask("/warband/location/ensure/" + scene)[1])["ok"] is False, scene
+    assert asked == []
+
+
+def test_one_town_request_at_a_time(server, monkeypatch):
+    go = threading.Event()
+    monkeypatch.setattr(controller, "ask_location_manager", lambda msg: go.wait(5) and {"ok": True})
+    first = []
+    t = threading.Thread(target=lambda: first.append(controller.location_request(0, ["ensure", "town_6_castle"])))
+    t.start()
+    wait_for(lambda: controller.DOORS._asking, what="the first request")
+    assert "one after the other" in controller.location_request(0, ["ensure", "town_6_castle"])
+    go.set()
+    t.join(5)
+    assert json.loads(first[0])["ok"] and json.loads(controller.location_request(0, ["ensure", "town_6_castle"]))["ok"]
+
+
+def test_unused_towns_are_closed_but_never_blindly(server, monkeypatch):
+    asked = []
+    monkeypatch.setattr(controller, "ask_location_manager", lambda msg: asked.append(msg) or {"ok": True})
     a = server.join(0)
-    assert a.ask("/warband/location/ensure/town_6_castle") == (200, '{"ok": true}')
-    assert asked == [{"cmd": "ensure", "mp_scene": "town_6_castle"}]
+    wait_for(lambda: controller.place_of(0) and server.hub.link_up(0), what="the player")
+    assert controller.tidy_towns() and asked.pop() == {"cmd": "tidy", "keep": []}
+    controller.DOORS.inside[0] = "town_1_tavern"
+    a.live = False                                    # in there his game reports nothing
+    server.world.players["a" if "a" in server.world.players else controller.slot_name(0)]["updated"] = 0.0
+    assert controller.tidy_towns() and asked.pop() == {"cmd": "tidy", "keep": ["town_1_tavern"]}
+    controller.DOORS.inside.clear()                   # the server was started again meanwhile
+    assert not controller.tidy_towns() and asked == []
+
+
+def test_a_request_must_come_the_way_the_game_makes_it(server):
+    a = server.join(0)
+    for path, method in (("/warband/duel/0/1000001/1000001/0", "POST"), ("/warband/stacks/0", "GET"),
+                         ("/warband/poll/0/1000001/1000001/5", "DELETE"), ("/warband", "GET"), ("/", "GET")):
+        assert a.ask(path, method=method) == (403, ""), path
+    assert a.ask("/warband/stacks/0", b"stack=11,5", "POST") == (200, "ok")
+
+
+@pytest.fixture
+def manager(tmp_path, monkeypatch):
+    """The real location manager and its port, with servers that only pretend."""
+    monkeypatch.syspath_prepend(str(DEV / "CampaignMP_Phase11"))
+    from location_manager import ipc, manager as lm
+
+    class Backend:
+        def __init__(self):
+            self.up, self.pid = {}, 100
+
+        def start(self, *, mp_scene, port):
+            self.pid += 1
+            self.up[self.pid] = port
+            return self.pid
+
+        def stop(self, pid):
+            self.up.pop(pid, None)
+
+        def is_alive(self, pid):
+            return pid in self.up
+
+        def port_ready(self, port):
+            return port in self.up.values()
+
+    monkeypatch.setattr(lm, "write_active_location", lambda *a: None)
+    monkeypatch.setattr(ipc, "KEY_FILE", tmp_path / "location_manager.key")
+    mgr = lm.LocationManager(backend=Backend())
+    mgr.set_logger(lambda line: None)
+    srv = ipc.ManagerIpcServer(mgr, port=free_port())
+    srv.start()
+    mgr.client = ipc.ManagerIpcClient(port=srv.port, timeout=5)
+    yield mgr
+    srv.stop()
+
+
+def test_a_player_cannot_fill_the_pc_with_town_servers(manager):
+    manager.config.update(max_running=5, max_starts_per_player=8)
+    now = time.time() - 120
+    manager.prewarm()
+    opened, why = [], ""
+    for n in range(1, 23):
+        try:
+            opened.append(manager.ensure_ready("town_%d_tavern" % n, who=3, keep=["town_1_tavern"]).mp_scene)
+        except RuntimeError as exc:
+            why = str(exc)
+        for st in manager._running():                  # as if that was a while ago
+            st.used_at = st.started_at = min(st.started_at, now)
+        assert len(manager._running()) <= 5
+    assert len(opened) == 8 and "try again" in why
+    open_now = {st.mp_scene for st in manager._running()}
+    assert {"town_6_castle", "town_1_tavern", "town_8_tavern"} <= open_now      # always open, in use, the newest
+    assert manager.ensure_ready("town_1_tavern", who=3).port                    # one that runs is no new one
+    assert manager.ensure_ready("town_9_tavern", who=4).port                    # another player is not held back
+
+
+def test_unused_town_servers_are_closed(manager):
+    manager.prewarm()
+    a, b = (manager.ensure_ready("town_%d_tavern" % n, who=0) for n in (1, 2))
+    assert manager.tidy() == []
+    for st in manager._running():
+        st.used_at = st.started_at = time.time() - 601
+    assert manager.tidy(["town_2_tavern"]) == ["town_1_tavern:1"]
+    assert a.status == "STOPPED" and b.status == "READY" and len(manager._running()) == 2
+
+
+def test_the_location_managers_port_needs_its_key(manager, tmp_path, monkeypatch):
+    client = manager.client
+    assert client.request({"cmd": "ping"})["ok"]
+    # the controller finds the same key by itself
+    from location_manager import ipc
+    assert ipc.P7 / "secrets" == controller.PHASE7_ROOT / "secrets"
+    monkeypatch.setattr(controller, "SECRETS_DIR", tmp_path)
+    monkeypatch.setattr(controller, "LOCATION_MANAGER", ("127.0.0.1", client.port))
+    assert controller.ask_location_manager({"cmd": "ping"}) == {"ok": True, "pong": True}
+    assert client.ensure("town_3_tavern")["location"]["port"]
+
+    def send(text: str) -> bytes:
+        with socket.create_connection(("127.0.0.1", client.port), timeout=5) as s:
+            s.sendall(text.encode())
+            got = b""
+            try:
+                while chunk := s.recv(4096):
+                    got += chunk
+            except ConnectionError:
+                pass
+            return got
+
+    stop = '{"cmd":"stop_all"}\n'
+    for text in (stop, '{"cmd":"stop_all","key":"guess"}\n', '{"cmd":"stop_all","key":["x"]}\n', "[]\n", "[" * 3000 + "\n" + stop,
+                 "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 20\r\n\r\n" + stop):
+        got = send(text)
+        assert got.count(b"\n") <= 1 and b"keys" not in got, text[:40]
+    assert manager.get_by_scene("town_3_tavern").status == "READY"
+    assert client.request({"cmd": "stop_all"})["keys"] == ["town_3_tavern:1"]
 
 
 def test_only_who_fights_gets_the_battles_password(server):
@@ -58,7 +201,7 @@ def test_only_who_fights_gets_the_battles_password(server):
     host.wait_owner(HOST)
     a.event("PSAVE", "0|0|100|" + STACKS)
     wait_for(lambda: server.hub.player_state.get(0), what="the player's state")
-    seen = set()
+    seen, seen_names = set(), set()
     for party in ("300", "301"):
         assert controller.start_pve_battle(0, "L", party, "21:9") == ""
         mine = json.loads(a.ask("/warband/battle/status")[1])
@@ -66,9 +209,11 @@ def test_only_who_fights_gets_the_battles_password(server):
         assert len(mine["password"]) >= 12
         assert "password" not in other and mine["password"] not in json.dumps(other)
         seen.add(mine["password"])
+        seen_names.add(mine["name"])
+        assert mine["name"].startswith("PlayerAx") and mine["name"] not in json.dumps(other)
         with server.world._lock:
             server.world.fights.clear()
-    assert len(seen) == 2                              # a new one for every battle
+    assert len(seen) == len(seen_names) == 2           # new ones for every battle
 
 
 def test_both_sides_of_a_duel_get_its_password(server):
@@ -83,6 +228,14 @@ def test_both_sides_of_a_duel_get_its_password(server):
     got = [json.loads(p.ask("/warband/battle/status")[1])["password"] for p in (a, b)]
     saved = controller.battle.load(controller.battle_cache_dir())["password"]
     assert got == [saved, saved] and len(saved) >= 12
+    # Each is told his own name only: with it the other could take his place.
+    fight = controller.battle.load(controller.battle_cache_dir())
+    names = [controller.battle.name(fight, s) for s in (0, 1)]
+    (controller.battle_cache_dir() / "campaign_state.txt").write_text(
+        "terrain=3\nhuman=0,0,%s\nhuman=1,1,%s\narmy=0,0,11,5\n" % tuple(names))
+    for p, mine, other in ((a, *names), (b, *reversed(names))):
+        text = p.ask("/warband/battle/status")[1]
+        assert json.loads(text)["name"] == mine and mine in json.loads(text)["campaign_state"] and other not in text
 
 
 def test_a_flood_ends_the_connection(server):
@@ -115,6 +268,35 @@ def test_impossible_steps(new, why):
     assert verdict == audit.REJECT and why in reason
     assert audit.Audit("log", prices).check(0, state(), new)[0] == audit.FLAG
     assert audit.Audit("block", prices).check(0, new, state())[0] == audit.OK     # losing it is fine
+
+
+def test_more_in_a_bag_than_fits():
+    a = audit.Audit("block", {7: 100}, {7: 50})
+    assert a.check(0, state(), state(items="0:7:0:50"))[0] == audit.OK
+    verdict, why = a.check(0, state(items="0:7:0:50"), state(items="0:7:0:900000"))
+    assert verdict == audit.REJECT and "worth of items" in why and "fits" in why
+    assert a.check(0, state(items="0:7:0:50"), state(items="0:7:0:300"))[0] == audit.REJECT     # cheap, but endless food
+    assert a.check(0, state(items="0:7:0:10"), state(items="0:7:0:60"))[0] == audit.OK          # a large bag
+    assert a.check(0, state(), state(items="0:8:0:900"))[0] == audit.OK                         # holds nothing we know of
+
+
+def test_experience_is_looked_at_too():
+    def xp(hero, troops):
+        return state(chars="0:%d:0:0:0:5,5:1,1:60,60" % hero) + "|11:%d" % troops
+
+    a = audit.Audit()
+    assert a.check(0, xp(100, 50), xp(9000, 5000))[0] == audit.OK
+    for new, what in ((xp(3_000_000, 50), "experience"), (xp(100, 9_000_000), "experience of the soldiers")):
+        verdict, why = audit.Audit().check(0, xp(100, 50), new)
+        assert verdict == audit.REJECT and what in why
+    assert audit.Audit().check(0, xp(100, 50), xp(150_000, 50))[0] == audit.FLAG
+
+
+def test_the_modules_item_file_is_read(tmp_path):
+    f = tmp_path / "item_kinds1.txt"
+    f.write_text("itemsfile version 3\n2\n itm_a A A 1 mesh_a 0  65536 0 72 0 3.000000 160 0 0 0 0 0 0 0 95 29 1 0 0 0\n"
+                 " itm_b B B 2 m1 0 m2 0  65536 0 900 0 3.000000 160 0 0 0 0 0 0 0 95 0 1 0 0 0\n")
+    assert audit.load_items(f) == ({0: 72, 1: 900}, {0: 29}) and audit.load_items(tmp_path / "none") == ({}, {})
 
 
 def test_steady_growth_is_written_down_not_refused():
@@ -165,9 +347,10 @@ def test_no_program_still_uses_the_open_ports():
         assert "27100" not in text and "8765" not in text and "ManagerIpcClient" not in text, name
 
 
-def test_the_games_address_has_no_port():
+def test_the_games_address_has_no_port(tmp_path, monkeypatch):
     """Warband ignores every address with a port in it."""
     import server_access as sa
 
+    monkeypatch.setattr(sa, "DOOR_KEY", tmp_path / "local_door.key")
     urls = [sa.local_url(slot) for slot in (0, 1, HOST)]
     assert len(set(urls)) == 3 and all(u.startswith("http://127.0.0.") and u.count(":") == 1 for u in urls)

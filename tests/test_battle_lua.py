@@ -212,6 +212,18 @@ def test_duel(tmp_path, monkeypatch):
     assert f.result["winner"] == "A" and f.result["armies"][0][11] == [0, 2, 0]
 
 
+def test_a_guessed_name_gets_no_place(tmp_path, monkeypatch):
+    names = {"0": "PlayerAx0123456789ab", "1": "PlayerBx0123456789ab"}
+    f = Field(tmp_path, monkeypatch, ([0], [1]), armies={"0": [[11, 2]], "1": [[12, 2]]}, names=names)
+    f.join(1, "PlayerA")                           # player 1, or somebody else, tries to be player 0
+    f.tick(3)
+    assert "player 1 is PlayerA slot=nil" in f.log() and f.w.players[1] is None       # sent away
+    f.join(2, names["0"])
+    f.join(3, names["1"])
+    f.tick(1)
+    assert (f.w.players[2].team, f.w.players[3].team) == (0, 1)
+
+
 def test_an_ally_comes_into_a_running_battle(tmp_path, monkeypatch):
     f = Field(tmp_path, monkeypatch, ([0], []), [(21, 6)], {"0": [[11, 4]]})
     f.join(1, "PlayerA")

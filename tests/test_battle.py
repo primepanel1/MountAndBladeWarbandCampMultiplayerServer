@@ -7,6 +7,7 @@ from fake_player import wait_for
 
 import battle
 import controller
+import link_server
 from protocol import (CMD_APPLY_REMOTE, CMD_FIGHT_INVITE, CMD_FIGHT_READY, CMD_NONE,
                       DUEL_ACCEPT, DUEL_CHALLENGE, DUEL_DECLINE)
 
@@ -101,7 +102,55 @@ def ready_for_pve(server):
     a = server.join(0)
     a.event("PSAVE", "0|0|100|%s" % STACKS)
     wait_for(lambda: server.hub.player_state.get(0), what="the player's state")
+    meet(server, host)
     return host, a
+
+
+def meet(server, host, lord=(2000, 1000), party=(-3000, 4000)):
+    """Lord 300 and party 10259 stand here, the players at 0, 0."""
+    epoch = server.hub.npc_epoch
+    host.table("NP", epoch, "300,%d,%d,0,21:9;301,90000,90000,0,21:9" % lord)
+    host.table("NQ", epoch, "10259,17,2,1,%d,%d,0,0;broken;5,x,y" % party)
+    wait_for(lambda: all(server.hub.npc_tables[t]["table"] for t in ("NP", "NQ")), what="the tables")
+
+
+def test_nobody_attacks_what_he_has_not_met(server, monkeypatch):
+    host, a = ready_for_pve(server)
+    seen = []
+
+    def attack(what):
+        a.event("PVE", what)
+        n = len(seen) + 1
+        seen.append(wait_for(lambda: [e[2] for e in a.events if e[1] == "PVR"][n - 1:], what="the answer")[0])
+        return seen[-1].rsplit("|", 1)[1]
+
+    assert attack("1|L|301") == "they are too far away"
+    assert attack("1|L|999") == attack("2|Q|77") == "they are gone"
+    assert not [e for e in host.events if e[1] == "PVQ"]
+    # He met lord 300 a moment ago; the talk took a while and the lord rode on.
+    wait_for(lambda: (0, "L", 300) in met(server), what="the server to see them meet")
+    meet(server, host, lord=(60000, 60000))
+    wait_for(lambda: "300,60000" in server.hub.npc_tables["NP"]["table"], what="the lord to be gone")
+    a.event("PVE", "1|L|300")
+    req = host.wait_event("PVQ").split("|")[0]
+    assert attack("1|Q|10259") == "your last attack is still being decided"
+    host.event("PVR", req + "|0|X|||0|0|0|the party is gone")
+    wait_for(lambda: not server.hub.pve_pending, what="the answer")
+    seen.append("")
+    assert attack("1|L|300") == "they are too far away"           # one meeting, one attack
+
+
+def met(server):
+    rule = server.hub.pve_rules["L"]
+    return next(c.cell_contents for c in rule.__closure__ if hasattr(c.cell_contents, "_met"))._met
+
+
+def test_an_attack_the_world_host_never_answers_is_forgotten(server, monkeypatch):
+    monkeypatch.setattr(link_server, "PVE_FORGET_SEC", 0.3)
+    host, a = ready_for_pve(server)
+    a.event("PVE", "1|L|300")
+    host.wait_event("PVQ")
+    wait_for(lambda: not server.hub.pve_pending and not controller.in_battle(0), what="the player to be free")
 
 
 def test_send_troops_uses_the_servers_copy_of_the_army(server):
@@ -239,3 +288,20 @@ def test_split_hands_out_every_soldier_once(weights):
     for who, w in weights.items():
         if total:
             assert abs(battle.count(parts[who]) - 24 * w / total) <= 1
+
+
+def test_only_one_server_opens_for_a_battle(tmp_path, monkeypatch):
+    """The daemon closes its server as soon as it reads "starting". That must
+    not look as if there were no daemon."""
+    jb = load_module("lit_join_battle_race", LIT / "join_battle.py")
+    monkeypatch.setattr(jb, "BATTLE_CACHE", tmp_path)
+    monkeypatch.setattr(jb.battle_server, "BASE_CACHE", tmp_path)
+    monkeypatch.setattr(jb.battle_server, "CAMPAIGN_STATE", tmp_path / "campaign_state.txt")
+    monkeypatch.setattr(jb.time, "sleep", lambda s: None)
+    fight = battle.new(battle.ACCEPTED, 0, [0], [1])
+    fight["armies"] = {"0": [(11, 5)], "1": [(12, 5)]}
+    monkeypatch.setattr(jb.battle, "load", lambda cache: fight)
+    monkeypatch.setattr(jb, "daemon_battle_up", lambda: jb.read_battle_state() != "starting")
+    monkeypatch.setattr(jb, "wait_daemon_round", lambda: 0)
+    monkeypatch.setattr(jb.subprocess, "call", lambda *a, **k: pytest.fail("a second battle server"))
+    assert jb.main() == 0 and jb.read_battle_state() == "starting"

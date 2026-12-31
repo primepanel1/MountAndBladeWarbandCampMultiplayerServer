@@ -18,12 +18,16 @@ MAX_BYTES = 64 * 1024
 MAX_INT = 2 ** 31 - 1
 
 # One save (about ten seconds) may never add more than this ...
-STEP = {"gold": 100_000, "soldiers": 300, "items": 400_000, "attributes": 10, "skills": 15, "proficiencies": 400}
+STEP = {"gold": 100_000, "soldiers": 300, "items": 400_000, "attributes": 10, "skills": 15, "proficiencies": 400,
+        "experience": 500_000, "soldier_xp": 2_000_000, "stuffed": 0}
 # ... and more than this within WINDOW_SEC is worth a look.
-WINDOW = {"gold": 25_000, "soldiers": 120, "items": 100_000, "attributes": 5, "skills": 10, "proficiencies": 200}
+WINDOW = {"gold": 25_000, "soldiers": 120, "items": 100_000, "attributes": 5, "skills": 10, "proficiencies": 200,
+          "experience": 100_000, "soldier_xp": 400_000}
 WINDOW_SEC = 600.0
 UNIT = {"gold": "gold", "soldiers": "soldiers", "items": "worth of items", "attributes": "attribute points",
-        "skills": "skill points", "proficiencies": "weapon skill points"}
+        "skills": "skill points", "proficiencies": "weapon skill points", "experience": "experience",
+        "soldier_xp": "experience of the soldiers", "stuffed": "item(s) holding more than fits in them"}
+FULL = 4                      # a large bag holds more than a plain one, but not this many times
 LOSS_WAIT_SEC = 60.0          # the game has this long to take the dead off
 
 _NUM = r"-?\d{1,10}"
@@ -48,24 +52,29 @@ FIELDS = [re.compile(p, re.ASCII) for p in (
 )]
 
 
-def load_prices(item_kinds: Path) -> Dict[int, int]:
-    """Base price per item number, from the module's item_kinds1.txt."""
+def load_items(item_kinds: Path) -> Tuple[Dict[int, int], Dict[int, int]]:
+    """Base price per item number, and how much of it one holds (arrows,
+    meals), from the module's item_kinds1.txt."""
     prices: Dict[int, int] = {}
+    amounts: Dict[int, int] = {}
     try:
         lines = item_kinds.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return prices
+        return prices, amounts
     n = 0
     for line in lines[2:]:
         t = line.split()
         if len(t) < 8 or not t[0].startswith("itm_"):
             continue
         try:
-            prices[n] = int(t[4 + 2 * int(t[3]) + 2])
+            first = 4 + 2 * int(t[3])
+            prices[n] = int(t[first + 2])
+            if int(t[first + 14]) > 0:
+                amounts[n] = int(t[first + 14])
         except (ValueError, IndexError):
             pass
         n += 1
-    return prices
+    return prices, amounts
 
 
 def problem(text: str) -> str:
@@ -88,6 +97,12 @@ def soldiers(text: str) -> int:
     return sum(int(s.split(":")[1]) for s in parts[3].split("/") if ":" in s) if len(parts) > 3 else 0
 
 
+def _experience(parts: List[str]) -> Dict[str, int]:
+    """troop -> experience of the player and his companions"""
+    return {f[0]: int(f[1]) for f in (ch.split(":") for ch in (parts[8].split("~") if len(parts) > 8 else []))
+            if len(f) > 1}
+
+
 def _characters(parts: List[str]) -> Dict[str, Tuple[int, int, int]]:
     out = {}
     for ch in (parts[8].split("~") if len(parts) > 8 and len(parts[8]) > 1 else []):
@@ -100,9 +115,10 @@ def _characters(parts: List[str]) -> Dict[str, Tuple[int, int, int]]:
 class Audit:
     """mode "block" refuses the impossible, "log" only writes it down."""
 
-    def __init__(self, mode: str = "block", prices: Optional[Dict[int, int]] = None) -> None:
+    def __init__(self, mode: str = "block", prices: Optional[Dict[int, int]] = None,
+                 amounts: Optional[Dict[int, int]] = None) -> None:
         self.mode = mode if mode in ("block", "log") else "block"
-        self.prices = prices or {}
+        self.prices, self.amounts = prices or {}, amounts or {}
         self._growth: Dict[int, List[Tuple[float, Dict[str, int]]]] = {}
         self._told: Dict[Tuple[int, str], float] = {}
         self._losses: Dict[int, Tuple[float, int, int]] = {}
@@ -110,12 +126,18 @@ class Audit:
 
     def _owned(self, text: str) -> Dict[str, int]:
         parts = text.split("|")
-        items = 0
+        items = stuffed = 0
         for it in (parts[4].split("/") if len(parts) > 4 else []):
             f = it.split(":")
             if len(f) == 4:
-                items += self.prices.get(int(f[1]), 0)
-        return {"gold": int(parts[2]), "soldiers": soldiers(text), "items": items}
+                kind, amount = int(f[1]), int(f[3])
+                holds = self.amounts.get(kind, 0)
+                # What is in it beyond a full one counts as more of them.
+                items += int(self.prices.get(kind, 0) * (max(1.0, amount / holds) if holds else 1))
+                stuffed += bool(holds and amount > holds * FULL)
+        xp = parts[9].split("/") if len(parts) > 9 else []
+        return {"gold": int(parts[2]), "soldiers": soldiers(text), "items": items, "stuffed": stuffed,
+                "soldier_xp": sum(int(s.split(":")[1]) for s in xp if ":" in s)}
 
     def _grown(self, old: str, new: str) -> Dict[str, int]:
         now, before = self._owned(new), self._owned(old) if old else {}
@@ -123,6 +145,8 @@ class Audit:
         # Buying turns gold into items and selling items into gold.
         if out["items"] > 0 > out["gold"]:
             out["items"] = max(0, out["items"] + out["gold"])
+        a, b = _experience(old.split("|")) if old else {}, _experience(new.split("|"))
+        out["experience"] = max([b[t] - a[t] for t in b if t in a] or [0])
         a, b = _characters(old.split("|")) if old else {}, _characters(new.split("|"))
         for i, k in enumerate(("attributes", "skills", "proficiencies")):
             out[k] = max([b[t][i] - a[t][i] for t in b if t in a] or [0])

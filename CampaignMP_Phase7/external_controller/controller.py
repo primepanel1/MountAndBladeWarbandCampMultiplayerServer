@@ -38,6 +38,7 @@ import arena
 import audit
 import battle
 import kingdom
+import reach
 import siege
 import social
 import towns
@@ -67,6 +68,7 @@ from protocol import (
 
 WARBAND_ROOT = HERE.parent.parent
 PHASE7_ROOT = HERE.parent
+HOST_MODULE = PHASE7_ROOT / "runtime" / "Modules" / "LitdumSrcW"      # the world host's
 MODULE_DIRS = (
     PHASE7_ROOT / "runtime" / "Modules" / "RemotePlayerPhase7A",
     PHASE7_ROOT / "runtime" / "Modules" / "RemotePlayerPhase7B",
@@ -76,6 +78,8 @@ SECRETS_DIR = PHASE7_ROOT / "secrets"   # certificate, admin and world host keys
 ADMIN_KEY = ""                          # set in run_server
 OPEN_LOCAL = False
 LOCATION_MANAGER = ("127.0.0.1", 8765)
+LOCATION_CONFIG = WARBAND_ROOT / "CampaignMP_Phase11" / "location_manager_config.json"
+TIDY_SEC = 60.0                         # how often unused town servers are looked for
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -506,6 +510,7 @@ class WorldState:
 WORLD = WorldState()
 LINK = None  # LinkHub, set in run_server
 ARENA = None      # arena.Arena
+DOORS = None      # reach.Doors
 TRADES = ALLIES = SIEGES = KINGDOMS = None  # trade.Trades, social.Alliances and siege.Sieges, set with it
 
 
@@ -626,6 +631,12 @@ def battle_status_json(slot: int | None = None) -> str:
         "last_result_at": at,
         "campaign_state": campaign_state,
     }
+    if slot is not None:
+        # The name he joins with is his ticket. The others' are not for him.
+        payload["name"] = battle.name(who, slot)
+        payload["campaign_state"] = re.sub(
+            r"(?m)^(human=(\d+),\d+),.*$",
+            lambda m: "%s,%s" % (m[1], payload["name"] if int(m[2]) == slot else "Player"), campaign_state)
     if who.get("password"):
         payload["password"] = who["password"]
     if slot is None:
@@ -685,6 +696,8 @@ def game_request(slot: int, segs: list, body: bytes = b"") -> str | None:
 
 
 def ask_location_manager(msg: dict) -> dict:
+    key = (SECRETS_DIR / "location_manager.key").read_text(encoding="ascii")
+    msg = dict(msg, key=key)
     with socket.create_connection(LOCATION_MANAGER, timeout=90.0) as sock:
         sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
         buf = b""
@@ -696,26 +709,80 @@ def ask_location_manager(msg: dict) -> dict:
     return json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
 
 
-def location_request(what: list) -> str | None:
-    """Towns: a player may ask for one to be open and which are, nothing else."""
-    if what == ["ping"] or what == ["snapshot"]:
-        msg = {"cmd": what[0]}
-    elif len(what) == 2 and what[0] == "ensure" and re.fullmatch(r"\w{1,64}", what[1], re.ASCII):
-        msg = {"cmd": "ensure", "mp_scene": what[1]}
-    else:
-        return None
+def always_open() -> list:
+    """The town servers the location manager opens at its start."""
     try:
-        return json.dumps(ask_location_manager(msg))
+        return list(json.loads(LOCATION_CONFIG.read_text(encoding="utf-8")).get("prewarm_mp_scenes") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+
+
+def location_request(slot: int, what: list) -> str | None:
+    """Towns: a player may ask for the one he stands in front of to be open
+    and which are, nothing else."""
+    if what == ["ping"] or what == ["snapshot"]:
+        try:
+            return json.dumps(ask_location_manager({"cmd": what[0]}))
+        except (OSError, ValueError) as exc:
+            return json.dumps({"ok": False, "error": "location manager: %s" % exc})
+    if len(what) != 2 or what[0] != "ensure" or not re.fullmatch(r"\w{1,64}", what[1], re.ASCII):
+        return None
+    scene = what[1]
+    why = DOORS.why_not(slot, scene) if DOORS else "not ready"
+    if not why and not DOORS.begin(slot):
+        why = "one after the other"
+    if why:
+        log_err("TOWN %s refused for %s: %s" % (scene, slot_name(slot), why))
+        return json.dumps({"ok": False, "error": why})
+    opened = ""
+    try:
+        got = ask_location_manager({"cmd": "ensure", "mp_scene": scene, "who": slot, "keep": towns_in_use()})
+        opened = scene if got.get("ok") else ""
+        return json.dumps(got)
     except (OSError, ValueError) as exc:
         return json.dumps({"ok": False, "error": "location manager: %s" % exc})
+    finally:
+        DOORS.end(slot, opened)
+
+
+def towns_in_use() -> list:
+    return DOORS.in_use(lambda s: LINK is not None and LINK.link_up(s)) if DOORS else []
+
+
+def tidy_towns() -> bool:
+    """Close the town servers nobody has been in for a while. Not while there
+    is a player of whom only his game knows where he is (this server was
+    started again while he was in a town)."""
+    if LINK is None or DOORS is None:
+        return False
+    with WORLD._lock:
+        quiet = [s for s in PLAYER_SLOTS if s not in DOORS.inside and WORLD._presence_locked(slot_name(s)) != PRESENCE_LIVE]
+    if any(LINK.link_up(s) for s in quiet):
+        return False
+    ask_location_manager({"cmd": "tidy", "keep": towns_in_use()})
+    return True
+
+
+def tidy_loop(stop_event: threading.Event) -> None:
+    while not stop_event.wait(TIDY_SEC):
+        try:
+            tidy_towns()
+        except (OSError, ValueError):
+            pass                         # no location manager yet
+
+
+# What a player's game may ask, and how. The engine itself can only GET.
+METHODS = {"poll": "GET", "duel": "GET", "lord": "GET", "battle": "GET", "location": "GET", "stacks": "POST"}
 
 
 def api_request(slot: int, method: str, path: str, body: bytes) -> tuple:
     """A request of a logged-in player's game, over the link. The player number
     in the path is ignored: it is always the one he logged in as."""
     segs = [p for p in path.split("?", 1)[0].split("/") if p]
-    if segs[:2] == ["warband", "location"]:
-        text = location_request(segs[2:])
+    if len(segs) < 2 or segs[0] != "warband" or METHODS.get(segs[1]) != method:
+        return 403, ""
+    if segs[1] == "location":
+        text = location_request(slot, segs[2:])
     else:
         text = game_request(slot, segs, body)
     return (200, text) if text is not None else (403, "")
@@ -1192,6 +1259,7 @@ def on_join(slot: int, kind: str, data: str) -> None:
                 fight["sides"][0].append(slot)
                 fight["armies"][str(slot)] = army
                 fight.setdefault("late", []).append(slot)
+                battle.give_name(fight, slot)
                 fight.setdefault("totals", {})[str(slot)] = audit.soldiers(LINK.player_state.get(slot, ""))
                 battle.save_helper(cache, fight, slot, army)
     if why:
@@ -1235,8 +1303,10 @@ def faction_name(faction: int) -> str:
 
 
 def attach_link(hub) -> None:
-    global LINK, TRADES, ALLIES, SIEGES, KINGDOMS, ARENA
+    global LINK, TRADES, ALLIES, SIEGES, KINGDOMS, ARENA, DOORS
     LINK = hub
+    reach.Encounters(hub, place_of)
+    DOORS = reach.Doors(place_of, reach.load_centers(HOST_MODULE / "parties.txt"), always_open())
     TRADES = trade.Trades(hub, lambda s: WORLD.name_of(s), why_no_trade)
     ALLIES = social.Alliances(hub, lambda s: WORLD.name_of(s))
     social.Chat(hub, lambda s: WORLD.name_of(s))
@@ -1255,6 +1325,8 @@ def attach_link(hub) -> None:
 
 def begin_battle(fight: dict) -> None:
     fight["password"] = secrets.token_hex(8)     # only who fights is told
+    for s in battle.players(fight):
+        battle.give_name(fight, s)
     if LINK is not None:
         fight["totals"] = {str(s): audit.soldiers(LINK.player_state.get(s, "")) for s in battle.players(fight)}
     battle.save(battle_cache_dir(fight["server"]), fight)
@@ -1401,14 +1473,20 @@ def run_server(args) -> int:
     from store import Store
 
     link_port = args.http_port + LINK_PORT_OFFSET
-    host_module = PHASE7_ROOT / "runtime" / "Modules" / "LitdumSrcW"
     try:
         db = Store()
         tls = wor_tls.server_context(SECRETS_DIR)
-        offer_invites(db, wor_tls.short_fingerprint(wor_tls.certificate_fingerprint(SECRETS_DIR)))
-        prices = audit.load_prices(host_module / "item_kinds1.txt")
-        hub = LinkHub(WORLD, log_ok, log_err, db, audit.Audit(str(server_setting("cheat_check", "block")), prices),
-                      players_simulate=not host_module.is_dir())
+        mark = wor_tls.certificate_fingerprint(SECRETS_DIR)
+        offer_invites(db, wor_tls.short_fingerprint(mark))
+        prices, amounts = audit.load_items(HOST_MODULE / "item_kinds1.txt")
+        simulate = server_setting("players_simulate", False) is True
+        if simulate:
+            log_err("players_simulate: a player's PC decides what happens in the world. For tests only.")
+        elif not HOST_MODULE.is_dir():
+            log_err("There is no world host here (setup_world_host.py): the world will stand still.")
+        hub = LinkHub(WORLD, log_ok, log_err, db,
+                      audit.Audit(str(server_setting("cheat_check", "block")), prices, amounts),
+                      players_simulate=simulate)
         attach_link(hub)
         WORLD.names.update({int(a["slot"]): str(a["name"]) for a in db.accounts()})
         try_firewall(link_port)
@@ -1416,6 +1494,8 @@ def run_server(args) -> int:
     except Exception as exc:  # noqa: BLE001
         log_err("The client link on port %d did not start: %r" % (link_port, exc))
         return 1
+    threading.Thread(target=tidy_loop, args=(stop_event,), daemon=True).start()
+    log_ok("This server's code, for players who ask if it is the right one: %s" % wor_tls.server_code(mark))
     log_ok("Players connect to TCP %d (encrypted). %d account(s), %d item prices, check: %s" % (
         link_port, len(db.accounts()), len(prices), hub.audit.mode))
 

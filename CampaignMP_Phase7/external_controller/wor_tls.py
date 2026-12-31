@@ -1,10 +1,10 @@
 """Encrypted link between a client and the server: TLS 1.3, AES-256-GCM.
 
 The server makes its own certificate on its first start. There is no outside
-authority to vouch for it, so a client remembers the certificate's fingerprint
-the first time it logs in and refuses any other one later. An invite code also
-carries the start of the fingerprint, so a new player's first connection is
-checked too.
+authority to vouch for it, so a client only talks to a server whose certificate
+fingerprint it knows. A new player has the start of it in his invite code;
+anybody else compares the server's code with the owner once. After that the
+client remembers the whole fingerprint and refuses any other one.
 """
 from __future__ import annotations
 
@@ -80,6 +80,13 @@ def certificate_fingerprint(folder: Path) -> str:
 def short_fingerprint(fp: str) -> str:
     """The 60 bits of it that go into an invite code."""
     return base64.b32encode(bytes.fromhex(fp)).decode("ascii")[:12]
+
+
+def server_code(fp: str) -> str:
+    """The same, for people to compare: the last three groups of every invite
+    code of this server."""
+    short = short_fingerprint(fp)
+    return "-".join(short[i:i + 4] for i in range(0, 12, 4))
 
 
 class TlsStream:

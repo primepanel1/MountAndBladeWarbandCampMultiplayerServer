@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -28,7 +29,7 @@ for _p in (P7, LIT):
         sys.path.remove(str(_p))
     sys.path.insert(0, str(_p))
 
-from join_battle import PROFILE_NAMES, dead_stacks, write_apply  # noqa: E402
+from join_battle import dead_stacks, write_apply  # noqa: E402
 import server_access  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 from wor_layout import campaign_lua_dirs  # noqa: E402
@@ -201,11 +202,11 @@ def battle_still_running(bid: int) -> bool:
 
 
 def launch_battle_client(
-    slot: int, team: int, host: str, port: int, password: str, bid: int
+    name: str, team: int, host: str, port: int, password: str, bid: int
 ) -> subprocess.Popen | None:
     from start_litdum_battle import client_env, install_live_profile
 
-    profile = PROFILE_NAMES[slot]
+    profile = name            # the battle server knows the player by it
     exe = RT / EXE_NAME
     if not exe.is_file():
         log("missing battle exe %s" % exe)
@@ -343,7 +344,10 @@ def main() -> int:
                 time.sleep(4.0 * turn)
             # The server says which side this player is on.
             team = int((st.get("teams") or {}).get(str(slot), 0))
-            battle_proc = launch_battle_client(slot, team, host, port, str(st.get("password") or ""), bid)
+            name = str(st.get("name") or "")
+            if not re.fullmatch(r"\w{1,28}", name, re.ASCII):
+                name = server_access.profile_names("Player")[slot]
+            battle_proc = launch_battle_client(name, team, host, port, str(st.get("password") or ""), bid)
             if battle_proc is None:
                 failed_battle = bid
                 if camp_pid and pid_alive(camp_pid):

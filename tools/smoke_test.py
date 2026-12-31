@@ -90,6 +90,23 @@ def test_accounts() -> list[str]:
     return keys
 
 
+def trust_the_server() -> None:
+    """The clients send their session key only to a server they know."""
+    sys.path.append(str(GAME / SLOTS[HOST] / P7 / "external_controller"))
+    import wor_tls
+
+    folder = GAME / SLOTS[HOST] / P7 / "secrets"
+    wor_tls.ensure_certificate(folder)
+    for slot in clients():
+        path = GAME / SLOTS[slot] / "CampaignMP_Phase_Lityum" / "known_servers.json"
+        try:
+            known = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            known = {}
+        known["127.0.0.1:27101"] = wor_tls.certificate_fingerprint(folder)
+        path.write_text(json.dumps(known, indent=2), encoding="utf-8")
+
+
 def spawn(name: str, bundle: str, script: str, *args: str) -> None:
     path = GAME / bundle / script
     log = LOGS / ("%s.log" % name.replace(" ", "_"))
@@ -171,9 +188,12 @@ def script_errors(since: float) -> list[str]:
                     GAME / bundle / BATTLE_RT / "dedicated_rgl_log.txt"):
             if not log.is_file() or log.stat().st_mtime < since:
                 continue
-            for ln in log.read_text(encoding="utf-8", errors="replace").splitlines():
-                if "SCRIPT ERROR" in ln.upper():
-                    out.append("%s: %s" % (NAMES[slot], ln.strip()[:200]))
+            text = log.read_text(encoding="utf-8", errors="replace")
+            bad = [ln.strip()[:200] for ln in text.splitlines() if "SCRIPT ERROR" in ln.upper()]
+            if bad:         # the next start of the game writes over its log
+                name = "script_error_%d_%d_%s_%s" % (since, slot, log.parent.parent.name, log.name)
+                (LOGS / name).write_text(text, encoding="utf-8")
+            out += ["%s: %s" % (NAMES[slot], ln) for ln in bad]
     return out
 
 
@@ -1292,6 +1312,7 @@ def main() -> int:
     import profiles_util
 
     SESSIONS = test_accounts()
+    trust_the_server()
     keep = [profiles_util.live_profiles_path()]
     saved = {p: p.read_bytes() if p.is_file() else None for p in keep}
     began = time.time()

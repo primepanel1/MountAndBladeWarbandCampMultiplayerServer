@@ -19,6 +19,7 @@ and the server resend until acked); this process only forwards.
 from __future__ import annotations
 
 import base64
+import hmac
 import os
 import queue
 import sys
@@ -141,22 +142,29 @@ class Requests:
 
 def start_local_door(copy: int, requests: Requests) -> None:
     address = server_access.local_address(copy)
+    secret = server_access.door_key()
     last: dict = {}         # kind of request -> last answer, to log changes only
 
     class Handler(BaseHTTPRequestHandler):
         def _pass_on(self) -> None:
-            # Only programs on this PC, no web page in a browser.
-            if "Origin" in self.headers or (self.headers.get("Host") or address[0]).split(":")[0] != address[0]:
-                log("local request refused: Host %r Origin %r" % (self.headers.get("Host"), self.headers.get("Origin")))
+            # Only programs on this PC, no web page in a browser: it says so in
+            # one of these headers, and it does not know the key.
+            page = [h for h in ("Origin", "Referer", "Sec-Fetch-Site", "Sec-Fetch-Mode") if h in self.headers]
+            _, key, path = (self.path.split("/", 2) + ["", ""])[:3]
+            path = "/" + path
+            if (page or (self.headers.get("Host") or address[0]).split(":")[0] != address[0]
+                    or not hmac.compare_digest(key.encode("utf-8", "replace"), secret.encode("ascii"))):
+                log("local request refused: Host %r, %s" % (
+                    self.headers.get("Host"), "from a web page (%s)" % ", ".join(page) if page else "wrong key"))
                 self.send_error(403)
                 return
-            size = min(int(self.headers.get("Content-Length") or 0), 65536)
-            status, body = requests.ask(self.command, self.path, self.rfile.read(size) if size else b"")
-            kind = "/".join(self.path.split("/")[:4 if "/location/" in self.path else 3])
+            size = min(max(0, int(self.headers.get("Content-Length") or 0)), 65536)
+            status, body = requests.ask(self.command, path, self.rfile.read(size) if size else b"")
+            kind = "/".join(path.split("/")[:4 if "/location/" in path else 3])
             if last.get(kind) != status:
                 last[kind] = status
-                log("%s -> %d%s" % (kind, status, "" if status == 200 else "  (%s)" % self.path[:120]))
-            if status != 200 and self.path.split("/")[2:3] in (["poll"], ["duel"], ["lord"]):
+                log("%s -> %d%s" % (kind, status, "" if status == 200 else "  (%s)" % path[:120]))
+            if status != 200 and path.split("/")[2:3] in (["poll"], ["duel"], ["lord"]):
                 status, body = 200, b"0"      # the game takes this as "nothing new"
             self.send_response(status)
             self.send_header("Content-Length", str(len(body)))

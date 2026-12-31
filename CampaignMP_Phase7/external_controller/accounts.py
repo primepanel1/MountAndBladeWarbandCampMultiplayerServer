@@ -3,6 +3,8 @@
 
     accounts.bat list                    accounts, who is banned
     accounts.bat invite                  a new invite code for one player
+    accounts.bat code                    this server's code, for a player whose
+                                         game asks whether it is the right one
     accounts.bat kick NAME               end his connection; he must log in again
     accounts.bat ban NAME [REASON]       and unban NAME
     accounts.bat password NAME           a new password for a player who forgot his
@@ -43,6 +45,9 @@ def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
     if command == "invite":
         wor_tls.ensure_certificate(SECRETS_DIR)
         return db.new_invite(wor_tls.short_fingerprint(wor_tls.certificate_fingerprint(SECRETS_DIR)))
+    if command == "code":
+        wor_tls.ensure_certificate(SECRETS_DIR)
+        return wor_tls.server_code(wor_tls.certificate_fingerprint(SECRETS_DIR))
     if command == "audit":
         return "\n".join("%s  %s  %-7s %s" % (when(r["at"]), letter(r["slot"]).upper() if r["slot"] in PLAYER_SLOTS else "-",
                                               r["kind"], r["detail"]) for r in reversed(db.notes())) or "nothing"
@@ -62,7 +67,7 @@ def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("list", "invite", "kick", "ban", "unban", "password", "remove", "audit"))
+    ap.add_argument("command", choices=("list", "invite", "code", "kick", "ban", "unban", "password", "remove", "audit"))
     ap.add_argument("name", nargs="?", default="")
     ap.add_argument("reason", nargs="*")
     args = ap.parse_args()

@@ -26,6 +26,7 @@ class LocationState:
     player_count: int = 0
     max_players: int = 50
     started_at: float = 0.0
+    used_at: float = 0.0          # somebody asked for it, or was in it
     last_error: str = ""
     restart_count: int = 0
     spawn_profile: str = "default"

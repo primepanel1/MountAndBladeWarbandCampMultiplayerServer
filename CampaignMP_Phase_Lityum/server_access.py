@@ -14,8 +14,10 @@ import base64
 import json
 import os
 import re
+import secrets
 import socket
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -41,6 +43,7 @@ ENV_TOKEN = "WOR_SESSION_TOKEN"
 CONFIGS = (WARBAND / "config.json", WARBAND / "LAUNCHER_PRIME" / "config.json", LIT / "launcher_server.json")
 HOST_KEYS = ("controller_host", "battle_host", "location_host")
 COPY_FILE = LIT / "client_copy.txt"
+DOOR_KEY = LIT / "local_door.key"
 # What a client folder runs. Every player has the same files; which player he
 # is comes from the server at login.
 CAMPAIGN = "campaign_a"
@@ -50,11 +53,13 @@ URL_SUFFIX = "/{reg1}/{reg2}/{reg3}/{reg4}/{reg5}/{reg6}/{reg7}"
 
 class LoginError(Exception):
     """The server said no. code: see store.Denied; "changed": another server
-    answers at this address than the one we know."""
+    answers at this address than the one we know; "unknown": nobody has said
+    yet which server belongs there. seen: the fingerprint of the one that
+    answered, for the last two."""
 
-    def __init__(self, code: str, text: str) -> None:
+    def __init__(self, code: str, text: str, seen: str = "") -> None:
         super().__init__(text)
-        self.code = code
+        self.code, self.seen = code, seen
 
 
 def _read_json(path: Path) -> dict:
@@ -183,7 +188,12 @@ def connect(host: str, port: int, auth: dict, timeout: float = 5.0) -> tuple:
             expected = known.get(where, "")
         mark = clean_code(str(auth.get("invite", "")))[16:]
         if (expected and expected != seen) or (mark and mark != wor_tls.short_fingerprint(seen)):
-            raise LoginError("changed", "%s is not the server it was before" % where)
+            raise LoginError("changed", "%s is not the server it was before" % where, seen)
+        if not expected and not mark:
+            # Whoever answers would get the password. The player compares the
+            # server's code with its owner first (login_dialog.py).
+            raise LoginError("unknown", "%s is not a server we know, its code is %s" % (
+                where, wor_tls.server_code(seen)), seen)
         sock.settimeout(20.0)
         stream.sendall(("AUTH|" + json.dumps(dict(auth, proto=PROTO, version=VERSION)) + "\n").encode("utf-8"))
         buf = b""
@@ -206,10 +216,12 @@ def connect(host: str, port: int, auth: dict, timeout: float = 5.0) -> tuple:
         raise
 
 
-def forget_server(host: str, port: int) -> None:
+def trust_server(host: str, port: int, seen: str) -> None:
+    """The player has compared the code: from now on it must be exactly this
+    certificate, also for the very next connection."""
     known = _read_json(KNOWN_SERVERS)
-    if known.pop("%s:%d" % (host, port), None):
-        _write_json(KNOWN_SERVERS, known)
+    known["%s:%d" % (host, port)] = seen
+    _write_json(KNOWN_SERVERS, known)
 
 
 def login(host: str, port: int, name: str, password: str, invite: str = "", remember: bool = False) -> dict:
@@ -255,11 +267,32 @@ def local_address(copy: int) -> tuple:
     return "127.0.0.%d" % (int(copy) + 1), 80
 
 
+def door_key() -> str:
+    """What every address at the local door begins with. A web page can make
+    this PC's browser ask 127.0.0.1 for something, but it cannot know this."""
+    for _ in range(50):
+        try:
+            key = DOOR_KEY.read_text(encoding="ascii").strip()
+            if re.fullmatch(r"[0-9a-f]{16}", key):
+                return key
+            DOOR_KEY.unlink()                 # not whole: made again
+        except (OSError, ValueError):
+            pass
+        tmp = DOOR_KEY.with_name("%s.%d.%s" % (DOOR_KEY.name, os.getpid(), secrets.token_hex(4)))
+        try:
+            tmp.write_text(secrets.token_hex(8), encoding="ascii")
+            os.rename(tmp, DOOR_KEY)          # on Windows this never replaces another program's key
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            time.sleep(0.02)
+    raise OSError("%s can be neither read nor written" % DOOR_KEY)
+
+
 def local_url(copy: int) -> str:
     if os.environ.get("WOR_LOCAL_URL"):      # controller.py --open-local
         return os.environ["WOR_LOCAL_URL"]
     host, port = local_address(copy)
-    return "http://" + (host if port == 80 else "%s:%d" % (host, port))
+    return "http://%s/%s" % (host if port == 80 else "%s:%d" % (host, port), door_key())
 
 
 def ask(copy: int, path: str, body: bytes | None = None, timeout: float = 5.0) -> str | None:

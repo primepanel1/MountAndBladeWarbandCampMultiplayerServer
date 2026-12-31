@@ -44,6 +44,9 @@ def load_registry(path: Path | None = None) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+START_WINDOW_SEC = 600.0
+
+
 class LocationManager:
     """Central dedicated lifecycle for all registry locations (instance :1 for now)."""
 
@@ -59,6 +62,8 @@ class LocationManager:
         self.ports = PortPool(self.config.get("base_port", 7250), self.config.get("port_span", 200))
         self._lock = threading.RLock()
         self._start_lock = threading.Lock()  # serialize dedicated boots (shared module files)
+        self._ensure_lock = threading.Lock()
+        self._starts: dict = {}              # player -> when he had a server started
         self._states: dict[str, LocationState] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -235,8 +240,56 @@ class LocationManager:
                 done.append(st.instance_key)
         return done
 
-    def ensure_ready(self, mp_scene: str, instance_id: int = 1) -> LocationState:
+    def _running(self) -> list[LocationState]:
+        return [st for st in self.list_states() if st.status in (Status.STARTING, Status.READY, Status.RUNNING)]
+
+    def _close_unused(self, keep, older_than: float, most: int | None = None) -> list[str]:
+        """Stop servers nobody is in, the one unused for longest first. Never
+        the ones that are always open, nor one whose process is not known."""
+        now, done = time.time(), []
+        stay = set(keep) | set(self.config.get("prewarm_mp_scenes") or [])
+        for st in sorted(self._running(), key=lambda s: s.used_at):
+            if st.mp_scene in keep:
+                st.used_at = now
+            if most is not None and len(done) >= most:
+                break
+            if st.mp_scene in stay or not st.process_id or st.status == Status.STARTING:
+                continue
+            if now - max(st.used_at, st.started_at) >= older_than:
+                self.stop_location(st.instance_key)
+                done.append(st.instance_key)
+        return done
+
+    def tidy(self, keep=()) -> list[str]:
+        """Close what nobody has used for a while."""
+        with self._ensure_lock:
+            return self._close_unused(keep, float(self.config.get("idle_close_sec", 600)))
+
+    def _may_start(self, who, keep) -> None:
+        """A player's request that needs a new server: not too many for him,
+        and not more than this PC is meant to carry."""
+        now = time.time()
+        mine = [t for t in self._starts.get(who, []) if now - t < START_WINDOW_SEC]
+        if len(mine) >= int(self.config.get("max_starts_per_player", 15)):
+            raise RuntimeError("too many places opened, try again in a few minutes")
+        over = len(self._running()) + 1 - int(self.config.get("max_running", 16))
+        # Somebody may just be on his way in: a minute is left alone.
+        if over > 0 and len(self._close_unused(keep, 60.0, over)) < over:
+            raise RuntimeError("too many places are open, try again in a few minutes")
+        self._starts[who] = mine + [now]
+
+    def ensure_ready(self, mp_scene: str, instance_id: int = 1, who=None, keep=()) -> LocationState:
+        """who: the player who asks, None for the owner's own tools."""
         st = self.allocate_instance(mp_scene)
+        st.used_at = time.time()
+        if who is None:
+            return self._ensure(st)
+        with self._ensure_lock:
+            if not (st.port and self.backend.port_ready(st.port)):
+                self._may_start(who, keep)
+            return self._ensure(st)
+
+    def _ensure(self, st: LocationState) -> LocationState:
         with self._lock:
             port = st.port or self.ports.allocate(
                 st.instance_key, self.ports.preferred_port(st.mp_scene, st.instance_id)

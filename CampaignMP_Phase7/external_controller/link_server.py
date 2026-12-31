@@ -93,6 +93,10 @@ NPC_FULL_SEC = 10.0
 AUTH_SEC = 10.0               # TLS and login must be done by then
 AUTH_LINE_MAX = 4096
 LINE_MAX = 4 * 1024 * 1024    # the world host's tables are the big lines
+PLAYER_LINE_MAX = 256 * 1024
+TABLE = re.compile(r"[\w,:;/. ~+-]*", re.ASCII)       # what a world table may consist of
+PVE_WAIT_SEC = 15.0           # one attack at a time: the world host has this long to answer
+PVE_FORGET_SEC = 60.0
 MAX_WAITING = 32              # connections that have not logged in yet
 MAX_LINES_PER_SEC = 1000
 MAX_REQUESTS = 8              # at the same time, per client
@@ -224,12 +228,12 @@ class LinkHub:
 
     def __init__(self, world, log_ok: Callable[[str], None], log_err: Callable[[str], None],
                  store: Optional[store_mod.Store] = None, checks: Optional[audit.Audit] = None,
-                 players_simulate: bool = True) -> None:
+                 players_simulate: bool = False) -> None:
         self.world = world
         self.store = store or store_mod.Store()
         self.audit = checks or audit.Audit()
-        # False where a world host is installed: a player's computer then never
-        # decides what happens in the world, not even while the host starts.
+        # Only for tests without a world host ("players_simulate" in config.json):
+        # a player's computer then decides what happens in the world.
         self.players_simulate = players_simulate
         self.request_handler: Optional[Callable[[int, str, str, bytes], tuple]] = None  # controller.api_request
         self._fixed_at: Dict[int, float] = {}
@@ -282,6 +286,7 @@ class LinkHub:
         self.pve_battle_starter = None  # controller.start_pve_battle
         # kind -> why this player cannot attack that one (or send his troops) now, or "" (siege.py)
         self.pve_rules: Dict[str, Callable[[int, int, bool], str]] = {}
+        self.tickers.append(self._forget_attacks)
 
     # ---- persistence ----
     def _load_state(self) -> None:
@@ -393,6 +398,8 @@ class LinkHub:
         with self._lock:
             if slot != self.npc_owner or epoch != self.npc_epoch:
                 return  # not the owner (any more): ignored
+            if not TABLE.fullmatch(payload):
+                raise ValueError("not a world table")
             t = self.npc_tables[tag]
             if payload != t["table"]:
                 t["table"] = payload
@@ -415,7 +422,9 @@ class LinkHub:
                 # a day or more behind has just started: it catches up first.
                 self.world_hours = hh
                 return "CLK|%d" % self.world_hours
-            live = [h for s, h in self.slot_hours.items() if self._slot_live(s)]
+            # A player's clock counts only where the players run the world.
+            live = [h for s, h in self.slot_hours.items()
+                    if self._slot_live(s) and (s == HOST_SLOT or self.players_simulate)]
             if live:
                 self.world_hours = max(self.world_hours, max(live))
             return "CLK|%d" % self.world_hours if self.world_hours > 0 else ""
@@ -624,6 +633,13 @@ class LinkHub:
         return lines
 
     # ---- PvE against world parties ----
+    def _forget_attacks(self) -> None:
+        """The world host never answered: the player is free again."""
+        now = time.time()
+        with self._lock:
+            for req in [r for r, p in self.pve_pending.items() if now - float(p["at"]) > PVE_FORGET_SEC]:
+                del self.pve_pending[req]
+
     def _pve_request(self, slot: int, kind: str, data: str) -> None:
         """Player: "mode|kind|id" (mode 2 = send troops, kind L lord tid / Q
         party network id / C a besieged center). Sent on to the world host with
@@ -644,8 +660,12 @@ class LinkHub:
         if not self._slot_live(HOST_SLOT):
             self.send_event(slot, "PVR", "%s|%d|X|||0|0|0|no world server" % (req, slot))
             return
-        rule = self.pve_rules.get(parts[1])
-        why = rule(slot, int(parts[2]), parts[0] == "2") if rule else ("not possible" if parts[1] == "C" else "")
+        with self._lock:
+            waits = any(p["slot"] == slot and time.time() - float(p["at"]) < PVE_WAIT_SEC
+                        for p in self.pve_pending.values())
+        rule = self.pve_rules.get(parts[1])       # no rule, no attack
+        why = "your last attack is still being decided" if waits else \
+            rule(slot, int(parts[2]), parts[0] == "2") if rule else "not possible"
         if why:
             self.send_event(slot, "PVR", "%s|%d|X|||0|0|0|%s" % (req, slot, why))
             return
@@ -872,7 +892,8 @@ class LinkConn:
         try:
             self.stream.sock.settimeout(LINK_FRESH_SEC * 3)
             while self._open:
-                line = self._next_line(LINE_MAX)
+                line = self._next_line(LINE_MAX if self.slot == HOST_SLOT or self.hub.players_simulate
+                                       else PLAYER_LINE_MAX)
                 if line is None:
                     break
                 if not line:

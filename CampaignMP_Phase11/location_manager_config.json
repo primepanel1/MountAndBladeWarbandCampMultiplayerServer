@@ -4,6 +4,9 @@
   "ipc_port": 8765,
   "base_port": 7250,
   "port_span": 500,
+  "max_running": 16,
+  "idle_close_sec": 600,
+  "max_starts_per_player": 15,
   "max_players_default": 50,
   "max_players_by_kind": {
     "keep": 50,

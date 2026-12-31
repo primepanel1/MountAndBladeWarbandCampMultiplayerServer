@@ -1,4 +1,6 @@
 """Chat, alliances and an ally who joins a battle."""
+import json
+
 import pytest
 from conftest import HOST, LIT, load_module
 from fake_player import wait_for
@@ -174,7 +176,8 @@ def test_an_ally_joins_a_battle_that_has_begun(server, monkeypatch, tmp_path):
     b.event("JOIN", "0")
     fight = controller.WORLD.fight_of(0)
     wait_for(lambda: fight["sides"] == [[0, 1], []], what="the helper")
-    assert (cache / ("helper_%d_1.txt" % fight["battle_id"])).read_text() == "human=1,0,PlayerB\narmy=1,0,13,10\n"
+    assert (cache / ("helper_%d_1.txt" % fight["battle_id"])).read_text() == \
+        "human=1,0,%s\narmy=1,0,13,10\n" % json.loads(b.ask("/warband/battle/status")[1])["name"]
     assert '"password"' in b.ask("/warband/battle/status")[1]
     lit = load_module("litdum_controller", LIT / "external_controller" / "controller.py")
     monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", tmp_path / "battle_cache")

@@ -1,9 +1,10 @@
 """Checks on the files themselves: syntax, patches, nothing private."""
 import re
 import subprocess
+import zipfile
 
 import pytest
-from conftest import DEV
+from conftest import DEV, load_module
 
 
 def tracked(*patterns: str) -> list[str]:
@@ -32,6 +33,22 @@ def test_lua_syntax():
     bad = [err.decode(errors="replace") for f in files
            if (err := load((DEV / f).read_bytes(), b"@" + f.encode()))]
     assert not bad
+
+
+def test_another_wse2_is_refused(tmp_path, monkeypatch):
+    """Its programs are run while the modules are built."""
+    setup = load_module("setup_dev", DEV / "tools" / "setup_dev.py")
+    monkeypatch.setattr(setup, "DIST", tmp_path / "dist")
+    monkeypatch.setattr(setup, "UPSTREAM", tmp_path / "up")
+    path = tmp_path / "WSE2.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("w/mb_warband_wse2.exe", "x")
+        z.writestr("w/WSE2 SDK/x.py", "x")
+    with pytest.raises(SystemExit, match="not WSE2"):
+        setup.unpack_wse2(path)
+    assert not setup.DIST.exists() and not setup.UPSTREAM.exists()
+    setup.unpack_wse2(path, strict=False)                 # --any-wse2
+    assert (setup.DIST / "mb_warband_wse2.exe").is_file()
 
 
 def test_patches_are_well_formed():

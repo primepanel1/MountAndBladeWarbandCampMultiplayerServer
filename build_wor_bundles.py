@@ -207,7 +207,7 @@ class Copier:
             return
         for src in sorted(src_dir.glob(pattern)):
             # somebody's login and the servers he knows stay on his own PC
-            if not src.is_file() or src.name in ("session.json", "known_servers.json"):
+            if not src.is_file() or src.name in ("session.json", "known_servers.json", "local_door.key"):
                 continue
             self.planned += src.stat().st_size
             if self.dry_run:
@@ -540,6 +540,8 @@ config.json
   controller_port       owner's tools; players connect to the next port
   cheat_check           "block" (default) refuses impossible gains and puts the
                         player back; "log" only writes them down
+  players_simulate      true: a player's PC runs the world when there is no
+                        world host. For tests only, he can then invent anything
   battle_port           UDP battle dedicated
   battle_servers        how many battles may run at the same time (4; at most 8).
                         Each needs its own port, counted down from 7248, and
@@ -557,6 +559,9 @@ On its first start the server writes eight invite codes, one per player, to
 CampaignMP_Phase7\\secrets\\INVITE_CODES.txt. Give each player one, with this
 machine's address; he registers in the login window. More codes, kick, ban, a
 new password, and what the cheat check found: accounts.bat
+
+Whoever logs in from a new PC is asked whether this is the right server. Tell
+him its code: accounts.bat code
 
 CampaignMP_Phase7\\wor.db holds the accounts and the whole world: back it up.
 CampaignMP_Phase7\\secrets holds the server's keys: never give that folder away.

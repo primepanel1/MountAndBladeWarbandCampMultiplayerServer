@@ -8,6 +8,7 @@ battle.json, which join_battle.py, the status page and the battle end read.
 from __future__ import annotations
 
 import json
+import secrets
 import time
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -38,6 +39,16 @@ def teams(fight: dict) -> Dict[str, int]:
     return {str(s): team for team, side in enumerate(fight["sides"]) for s in side}
 
 
+def give_name(fight: dict, slot: int) -> None:
+    """The name this player has to join the battle server with. It is told to
+    nobody else, so another participant cannot come in his place."""
+    fight.setdefault("names", {})[str(slot)] = "Player%sx%s" % (letter(slot).upper(), secrets.token_hex(6))
+
+
+def name(fight: dict, slot: int) -> str:
+    return (fight.get("names") or {}).get(str(slot)) or "Player" + letter(slot).upper()
+
+
 def parse_stacks(text: str) -> Stacks:
     """"troop:n[:wounded]/..." -> healthy soldiers per troop."""
     out: Stacks = []
@@ -66,7 +77,7 @@ def save_helper(cache: Path, fight: dict, slot: int, army: Stacks) -> None:
     hands this over to the battle server (start_battle_daemon.py)."""
     path = cache / ("helper_%d_%d.txt" % (fight["battle_id"], slot))
     tmp = path.with_suffix(".tmp")
-    tmp.write_text("human=%d,0,Player%s\n" % (slot, letter(slot).upper())
+    tmp.write_text("human=%d,0,%s\n" % (slot, name(fight, slot))
                    + "".join("army=%d,0,%d,%d\n" % (slot, t, n) for t, n in army), encoding="ascii")
     tmp.replace(path)
 

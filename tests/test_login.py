@@ -113,7 +113,7 @@ def test_nobody_can_write_for_the_other_player(server):
     a = server.join(0)
     a.event("PSAVE", "1|2|3|")
     for path in ("/warband/stacks/1", "/warband/poll/1/1000005/1000006/7", "/warband/duel/1/1000001/1000001/0"):
-        a.ask(path, b"stack=11,5")
+        a.ask(path, b"stack=11,5", "POST" if "stacks" in path else "GET")
     wait_for(lambda: server.hub.player_state, what="the state")
     assert list(server.hub.player_state) == [0]
     cache = link_server.STATE_FILE.parent / "battle_cache"
@@ -205,6 +205,7 @@ def client(server, tmp_path, monkeypatch):
     (tmp_path / "config.json").write_text('{"player_slot": 0, "player_name": "x"}')
     monkeypatch.setattr(sa, "server_address", lambda: ("127.0.0.1", server.link_port))
     monkeypatch.setenv(sa.ENV_TOKEN, "")
+    sa.trust_server("127.0.0.1", server.link_port, wor_tls.certificate_fingerprint(server.secrets))
     return sa
 
 
@@ -236,12 +237,32 @@ def test_another_server_at_the_known_address_learns_nothing(server, client, tmp_
     with pytest.raises(client.LoginError) as err:
         client.login("127.0.0.1", server.link_port, "Anna", PASSWORD)
     assert err.value.code == "changed" and server.gate._tries == tries       # no login line arrived
-    client.forget_server("127.0.0.1", server.link_port)
+    client.trust_server("127.0.0.1", server.link_port, err.value.seen)
     assert client.login("127.0.0.1", server.link_port, "Anna", PASSWORD)["slot"] == 0
+
+
+def test_a_server_nobody_vouched_for_learns_nothing(server, client, monkeypatch):
+    """The first login from a new PC, without an invite code."""
+    client.KNOWN_SERVERS.unlink()
+    real, sent = wor_tls.TlsStream.sendall, []
+    monkeypatch.setattr(wor_tls.TlsStream, "sendall", lambda s, data: sent.append(data) or real(s, data))
+    monkeypatch.setenv(client.ENV_TOKEN, server.tokens[0])
+    for go in (lambda: client.login("127.0.0.1", server.link_port, "Anna", PASSWORD), client.check_session,
+               lambda: client.login("127.0.0.1", server.link_port, "Clara", PASSWORD, "AAAA-BBBB-CCCC-DDDD")):
+        with pytest.raises(client.LoginError) as err:
+            go()
+        assert err.value.code == "unknown" and err.value.seen == wor_tls.certificate_fingerprint(server.secrets)
+    assert sent == [] and not client.KNOWN_SERVERS.exists()
+
+
+def test_the_owner_can_tell_the_servers_code(server, monkeypatch):
+    monkeypatch.setattr(accounts, "SECRETS_DIR", server.secrets)
+    assert accounts.run(server.db, "invite").endswith("-" + accounts.run(server.db, "code"))
 
 
 def test_the_invite_code_names_the_server(server, client):
     accounts.run(server.db, "remove", "Anna")
+    client.KNOWN_SERVERS.unlink()
     good = server.db.new_invite(wor_tls.short_fingerprint(wor_tls.certificate_fingerprint(server.secrets)))
     wrong = server.db.new_invite("A" * 12)
     with pytest.raises(client.LoginError) as err:
@@ -344,6 +365,24 @@ def test_login_window_registers_a_new_player(server, window):
     accounts.run(server.db, "remove", "Boris")
     w = window("Clara", PASSWORD, server.db.new_invite())
     assert w.who["slot"] == 1 and server.db.account("Clara")
+
+
+def test_login_window_asks_before_the_first_password(server, client, window):
+    client.KNOWN_SERVERS.unlink()
+    w = window("Anna", PASSWORD)
+    code = wor_tls.server_code(wor_tls.certificate_fingerprint(server.secrets))
+    assert w.who is None and not w.trust.isHidden() and code in w.error.text() and not client.KNOWN_SERVERS.exists()
+    w.server.setText("localhost:%d" % (server.link_port - 1))          # the box was about the other address
+    w.trust.setChecked(True)
+    w.go.click()
+    w._call.wait(10000)
+    pytest.importorskip("PyQt5.QtWidgets").QApplication.instance().processEvents()
+    assert w.who is None and not w.trust.isChecked() and not client.KNOWN_SERVERS.exists()
+    w.trust.setChecked(True)
+    w.go.click()
+    w._call.wait(10000)
+    pytest.importorskip("PyQt5.QtWidgets").QApplication.instance().processEvents()
+    assert w.who["slot"] == 0
 
 
 def test_login_window_warns_about_a_changed_server(server, client, window):

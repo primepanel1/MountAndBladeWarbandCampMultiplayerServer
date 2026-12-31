@@ -106,7 +106,7 @@ def problems(zip_path: Path | None) -> list[str]:
     return out
 
 
-def unpack_wse2(zip_path: Path | None, strict: bool = False) -> None:
+def unpack_wse2(zip_path: Path | None, strict: bool = True) -> None:
     if (DIST / "mb_warband_wse2.exe").is_file():
         return
     step("Unpacking WSE2")
@@ -114,7 +114,8 @@ def unpack_wse2(zip_path: Path | None, strict: bool = False) -> None:
         sys.exit("WSE2.zip is needed")
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     if digest != WSE2_SHA256 and strict:
-        sys.exit("This is not WSE2 1.1.5.0. The game only works with exactly this version.")
+        sys.exit("This is not WSE2 1.1.5.0. The game only works with exactly this version.\n"
+                 "  expected SHA-256 %s\n  got              %s\nNothing was unpacked." % (WSE2_SHA256, digest))
     if digest != WSE2_SHA256:
         print("WARNING: not the WSE2.zip this project was tested with (1.1.5.0).\n"
               "  expected %s\n  got      %s" % (WSE2_SHA256, digest))
@@ -287,6 +288,8 @@ def make_bundles(clients: int) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--wse2-zip", type=Path)
+    ap.add_argument("--any-wse2", action="store_true",
+                    help="take another WSE2.zip too; only if you know where it comes from, its programs are run")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--no-bundles", action="store_true")
     ap.add_argument("--clients", type=int, default=2, choices=range(1, 9), metavar="N",
@@ -305,7 +308,7 @@ def main() -> int:
     if args.check:
         return 0
     UPSTREAM.mkdir(exist_ok=True)
-    unpack_wse2(args.wse2_zip)
+    unpack_wse2(args.wse2_zip, strict=not args.any_wse2)
     make_base()
     native_item_ids()
     if not (LIT / "litdum_src" / "module_scripts.py").is_file():
