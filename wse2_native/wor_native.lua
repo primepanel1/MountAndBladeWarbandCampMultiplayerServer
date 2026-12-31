@@ -346,6 +346,66 @@ function M.hook_frames(handler)
   return n
 end
 
+-- ============ Map parties ============
+-- WSE2's own multiplayer campaign moves another player's party by writing its
+-- position and, apart from it, the spot it is walking to. The script operation
+-- party_set_position also resets that spot to the new position, so the horse
+-- stops and starts again. These calls write the two the engine's way.
+M.GAME_VA       = 0xa556e8  -- mbGame*
+M.GET_PARTY_VA  = 0x4b9e00  -- thiscall(game, id) -> party
+M.GET_FACE_VA   = 0x4ba5d0  -- thiscall(-, float xy[2], near face) -> map face or nil
+M.REPLICATE_VA  = 0x575560  -- thiscall(party, float pos[4]): position, height, face
+M.PARTY_PROLOGUES = { [0x4b9e00] = "558bec56ff7508", [0x575560] = "558bec83ec108b4508" }
+
+local P_POS, P_NEXT, P_FACE = 0x90, 0x210, 0x5220
+local P_PATH, P_REPATH, P_MODE, P_GOAL, P_GOAL_FACE = 0x5228, 0x5230, 0x5240, 0x5244, 0x524c
+
+-- True when this is the game build the addresses belong to.
+function M.party_ready()
+  if M.party_ok == nil then
+    M.party_ok = true
+    for va, want in pairs(M.PARTY_PROLOGUES) do
+      local p, have = M.ptr(va), {}
+      for i = 0, #want / 2 - 1 do have[#have + 1] = string.format("%02x", p[i]) end
+      if table.concat(have) ~= want then M.party_ok = false end
+    end
+    if M.party_ok then
+      M.c_party = ffi.cast("uint8_t*(__thiscall*)(void*, int)", M.addr(M.GET_PARTY_VA))
+      M.c_face = ffi.cast("void*(__thiscall*)(void*, float*, void*)", M.addr(M.GET_FACE_VA))
+      M.c_place = ffi.cast("void(__thiscall*)(void*, float*)", M.addr(M.REPLICATE_VA))
+      M.v_pos, M.v_goal = ffi.new("float[4]"), ffi.new("float[4]")
+    end
+  end
+  return M.party_ok
+end
+
+-- Put an ACTIVE party at x,y, walking to gx,gy (map units; gx nil: it stands).
+-- False when a spot is off the map; nothing is changed then.
+function M.party_walk(id, x, y, gx, gy)
+  if not M.party_ready() then return false end
+  local game = ffi.cast("void**", M.addr(M.GAME_VA))[0]
+  if game == nil then return false end
+  local p = M.c_party(game, id)
+  if p == nil or M.i32(p, 8) ~= id then return false end
+  local near = ffi.cast("void**", p + P_FACE)[0]
+  local pos, goal = M.v_pos, M.v_goal
+  pos[0], pos[1], pos[2], pos[3] = x, y, 0, 0
+  if M.c_face(game, pos, near) == nil then return false end
+  goal[0], goal[1] = gx or x, gy or y
+  local face = M.c_face(game, goal, near)
+  if face == nil then
+    goal[0], goal[1], gx = x, y, nil
+  end
+  M.c_place(p, pos)
+  local nxt, to = ffi.cast("float*", p + P_NEXT), ffi.cast("float*", p + P_GOAL)
+  nxt[0], nxt[1], to[0], to[1] = goal[0], goal[1], goal[0], goal[1]
+  M.set_i32(p, P_PATH, 0)    -- straight there, no path of its own
+  M.set_i32(p, P_REPATH, 0)
+  M.set_i32(p, P_MODE, gx and 1 or 0)
+  if gx then ffi.cast("void**", p + P_GOAL_FACE)[0] = face end
+  return true
+end
+
 -- JIT kapali (global).  Derlenmis koddan yapilan bir C cagrisi (FFI ya da
 -- trace stitching ile game.* gibi klasik C fonksiyonlari) bizim geri
 -- cagrimizi tetiklerse LuaJIT "bad callback" ile cokuyor; game.* cagrilari

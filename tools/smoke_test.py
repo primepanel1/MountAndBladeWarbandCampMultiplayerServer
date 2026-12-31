@@ -1172,6 +1172,8 @@ def walk_apart(seconds: float = 40.0) -> None:
         dx, dy = ((15000, 0), (-9000, 12000), (-9000, -12000))[s]
         cmd(lua_dir(s), "walk|%d|%d" % (x + dx, y + dy))
     gaps: list = []
+    logs = {me: lua_dir(me) / "link_corr.log" for me in clients()}
+    old = {me: p.stat().st_size if p.is_file() else 0 for me, p in logs.items()}
     end = time.time() + seconds
     while time.time() < end:
         for me in clients():
@@ -1185,6 +1187,23 @@ def walk_apart(seconds: float = 40.0) -> None:
     if min(moved.values()) < 1 or gaps[len(gaps) * 9 // 10] > 3000:
         raise RuntimeError("the players' copies do not follow")
     say("ok    the copies follow the walking players")
+    for me, p in logs.items():      # two seconds a line; the first and the last hold the start and the stop
+        text = p.read_bytes()[old[me]:].decode("ascii", "replace") if p.is_file() else ""
+        by: dict = {}
+        for who, *nums in re.findall(r"WALK player=(\d+) frames=(\d+) moving=(\d+) speed=\S+ top=(\S+) stops=(\d+) back=(\d+)", text):
+            by.setdefault(who, []).append([float(n) for n in nums])
+        for who, rows in by.items():
+            rows = rows[1:-1]
+            if len(rows) < 3:
+                raise RuntimeError("%s has too few walk lines for player %s" % (NAMES[me], who))
+            frames, moving, _top, stops, back = (sum(c) for c in zip(*rows))
+            say("      %s sees player %s move in %.1f%% of %d frames, fastest %.2f, %d stops, %d turns back" % (
+                NAMES[me], who, 100 * moving / frames, frames, max(r[2] for r in rows), stops, back))
+            if moving < 0.97 * frames or back:
+                raise RuntimeError("the copy of player %s does not walk evenly" % who)
+        if not by:
+            raise RuntimeError("%s does not use the engine's own walk" % NAMES[me])
+    say("ok    the copies walk evenly")
     for s, (x, y) in spots.items():             # back: only a player close by is asked to help
         cmd(lua_dir(s), "walk|%d|%d" % (x, y))
     time.sleep(28)

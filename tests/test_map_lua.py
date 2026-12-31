@@ -1,4 +1,7 @@
 """The other players on one client's map, without the game."""
+import math
+import random
+
 import pytest
 from map_world import World, path
 
@@ -199,3 +202,95 @@ def test_what_the_menu_says_goes_to_the_server(world, action, want):
     for _ in range(10):
         world.frame()
     assert sent(world, want[0]) == [want[1]] and world.G.g_rp_social_action == 0
+
+
+def ride(w, ms=30000, native=True, seed=1):
+    """One other player rides at 0.6 map units a second and rests at times, over
+    an uneven line. What the copy did in every frame: x, y, goal, true spot."""
+    rnd = random.Random(seed)
+    w.W.engine_stop = True
+    if native:
+        w.W.native()
+
+    def spot(t):
+        moving = (t // 8000) * 6000 + min(t % 8000, 6000)
+        a = moving * 0.6 / 20000  # a wide bend, 20 units across
+        return 50000 + 20000 * math.sin(a), 30000 + 20000 * math.cos(a)
+
+    due, sent, out = 0, [], []
+    for i in range(ms // 16):
+        t = i * 16
+        if t >= due:
+            sent.append((t + rnd.uniform(40, 140), spot(t)))
+            due += 100
+        here = [xy for at, xy in sent if at <= t]
+        if here:
+            sent = [(at, xy) for at, xy in sent if at > t]
+            w.link("ME|0|Me", line(1, tuple(int(v) for v in here[-1])))
+        w.frame()
+        p = w.party(1)
+        if p and t > 3000:
+            out.append((p.x, p.y, p.gx, p.gy, spot(t), spot(t - 16) != spot(t)))
+    return out
+
+
+def unevenness(out):
+    """Frames that stand still or leap, of those in which the player rode on."""
+    bad = n = 0
+    for k in range(60, len(out)):
+        if not all(o[5] for o in out[k - 60:k + 1]):
+            continue  # near a stop or a start
+        step = math.dist(out[k][:2], out[k - 1][:2]) / 16
+        n += 1
+        bad += step < 0.3 or step > 1.2  # really 0.6
+    return bad / n
+
+
+def test_the_copy_rides_evenly(world):
+    out = ride(world)
+    assert unevenness(out) < 0.01
+    for x, y, _, _, true, _ in out:
+        assert math.dist((x, y), true) < 500, "half a map unit behind at most"
+
+
+def test_the_older_way_did_not(world):
+    assert unevenness(ride(world, native=False)) > 0.1
+
+
+def test_the_copy_never_runs_past_a_stop_or_turns_back(world):
+    out = ride(world)
+    for a, b, c in zip(out, out[1:], out[2:]):
+        u, v = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1])
+        assert u[0] * v[0] + u[1] * v[1] >= -1
+
+
+def test_the_horse_has_a_goal_ahead_while_it_moves(world):
+    out = ride(world)
+    for a, b in zip(out, out[1:]):
+        step = (b[0] - a[0], b[1] - a[1])
+        if math.hypot(*step) > 3:
+            assert b[2] is not None
+            ahead = (b[2] * 1000 - b[0], b[3] * 1000 - b[1])
+            assert step[0] * ahead[0] + step[1] * ahead[1] > 0
+    resting = [o for o in out if o[2] is None]
+    assert len(resting) > 100, "it stands when the player stands"
+
+
+def test_a_long_silence_does_not_make_it_jump(world):
+    world.W.native()
+    xs = []
+    for i in range(400):
+        t = i * 16
+        if i % 6 == 0 and not 1500 < t < 3000:
+            world.link("ME|0|Me", line(1, (int(50000 + 0.6 * t), 30000)))
+        world.frame()
+        if world.party(1):
+            xs.append(world.party(1).x)
+    assert max(b - a for a, b in zip(xs[5:], xs[6:])) < 0.6 * 16 * 4
+
+
+def test_off_the_map_the_older_way_takes_over(world):
+    world.W.native()
+    world.W.off_map = True
+    run(world, [1], 2000)
+    assert (world.dir / "link_corr.log").exists() or world.party(1).tx is not None

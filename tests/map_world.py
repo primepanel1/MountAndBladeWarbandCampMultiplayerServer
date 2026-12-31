@@ -26,8 +26,21 @@ function game.party_is_active(p) return P[p] and P[p].active and 1 or 0 end
 function game.party_get_position(r, p) POS[r] = { x = P[p].x, y = P[p].y } end
 function game.position_set_x(r, v) POS[r].x = v end
 function game.position_set_y(r, v) POS[r].y = v end
-function game.party_set_position(p, r) P[p].x, P[p].y = POS[r].x, POS[r].y end
+function game.party_set_position(p, r)
+  P[p].x, P[p].y = POS[r].x, POS[r].y
+  -- As in WSE2: this also resets where the party walks to; its AI sends it on
+  -- a moment later.
+  if W.engine_stop then P[p].asleep = W.t + 150 end
+end
 function game.party_set_ai_target_position(p, r) P[p].tx, P[p].ty = POS[r].x, POS[r].y end
+-- WSE2's own way to place a party (wor_native.lua party_walk), in map units.
+function W.native()
+  __wor_native = { party_walk = function(id, x, y, gx, gy)
+    P[id].x, P[id].y, P[id].gx, P[id].gy = x * 1000, y * 1000, gx, gy
+    P[id].native = (P[id].native or 0) + 1
+    return W.off_map ~= true
+  end }
+end
 function game.party_set_ai_behavior(p, b) P[p].bhvr = b end
 function game.party_set_slot(p, s, v) P[p].slots[s] = v end
 function game.party_set_name(p, name) P[p].name = name end
@@ -99,7 +112,7 @@ for k, v in pairs({ g_rp_other_party = -1, g_rp_battle_marker = -1, g_rp_other_s
 function W.frame(dt)
   W.t = W.t + dt
   for id, p in pairs(P) do
-    if id > 0 and p.active and p.bhvr == 6 and p.tx then
+    if id > 0 and p.active and p.bhvr == 6 and p.tx and (p.asleep or 0) <= W.t and not p.native then
       local dx, dy = p.tx - p.x, p.ty - p.y
       local d = math.sqrt(dx * dx + dy * dy)
       local m = p.slots[1001] or 0

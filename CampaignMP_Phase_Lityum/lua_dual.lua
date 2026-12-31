@@ -618,6 +618,7 @@ function oth.apply(line, t)
   o.pres = pres
   if x ~= 0 or y ~= 0 then
     o.tx, o.ty = x, y
+    oth.trail_add(o, x, y, t)
     -- 12.12.2026: its speed, from the reports that moved, so the copy is
     -- walked to where the player is by now rather than where he was.
     if o.rx and (x ~= o.rx or y ~= o.ry) then
@@ -878,6 +879,142 @@ local function other_pred(o, t)
   return o.tx + vx * dt, o.ty + vy * dt, vx, vy
 end
 
+-- 31.12.2026 (user: the others stutter, freeze and jump). Two causes:
+--   * party_set_position also resets where the party walks to, so every pull or
+--     slide stopped the horse, and a party being slid never walked again;
+--   * the spot was predicted, so a player who stopped was run past and pulled back.
+-- Now the copy follows the trail the player really left, a moment later, and is
+-- written the way WSE2's own multiplayer campaign does it (N.party_walk). The
+-- mean over WIN_MS turns ten reports a second into an even walk.
+-- Without the native layer the older way below is used.
+oth.TRAIL = {
+  LAG_MS = 150, WIN_MS = 400, N = 8,
+  HOLD_MS = 300,   -- the same spot for this long: standing there
+  GAP_MS = 250,    -- reports further apart than this need catching up
+  CATCH_MS = 600, STEP_MS = 40,
+  KEEP_MS = 2000,
+  JUMP = 5000,     -- further than this between two reports: not a walk
+  AHEAD = 1.5,     -- map units the walk goal is ahead
+}
+
+function oth.trail_add(o, x, y, t)
+  local tr = o.trail
+  local last = tr and tr[#tr]
+  local came = o.trail_t
+  o.trail_t = t
+  if not last or t < came or math.abs(x - last.x) + math.abs(y - last.y) > oth.TRAIL.JUMP then
+    o.trail = { { x = x, y = y, t = t } }
+    return
+  end
+  if x == last.x and y == last.y then
+    -- A report can come twice; only a longer rest is a stop.
+    if t - last.t >= oth.TRAIL.HOLD_MS then
+      if last.rest then
+        last.t = t
+      else
+        tr[#tr + 1] = { x = x, y = y, t = t, rest = true }
+      end
+    end
+  else
+    local gap, at = t - last.t, t
+    if gap > oth.TRAIL.GAP_MS then
+      -- After a rest or a silence: set off from where the copy is now shown and
+      -- catch up on the way, instead of leaping to where he got meanwhile.
+      last = { x = last.x, y = last.y, t = t - oth.TRAIL.LAG_MS }
+      tr[#tr + 1] = last
+      local far = math.sqrt((x - last.x) ^ 2 + (y - last.y) ^ 2)
+      at = last.t + math.min(gap, oth.TRAIL.CATCH_MS, math.max(100, far)) -- about 1 unit a second
+    end
+    tr[#tr + 1] = { x = x, y = y, t = math.max(at, last.t + oth.TRAIL.STEP_MS) }
+  end
+  while #tr > 2 and tr[2].t < t - oth.TRAIL.KEEP_MS do
+    table.remove(tr, 1)
+  end
+end
+
+function oth.trail_at(tr, t)
+  for i = #tr, 1, -1 do
+    local a = tr[i]
+    if a.t <= t then
+      local b = tr[i + 1]
+      if not b then
+        return a.x, a.y
+      end
+      local k = (t - a.t) / (b.t - a.t)
+      return a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k
+    end
+  end
+  return tr[1].x, tr[1].y
+end
+
+-- Where the copy belongs at time t.
+function oth.trail_pos(o, t)
+  local sx, sy = 0, 0
+  for i = 0, oth.TRAIL.N - 1 do
+    local x, y = oth.trail_at(o.trail, t - oth.TRAIL.LAG_MS - oth.TRAIL.WIN_MS * i / (oth.TRAIL.N - 1))
+    sx, sy = sx + x, sy + y
+  end
+  return sx / oth.TRAIL.N, sy / oth.TRAIL.N
+end
+
+-- One frame of a copy on its trail. False: not possible here, use the old way.
+function oth.glide(o, other, t)
+  local N = _G.__wor_native
+  if not o.trail or oth.freeze or not (N and N.party_walk) then
+    return false
+  end
+  local x, y = oth.trail_pos(o, t)
+  local g = o.gl
+  if not g or t < g.t or t - g.t > 500 then
+    g = { t = t, x = x, y = y, vx = 0, vy = 0, log_t = t, n = 0, moved = 0, stops = 0, back = 0, top = 0, dist = 0 }
+    o.gl = g
+  end
+  local dt = t - g.t
+  if dt > 0 then
+    local vx, vy = (x - g.x) / dt, (y - g.y) / dt
+    local was, now = g.vx * g.vx + g.vy * g.vy, vx * vx + vy * vy
+    g.n = g.n + 1
+    if now > 0.0025 then -- 0.05 units a second
+      g.moved = g.moved + 1
+      g.dist = g.dist + math.sqrt(now) * dt
+      g.top = math.max(g.top, math.sqrt(now))
+      if was > 0.0025 and vx * g.vx + vy * g.vy < 0 then
+        g.back = g.back + 1
+      end
+    elseif was > 0.0025 then
+      g.stops = g.stops + 1
+    end
+    g.vx, g.vy, g.x, g.y, g.t = vx, vy, x, y, t
+  end
+  local v = math.sqrt(g.vx * g.vx + g.vy * g.vy)
+  local ok, done
+  if v > 0.05 then
+    ok, done = pcall(N.party_walk, other, x / 1000, y / 1000,
+      x / 1000 + g.vx / v * oth.TRAIL.AHEAD, y / 1000 + g.vy / v * oth.TRAIL.AHEAD)
+  else
+    ok, done = pcall(N.party_walk, other, x / 1000, y / 1000)
+  end
+  if not ok then
+    status("native walk off: " .. tostring(done))
+    N.party_walk = nil
+  end
+  if not ok or not done then
+    return false
+  end
+  if t - g.log_t >= 2000 then
+    if g.moved > 0 then
+      local okf, f = pcall(io.open, CORR_LOG, "a")
+      if okf and f then
+        f:write(string.format("%s WALK player=%d frames=%d moving=%d speed=%.2f top=%.2f stops=%d back=%d\n",
+          os.date("%H:%M:%S"), o.slot, g.n, g.moved, g.dist / (t - g.log_t), g.top, g.stops, g.back))
+        f:close()
+      end
+    end
+    g.log_t, g.n, g.moved, g.stops, g.back, g.top, g.dist = t, 0, 0, 0, 0, 0, 0
+  end
+  return true
+end
+
 local function corr_reset(corr)
   corr.last_t, corr.ex, corr.ey = nil, nil, nil
   corr.ai_acc, corr.win_min_err, corr.stalled = 0, 1e9, false
@@ -912,6 +1049,11 @@ local function corr_one(o, t)
   if not o.tx or not other or other <= 0 or oth.get(o, "g_rp_other_hidden") == 1
       or oth.get(o, "g_rp_battle_marker") > 0
       or not cf("party_is_active", other) then
+    corr_reset(corr)
+    o.gl = nil
+    return
+  end
+  if oth.glide(o, other, t) then
     corr_reset(corr)
     return
   end
