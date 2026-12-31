@@ -101,7 +101,7 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
   in `server\config.json` sets how many (4 by default, 8 at most).
 - **Battles and towns on another machine** (optional, off by default): the server can use battle and town servers that run in a
   Pterodactyl panel. `python CampaignMP_Phase7\panel_setup.py` asks for the panel's address and an API key, and
-  `"panel": true` in `server\config.json` turns it on. The panel's servers and their image are not part of this repository.
+  `"panel": true` in `server\config.json` turns it on. [pterodactyl/](pterodactyl/README.md) sets the panel up.
 - **Back up** `server\CampaignMP_Phase7\wor.db` (SQLite: accounts and world). Never share the `secrets` folder.
 
 [SECURITY.md](SECURITY.md) says how to report a security problem, what the server checks and what it cannot. This is young
@@ -161,6 +161,7 @@ Close the server and the games before running these.
 | `wse2_native\` | Native hooks into WSE2 (LuaJIT FFI) |
 | `patches\litdum_src\` | Our changes to the module source |
 | `tools\` | Setup, compile and patch tools |
+| `pterodactyl\` | Battle and town servers in a Pterodactyl panel on a Linux machine (optional) |
 | `installer\` | The setup file for players and servers |
 
 ## Why are some files not in the repo?

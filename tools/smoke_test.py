@@ -41,6 +41,7 @@ import sys
 import time
 import traceback
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 DEV = Path(__file__).resolve().parent.parent
@@ -202,13 +203,40 @@ def script_errors(since: float) -> list[str]:
 PANEL = None       # with --panel: the panel's client
 
 
-def panel_log(kind: str, scene: str = "") -> str:
-    """What the Lua of a server in the panel has written down: the place's, or
-    the one of the battle that runs."""
-    module = "LitdumBattle" if kind == "battle" else "LocationMP"
-    port = battle_status()["port"] if kind == "battle" else 0
-    server = next((s for s in PANEL.known if s.kind == kind and (s.scene == scene or s.port == port)), None)
-    return "" if server is None else PANEL.read(server, "game/Modules/%s/lua/poc_status.txt" % module) or ""
+BATTLE_LUA = "Modules/LitdumBattle/lua/"
+
+
+def panel_battle(server: int = 0):
+    return [s for s in PANEL.known if s.kind == "battle"][server]
+
+
+def panel_town(scene: str) -> str:
+    """What the Lua of this place's server in the panel has written down."""
+    server = next(s for s in PANEL.known if s.scene == scene and s.kind != "battle")
+    return PANEL.read(server, "game/Modules/LocationMP/lua/poc_status.txt") or ""
+
+
+def battle_file(name: str, server: int = 0) -> str:
+    """A file of a battle server's Lua, here or in the panel; "" without one."""
+    if PANEL:
+        return PANEL.read(panel_battle(server), "game/" + BATTLE_LUA + name) or ""
+    path = GAME / SLOTS[HOST] / (BATTLE_RT + str(server or "")) / BATTLE_LUA / name
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def panel_script_errors(since: float) -> list[str]:
+    """Of the battles in the panel: each start of a server keeps the log before it."""
+    out = []
+    for server in (panel_battle(0), panel_battle(1)):
+        got = json.loads(PANEL.ask("GET", "/servers/%s/files/list?directory=%%2Flogs" % server.id))
+        for row in got["data"]:
+            a = row["attributes"]
+            if datetime.fromisoformat(a["modified_at"]).timestamp() < since:
+                continue
+            text = PANEL.read(server, "logs/" + a["name"]) or ""
+            (LOGS / ("panel_%s_%s" % (server.port, a["name"]))).write_text(text, encoding="utf-8")
+            out += ["panel %s: %s" % (server.port, ln.strip()[:200]) for ln in text.splitlines() if "SCRIPT ERROR" in ln.upper()]
+    return out
 
 
 def lua_dir(slot: int, runtime: str = RT) -> Path:
@@ -258,14 +286,10 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
     that player's battle window is killed once the fight is on; with retreat,
     that player leaves for good if it is still undecided after 75 s (nobody
     plays the two characters, so the last one standing would never fall)."""
-    battle_lua = GAME / SLOTS[HOST] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
-
     def lua_log() -> str:
-        if PANEL:
-            if battle_status()["state"] == "running":
-                seen.append(panel_log("battle") or seen[-1])
-            return seen[-1]
-        return battle_lua.read_text(encoding="utf-8", errors="replace")
+        if not PANEL or battle_status()["state"] == "running":      # the panel's server is emptied after the battle
+            seen.append(battle_file("poc_status.txt") or seen[-1])
+        return seen[-1]
 
     seen = [""]
     at = battle_status()["last_result_at"]
@@ -307,9 +331,19 @@ def battle_helpers() -> None:
         spawn("battle bridge %d" % slot, SLOTS[slot], lit + "start_battle_bridge.py")
 
 
-def attack_together(party: str, drop: int | None = None) -> None:
+def attack_together(party: str, drop: int | None = None, helper_sees: str = "") -> None:
+    """With helper_sees, player B's copy of the party: both go to it first,
+    because the server lets nobody attack from afar, and it does not wait."""
     before = {s: army(s) for s in (0, 1)}
-    cmd(lua_dir(0), "pve|%s|1" % party)
+    for _ in range(6 if helper_sees else 1):
+        if helper_sees:
+            for slot, copy in ((0, party), (1, helper_sees)):
+                cmd(lua_dir(slot), "op|party_relocate_near_party|0,%s,1" % copy)
+            time.sleep(2)
+        cmd(lua_dir(0), "pve|%s|1" % party)
+        time.sleep(2)
+        if battle_status()["fight_state"] != "idle":
+            break
     wait(lambda _st: battle_status()["fight_state"] == "gathering", 20, "player B is asked to help")
     time.sleep(3)
     say("player B joins: " + cmd(lua_dir(1), "help|1").splitlines()[0])
@@ -381,7 +415,7 @@ def capture_lord(escapes: bool, skip: set) -> None:
          "both players see lord %d" % lord)
     there, helper_sees = lord_of(0, lord), lord_of(1, lord)
     say("player A attacks lord %d (party %s)" % (lord, there["party"]))
-    attack_together(there["party"])
+    attack_together(there["party"], helper_sees=helper_sees["party"])
     time.sleep(12)
     state = {NAMES[s]: (lord_of(s, lord), holds(s, lord)) for s in (0, 1, HOST)}
     for name, (st, n) in state.items():
@@ -561,8 +595,7 @@ def ally_joins_late() -> None:
         raise RuntimeError("player B is in it already")
     cmd(lua_dir(1), "social|6|0")
     wait(lambda _st: battle_status()["participants"] == [0, 1], 10, "player B joins his ally's battle")
-    log = GAME / SLOTS[HOST] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
-    wait(lambda _st: "is here, his army comes" in log.read_text(encoding="utf-8", errors="replace"), 90,
+    wait(lambda _st: "is here, his army comes" in battle_file("poc_status.txt"), 90,
          "his soldiers come onto the field")
     run_battle(before)
     if not any(owner == 1 for owner, _troop in result_rows()):
@@ -591,14 +624,14 @@ def town() -> None:
     spawn("location bridge", SLOTS[0], LIT + "/start_location_bridge.py")
     ask = lua_dir(0) / "location_request.txt"
     began = time.time()
-    before = panel_log("location", "town_6_castle") if PANEL else ""
+    before = panel_town("town_6_castle") if PANEL else ""
     if PANEL:
         say("      the place in the panel: %d lines in its log, the last: %s" % (
             len(before.splitlines()), (before.splitlines() or ["-"])[-1]))
 
     def inside() -> bool:
         if PANEL:
-            text = panel_log("location", "town_6_castle")
+            text = panel_town("town_6_castle")
             return text != before and any("ded tick" in ln and " p" in ln for ln in text.splitlines()[-3:])
         log = towns[HOST] / "poc_status.txt"
         return log.is_file() and log.stat().st_mtime > began and any(
@@ -827,11 +860,18 @@ def tournament() -> None:
     wait(lambda _st: battle_status()["fight_state"] != "idle", 15, "it begins when both are in")
 
     def written(_st) -> bool:
+        if PANEL:
+            return battle_status()["state"] == "running" and "round=3" in battle_file("campaign_state.txt")
         return state.is_file() and state.stat().st_mtime > began and "round=3" in state.read_text(encoding="utf-8")
 
     wait(written, 60, "the battle server has the three rounds")
-    text = re.sub(r"^(round=\d),1,(\d+),\d+\n(?:round=\d,1,.*\n)*", r"\1,1,\2,1\n", state.read_text(encoding="utf-8"), flags=re.M)
-    state.write_text(text, encoding="utf-8", newline="\n")
+    text = re.sub(r"^(round=\d),1,(\d+),\d+\n(?:round=\d,1,.*\n)*", r"\1,1,\2,1\n", battle_file("campaign_state.txt"), flags=re.M)
+    text = re.sub(r"^(round=\d,0,\d+),\d+$", r"\1,4", text, flags=re.M)     # nobody plays the two, their side must win alone
+    if PANEL:
+        for name, data in (("campaign_state.txt", text), ("reload_battle.txt", "1\n")):
+            PANEL.write(panel_battle(), "game/" + BATTLE_LUA + name, data.encode("utf-8"))
+    else:
+        state.write_text(text, encoding="utf-8", newline="\n")
     run_battle(before)
     wait(lambda _st: all("You have won the tournament of" in log(s) for s in (0, 1)), 30, "both have won it")
     wait(lambda _st: [saved_gold(s) - had[s] for s in (0, 1)] == [200, 200], 30, "and have their 200 denars")
@@ -1183,11 +1223,10 @@ def two_battles() -> None:
     if len({b["server"] for b in running_now}) != 2:
         raise RuntimeError("both battles are on one server: %s" % running_now)
     folder = {b["battle_id"]: cache / ("server%d" % b["server"]) if b["server"] else cache for b in running_now}
-    logs = {b["battle_id"]: GAME / SLOTS[HOST] / (BATTLE_RT + str(b["server"] or "")) / "Modules" / "LitdumBattle" / "lua" / "poc_status.txt"
-            for b in running_now}
+    logs = {b["battle_id"]: b["server"] for b in running_now}
 
     def on_field(bid: int) -> bool:
-        return logs[bid].is_file() and "army spawn finished" in logs[bid].read_text(encoding="utf-8", errors="replace")
+        return "army spawn finished" in battle_file("poc_status.txt", logs[bid])
 
     wait(lambda _st: all(on_field(b) for b in logs), 200, "soldiers are on both battlefields")
     if len(battles()) != 2:
@@ -1357,8 +1396,7 @@ def main() -> int:
     began = time.time()
     error = ""
     try:
-        if args.panel:
-            config.write_text(json.dumps(dict(json.loads(settings), panel=True), indent=2), encoding="utf-8")
+        config.write_text(json.dumps(dict(json.loads(settings), panel=args.panel), indent=2), encoding="utf-8")
         play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social,
              args.tavern, args.quests, args.siege, args.kingdom, args.service, args.tournament)
     except KeyboardInterrupt:
@@ -1373,6 +1411,11 @@ def main() -> int:
         stop()
         config.write_bytes(settings)
         found = script_errors(began) or found   # the engine writes the rest on exit
+        if PANEL:
+            try:
+                found = found + panel_script_errors(began)
+            except (OSError, ValueError, KeyError) as exc:
+                error = error or "the panel's logs: %s" % exc
         for p, data in saved.items():
             if data is not None:
                 p.write_bytes(data)

@@ -1,0 +1,81 @@
+{
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-12-31T00:00:00+00:00",
+  "name": "WoR Battle",
+  "author": "wor@example.invalid",
+  "description": "Warband WSE2 battle server under Wine",
+  "features": null,
+  "docker_images": {
+    "WoR (Wine)": "~wor-game:1"
+  },
+  "file_denylist": [],
+  "startup": "bash /start.sh",
+  "config": {
+    "files": "{}",
+    "startup": "{\"done\": \"Starting map\"}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nexit 0\n",
+      "container": "debian:12-slim",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Kind",
+      "description": "battle or location. Leave it.",
+      "env_variable": "WOR_KIND",
+      "default_value": "battle",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|in:battle",
+      "field_type": "text"
+    },
+    {
+      "name": "Map",
+      "description": "Name of the scene.",
+      "env_variable": "WOR_MAP",
+      "default_value": "random_multi_plain_medium",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|alpha_dash|max:64",
+      "field_type": "text"
+    },
+    {
+      "name": "Join password",
+      "description": "Empty: a new one at every start.",
+      "env_variable": "WOR_PASS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|alpha_num|max:32",
+      "field_type": "text"
+    },
+    {
+      "name": "FPS limit",
+      "description": "Frames a second the server calculates.",
+      "env_variable": "WOR_FPS",
+      "default_value": "60",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|integer|between:30,120",
+      "field_type": "text"
+    },
+    {
+      "name": "Sleep (seconds)",
+      "description": "With nobody here for so long the server sleeps and costs no CPU; it wakes when somebody comes. 0: never.",
+      "env_variable": "WOR_SLEEP",
+      "default_value": "60",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|integer|between:0,86400",
+      "field_type": "text"
+    }
+  ]
+}

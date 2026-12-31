@@ -162,6 +162,13 @@ def fighting(server, near=True, helpers=False):
     return host, a, b
 
 
+def joined(fight) -> bool:
+    """Player 1 has come in. The server does that in several steps under its
+    lock; without it the test could see them half done."""
+    with controller.WORLD._lock:
+        return fight["sides"] == [[0, 1], []]
+
+
 def cache_of():
     return controller.battle_cache_dir(controller.WORLD.fight_of(0)["server"])
 
@@ -175,7 +182,7 @@ def test_an_ally_joins_a_battle_that_has_begun(server, monkeypatch, tmp_path):
     (cache / "state.txt").write_text("running")
     b.event("JOIN", "0")
     fight = controller.WORLD.fight_of(0)
-    wait_for(lambda: fight["sides"] == [[0, 1], []], what="the helper")
+    wait_for(lambda: joined(fight), what="the helper")
     assert (cache / ("helper_%d_1.txt" % fight["battle_id"])).read_text() == \
         "human=1,0,%s\narmy=1,0,13,10\n" % json.loads(b.ask("/warband/battle/status")[1])["name"]
     assert '"password"' in b.ask("/warband/battle/status")[1]
@@ -195,7 +202,7 @@ def test_a_helper_who_came_too_late_gets_no_share(server, monkeypatch, tmp_path)
     (cache / "state.txt").write_text("running")
     b.event("JOIN", "0")
     fight = controller.WORLD.fight_of(0)
-    wait_for(lambda: fight["sides"] == [[0, 1], []], what="the helper")
+    wait_for(lambda: joined(fight), what="the helper")
     lit = load_module("litdum_controller", LIT / "external_controller" / "controller.py")
     monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", tmp_path / "battle_cache")
     (cache / "battle_result.txt").write_text("winner=A\narmy=0,0,11,20,17,3,0\narmy=-1,1,21,8,0,8,0\n")

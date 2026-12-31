@@ -39,6 +39,8 @@ are the same, so update both.
   their experience, items and how much is in them, and the experience, attributes and skills of the characters.
   With `"cheat_check": "log"` impossible gains are only written down. A report that is not in the right form is refused in
   both modes.
+- **The panel** (optional, `pterodactyl/`): its API key is kept in the server's `secrets` folder and never goes to a player. The
+  panel and Wings speak plain HTTP and are open to the local network only. The players' UDP ports are the only ones to forward.
 - **Local ports**: the net link on a player's PC (127.0.0.x:80) answers only addresses that begin with this copy's key, and
   nothing that comes from a web page. The server's own port (27100) and the location manager's (8765) listen on 127.0.0.1 and
   need keys that are new at every start.

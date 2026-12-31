@@ -45,7 +45,13 @@
 !/LAUNCHER_PRIME/profile/layout_uv.json
 !/wse2_native/out/lua51.dll
 
+!/pterodactyl/*
+!/pterodactyl/image/*
+
 # Never, whatever the type
+/pterodactyl/petocharts/
+/pterodactyl/image/battle/
+/pterodactyl/image/location/
 __pycache__/
 /_*/
 **/runtime/
