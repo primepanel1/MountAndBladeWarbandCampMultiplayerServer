@@ -48,8 +48,8 @@
           <label class="new">DAVET KODU<input name="invite" autocomplete="off" spellcheck="false"></label>
         </div>
         <div class="two">
-          <label>ŞİFRE<input name="password" type="password"></label>
-          <label class="new">ŞİFRE TEKRAR<input name="again" type="password"></label>
+          <label>ŞİFRE<input name="password" type="password" autocomplete="current-password"></label>
+          <label class="new">ŞİFRE TEKRAR<input name="again" type="password" autocomplete="new-password"></label>
         </div>
         <label class="check"><input type="checkbox" name="remember" checked><span>Beni hatırla</span></label>
         <p class="error" id="login-error" role="alert" hidden></p>
@@ -103,7 +103,6 @@
         <h2>HESAP</h2>
         <div class="row"><span id="account"></span><button type="button" class="big" id="logout">Oturumu kapat</button></div>
         <h2>OYUN</h2>
-        <label>WARBAND KLASÖRÜ<span class="row"><input name="game" spellcheck="false"><button type="button" class="big" id="browse">Gözat</button></span></label>
         <label>OYUN DİLİ<select name="lang"></select></label>
         <h2>SES</h2>
         <div class="row"><label class="check"><input type="checkbox" name="music"><span>Launcher müziği</span></label><input type="range" name="volume" min="0" max="100" aria-label="Müzik sesi"><output></output></div>

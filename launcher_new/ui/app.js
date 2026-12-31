@@ -3,7 +3,9 @@
 // through call(): the Rust side in the real launcher, demo.js in a browser.
 const $ = (q, from = document) => from.querySelector(q), $$ = (q, from = document) => [...from.querySelectorAll(q)];
 const tauri = window.__TAURI__;
-const call = (name, args = {}) => tauri ? tauri.core.invoke(name, args) : window.demo.call(name, args);
+const OWN = ["music", "minimize", "close"];          // done by the window itself, the rest by helper.py
+const call = (name, args = {}) => !tauri ? window.demo.call(name, args)
+  : OWN.includes(name) ? tauri.core.invoke(name) : tauri.core.invoke("ask", { name, args });
 const el = (tag, text = "", cls = "") => Object.assign(document.createElement(tag), { textContent: text, className: cls });
 
 const TEXT = {
@@ -19,12 +21,16 @@ const TEXT = {
   old_client: "Oyunun sürümü sunucununkinden eski. Yeni kurulum dosyasını indirip çalıştır.",
   old_server: "Sunucunun sürümü seninkinden eski. Sunucu sahibi sunucuyu güncellemeli.",
   unreachable: "Sunucuya ulaşılamadı. Adresi ve sunucunun açık olduğunu kontrol et.",
-  no_game: "Warband bulunamadı. Ayarlar'dan oyunun klasörünü seç.",
+  bad_address: "Sunucu adresi yanlış yazılmış. Örnek: sunucu.alanadi.com",
+  twice: "Bu klasörün launcher'ı zaten açık. Önce onu kapat.",
+  helper: "Launcher'ın yardımcı programı çalışmıyor. Launcher'ı kapatıp aç; düzelmezse oyunu yeniden kur.",
+  running: "Oyun zaten açık.",
+  points: "Dağıtılan puanlar fazla.",
   no_steam: "Steam kapalı. Steam'i açıp giriş yap, sonra tekrar dene.",
   crashed: "Oyun açılırken kapandı. Tekrar dene; yine olursa logs klasörünü sunucu sahibine gönder.",
 };
-const why = e => TEXT[e && e.code] || (e && e.text) || String(e);
-const LANGS = { en: "English", tr: "Türkçe", de: "Deutsch", fr: "Français", es: "Español", pl: "Polski", cz: "Čeština", hu: "Magyar", cnt: "中文 (繁體)", cns: "中文 (简体)" };
+const why = e => TEXT[e && e.code] || (e && e.text) || "Beklenmeyen bir hata oldu.";
+let LANGS = { en: "English", tr: "Türkçe", de: "Deutsch", fr: "Français", es: "Español", pl: "Polski", cz: "Čeština", hu: "Magyar", cnt: "中文 (繁體)", cns: "中文 (简体)" };
 const FLAGS = {
   en: '<svg class="flag" viewBox="0 0 30 30"><path fill="#012169" d="M0 0h30v30H0z"/><path stroke="#fff" stroke-width="6" d="M0 0l30 30M30 0L0 30"/><path stroke="#c8102e" stroke-width="2.4" d="M0 0l30 30M30 0L0 30"/><path stroke="#fff" stroke-width="9" d="M15 0v30M0 15h30"/><path stroke="#c8102e" stroke-width="5" d="M15 0v30M0 15h30"/></svg>',
   tr: '<svg class="flag" viewBox="0 0 30 30"><path fill="#e30a17" d="M0 0h30v30H0z"/><circle cx="12.5" cy="15" r="7" fill="#fff"/><circle cx="14.3" cy="15" r="5.6" fill="#e30a17"/><path fill="#fff" d="M23.5 15l-4.6 1.5 2.8-3.9v4.8l-2.8-3.9z"/></svg>',
@@ -107,29 +113,48 @@ $("#login").onsubmit = ev => {
 };
 $("#trust-ok").onchange = ev => { $("#trust-yes").disabled = !ev.target.checked; };
 $("#trust-no").onclick = () => { pending = null; show("login"); };
-$("#trust-yes").onclick = () => login({ ...pending, trust: $("#trust-code").textContent });
+$("#trust-yes").onclick = () => login({ ...pending, trust: true });
 
 // ---- play ----
 const STEPS = ["Sunucuya bağlanıyor", "Oyun dosyaları hazırlanıyor", "Warband açılıyor", "Haritaya giriliyor"];
-let run = 0;
+let run = 0, opened = false, onStep = () => {};
 function step(n, bad) {
   $("#steps").replaceChildren(...STEPS.map((t, i) => el("li", t, i < n ? "done" : i > n ? "" : bad ? "bad" : "now")));
 }
 async function play() {
   const mine = ++run;
   let at = 0;
+  opened = false; quietMusic();
+  onStep = n => { if (mine === run) { at = n; step(n); } };
   show("start"); step(0); error($("#start-error")); $("#start-again").hidden = true; $("#start-back").textContent = "← Vazgeç"; say("Oyun açılıyor…");
   try {
-    await call("play", { onStep: n => { if (mine === run) { at = n; step(n); } } });
+    await call("play");
+    opened = true;
     if (mine === run) { step(STEPS.length); say("Oyun açık. İyi oyunlar!"); $("#start-back").textContent = "← Ana ekran"; }
   } catch (e) {
     if (mine !== run) return;
+    playMusic();
     if (e.code === "session") { state.account = ""; chrome(); show("login"); return loginError(e); }
     step(at, true); error($("#start-error"), why(e)); $("#start-again").hidden = false; $("#start-back").textContent = "← Ana ekran"; say("Oyun açılmadı");
   }
 }
 $("#play").onclick = $("#start-again").onclick = play;
-$("#start-back").onclick = () => { run++; call("cancel"); say("Hazır"); show("home"); };
+$("#start-back").onclick = () => { if (!opened) { run++; call("cancel"); say("Hazır"); playMusic(); } show("home"); };
+function over() { opened = false; run++; state.newHero = false; say("Oyun kapandı"); show("home"); playMusic(); }
+if (tauri) tauri.event.listen("helper", ({ payload: m }) => { if (m.event === "step") onStep(m.n); if (m.event === "over") over(); });
+
+// ---- music ----
+let song = null;
+async function playMusic() {
+  if (!state.music || opened) return quietMusic();
+  if (!song) {
+    const bytes = await call("music").catch(() => null);
+    if (!bytes || !bytes.byteLength || song) return;
+    song = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }))); song.loop = true;
+  }
+  song.volume = state.volume / 100; song.play().catch(() => {});
+}
+function quietMusic() { if (song) song.pause(); }
 
 // ---- character (the rules of game/menu/character.py) ----
 const ATTR = { str: "Güç", agi: "Çeviklik", int: "Zekâ", cha: "Karizma" };
@@ -170,21 +195,20 @@ $("#char-save").onclick = async () => {
 // ---- settings ----
 function fillSettings() {
   const f = $("#settings").elements;
-  f.game.value = state.game; f.music.checked = state.music; f.volume.value = state.volume; f.volume.nextElementSibling.value = state.volume;
+  f.music.checked = state.music; f.volume.value = state.volume; f.volume.nextElementSibling.value = state.volume;
   f.lang.replaceChildren(...Object.entries(LANGS).map(([k, n]) => new Option(n, k, false, k === state.lang)));
   $("#account").textContent = state.account + " · " + state.server;
 }
-const keep = async change => { Object.assign(state, change); chrome(); await call("save_settings", { settings: { game: state.game, lang: state.lang, music: state.music, volume: state.volume } }); };
+const keep = async change => { Object.assign(state, change); chrome(); playMusic(); await call("save_settings", { settings: { lang: state.lang, music: state.music, volume: state.volume } }); };
 $("#settings").onsubmit = ev => { ev.preventDefault(); $("#save").click(); };
 $("[name=volume]").oninput = ev => { ev.target.nextElementSibling.value = ev.target.value; };
 $("#save").onclick = async () => {
   const f = $("#settings").elements;
-  try { await keep({ game: f.game.value.trim(), lang: f.lang.value, music: f.music.checked, volume: +f.volume.value }); say("Ayarlar kaydedildi"); show("home"); } catch (e) { say(why(e)); }
+  try { await keep({ lang: f.lang.value, music: f.music.checked, volume: +f.volume.value }); say("Ayarlar kaydedildi"); show("home"); } catch (e) { say(why(e)); }
 };
-$("#browse").onclick = async () => { const p = await call("browse"); if (p) $("#settings").elements.game.value = p; };
 $("#logout").onclick = async () => { state = await call("logout"); hero = null; chrome(); say("Oturum kapandı"); show("login"); };
-$("#music").onclick = () => keep({ music: !state.music });
-$("#lang").onclick = () => { if (state.account) show("settings"); else keep({ lang: state.lang === "en" ? "tr" : "en" }); };
+$("#music").onclick = () => keep({ music: !state.music }).catch(e => say(why(e)));
+$("#lang").onclick = () => { if (state.account) show("settings"); else keep({ lang: state.lang === "en" ? "tr" : "en" }).catch(e => say(why(e))); };
 $("#update").onclick = $("#login-update").onclick = () => call("open_update");
 $("#min").onclick = () => call("minimize");
 $("#close").onclick = $("#quit").onclick = () => call("close");
@@ -219,8 +243,20 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
 }
 
 async function start() {
-  state = await call("start"); hero = null; chrome(); say("Hazır");
+  try { state = await call("start"); } catch (e) { show("login"); $("#enter").disabled = true; return loginError(e); }
+  if (state.languages) LANGS = state.languages; hero = null; chrome(); say("Hazır");
   const f = $("#login").elements; f.server.value = state.server; f.name.value = state.account || state.lastName; first(false);
-  show(state.account ? "home" : "login");
+  show(state.account ? "home" : "login"); playMusic();
+  call("update").then(v => { state.update = v || state.update; chrome(); }).catch(() => {});
+  if (!state.account) return;
+  // The window is up; whether the remembered login still counts comes after.
+  try {
+    const { newHero } = await call("session") || {};
+    if (newHero !== undefined) state.newHero = newHero;
+    if (!$("#s-character").hidden) drawCharacter();
+  } catch (e) {
+    if (e.code === "unreachable" || opened || !$("#s-start").hidden) return;
+    state.account = ""; chrome(); show("login"); loginError(e);
+  }
 }
 start();

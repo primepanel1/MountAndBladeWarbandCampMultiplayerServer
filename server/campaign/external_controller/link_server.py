@@ -827,7 +827,9 @@ class LinkConn:
             self.hub.log_err("LINK %s refused: %s" % (self.peer, exc))
             self.send_lines(["DENIED|%s|%s" % (exc.code, exc)])
             return False
-        self.send_lines(["WELCOME|" + json.dumps({k: who[k] for k in ("slot", "name", "token")})])
+        answer = {k: who[k] for k in ("slot", "name", "token")}
+        answer["fresh"] = not self.hub.player_state.get(int(who["slot"]))    # no character kept yet
+        self.send_lines(["WELCOME|" + json.dumps(answer)])
         if who["purpose"] != "game":
             return False
         self.name, self.account, self.since = str(who["name"]), who["account"], time.time()

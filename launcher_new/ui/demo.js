@@ -5,7 +5,6 @@ if (!window.__TAURI__) window.demo = (() => {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const zero = keys => Object.fromEntries(keys.split(" ").map(k => [k, 0]));
   const base = { version: "0.11.0", update: "", server: "sunucu.ornek.com", account: "Baldur", lastName: "", lang: "tr", music: false, volume: 38, newHero: true,
-    game: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\MountBlade Warband",
     character: { gender: 0, attrs: { str: 4, agi: 4, int: 4, cha: 4 }, profs: { one_handed: 15, two_handed: 15, polearms: 15, archery: 15, crossbows: 15, throwing: 15 },
       skills: zero("ironflesh power_strike power_throw power_draw weapon_master shield athletics riding horse_archery looting trainer tracking tactics pathfinding spotting inventory_management wound_treatment surgery first_aid engineer persuasion prisoner_management leadership trade") } };
   let now = structuredClone(base), fail = {};
@@ -14,10 +13,9 @@ if (!window.__TAURI__) window.demo = (() => {
     ping: async () => { await wait(400); if (fail.ping) throw { code: "unreachable" }; return 24; },
     login: async ({ data }) => { await wait(600); if (fail.login && !data.trust) throw fail.login; now = { ...now, account: data.name, server: data.server }; return structuredClone(now); },
     logout: async () => { now = { ...now, lastName: now.account, account: "" }; return structuredClone(now); },
-    play: async ({ onStep }) => { for (let i = 0; i < 4; i++) { onStep(i); await wait(900); if (fail.play && i === 2) throw fail.play; } },
+    play: async () => { for (let i = 0; i < 4; i++) { onStep(i); await wait(900); if (fail.play && i === 2) throw fail.play; } },
     save_settings: async ({ settings }) => { Object.assign(now, settings); },
     save_character: async ({ character }) => { now.character = character; },
-    browse: async () => "D:\\Oyunlar\\MountBlade Warband",
   };
   const set = (change, errors = {}) => { now = { ...structuredClone(base), ...change }; fail = errors; return start(); };
   const VIEWS = {

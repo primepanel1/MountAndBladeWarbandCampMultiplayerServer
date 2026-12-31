@@ -44,6 +44,12 @@
 !/launcher/Mount_&_Blade_Warband_logo.png
 !/launcher/profile/layout_uv.json
 !/launcher_new/ui/**
+!/launcher_new/src-tauri/Cargo.toml
+!/launcher_new/src-tauri/Cargo.lock
+!/launcher_new/src-tauri/tauri.conf.json
+!/launcher_new/src-tauri/src/*.rs
+!/launcher_new/src-tauri/build.rs
+!/launcher_new/src-tauri/capabilities/main.json
 !/wse2_native/out/lua51.dll
 
 !/pterodactyl/*
