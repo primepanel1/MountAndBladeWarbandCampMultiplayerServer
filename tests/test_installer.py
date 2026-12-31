@@ -143,3 +143,21 @@ def test_the_setup_file_has_the_launchers_helper_but_not_its_source():
     files = {}
     build_installer.add_source(files)
     assert [n for n in files if n.startswith("launcher_new/")] == [build_installer.build_launcher.HELPER]
+
+
+@pytest.mark.parametrize("before,ops", [
+    ("902 1 0 1907 1 0", 6), ("902 1 0 5101 1 0 5112 2 1585267068834414598 0 1907 1 0", 8)])
+def test_quit_in_a_town_calls_the_towns_own_script(tmp_path, before, ops):
+    """31.12.2026: a fresh installation called the battle's, which is not there."""
+    sys.path.insert(0, str(DEV / "server" / "towns"))
+    import patch_location_mp as towns
+
+    line = "-62.000000  %d 2071 1 7 4 0 31 2 7 8 %s 3 0 \n"
+    menu, strings = tmp_path / "presentations.txt", tmp_path / "quick_strings.txt"
+    menu.write_text("presentationsfile version 1\n" + line % (ops, before), encoding="utf-8")
+    strings.write_text("1\nqstr_first first\n", encoding="utf-8")
+    ours = towns.patch_escape_quit_to_lua(menu, strings)
+    want = line % (7, "902 1 0 5101 1 0 5112 2 %d 0" % ours)
+    assert menu.read_text(encoding="utf-8").splitlines()[1].split() == want.split()
+    towns.patch_escape_quit_to_lua(menu, strings)         # every start does it again
+    assert menu.read_text(encoding="utf-8").splitlines()[1].split() == want.split()

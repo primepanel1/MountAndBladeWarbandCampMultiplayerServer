@@ -374,9 +374,13 @@ def patch_escape_quit_to_lua(prsnt_path: Path, qs_path: Path) -> int:
     qstr = OPMASK_QUICK_STRING | qidx
     text = prsnt_path.read_text(encoding="utf-8", errors="replace")
     old = "902 1 0 1907 1 0"
+    op_delta = 1            # finish_mission = 1 engine op; lua set_top + call = 2
+    # A module made from today's source already calls the battle's quit here,
+    # which a town does not have: ours takes the place of all three.
+    battle = re.search(r"902 1 0 %d 1 0 %d 2 (\d+) 0 1907 1 0" % (LUA_SET_TOP, LUA_CALL), text)
+    if battle:
+        old, op_delta = battle.group(0), -1
     new = "902 1 0 %d 1 0 %d 2 %d 0" % (LUA_SET_TOP, LUA_CALL, qstr)
-    # finish_mission = 1 engine op; lua set_top + call = 2 ops (+1 net).
-    op_delta = 1
     changed = False
     if old in text:
         lines = []
@@ -399,13 +403,13 @@ def patch_escape_quit_to_lua(prsnt_path: Path, qs_path: Path) -> int:
                 declared = int(parts[1])
                 # finish_mission(60) -> lua quit must be 61
                 if old not in bare and declared == 60:
-                    fixed = _bump_script_op_count(bare, op_delta)
+                    fixed = _bump_script_op_count(bare, 1)
                     if fixed != bare:
                         line = fixed + ("\n" if line.endswith("\n") else "")
                         changed = True
                         print(
                             "repaired escape Quit op count %d -> %d"
-                            % (declared, declared + op_delta)
+                            % (declared, declared + 1)
                         )
             lines.append(line)
         text = "".join(lines)
