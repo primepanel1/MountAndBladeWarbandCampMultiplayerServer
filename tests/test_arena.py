@@ -47,7 +47,7 @@ def test_two_in_the_town_fight_on_one_side(server, town):
     wait_for(lambda: server.relaunches == 1, what="the fight")          # all are here: nobody waits a minute
     fight = controller.WORLD.fight_of(0)
     assert (fight["sides"], fight["scene"], fight["npc"]) == ([[0, 1], []], "town_1_arena", None)
-    assert all(server.hub.towns.has_played(s, TOWN) for s in (0, 1))
+    wait_for(lambda: all(server.hub.towns.has_played(s, TOWN) for s in (0, 1)), what="the note that they played")
 
 
 def test_a_full_tournament_begins_at_once(server, town):

@@ -78,8 +78,8 @@ def _short(folder: Path) -> Path:
 
 
 def plain(folder: Path) -> Path:
-    """The same folder by a name without letters like \u015f: with them PostgreSQL
-    cannot make a database."""
+    """The same folder by a name without letters like \u015f: PostgreSQL's programs
+    only understand those of this Windows' own language, and not all of them."""
     if os.name != "nt" or str(folder).isascii():
         return folder
     import _winapi
@@ -98,6 +98,11 @@ def plain(folder: Path) -> Path:
     if not os.path.samefile(link, folder):
         raise DatabaseError("%s leads somewhere else: delete it" % link)
     return link
+
+
+def _arg(path: Path) -> str:
+    """A file or folder of ours, as PostgreSQL's programs can be told."""
+    return str(plain(path.parent) / path.name)
 
 
 def _call(args: list, log: Path) -> int:
@@ -149,8 +154,8 @@ def _create(data: Path, key: Path, settings: str) -> None:
     if os.name == "nt":         # PostgreSQL gives up elevated rights: the user needs his own here
         subprocess.run(["icacls", str(new), "/grant", getpass.getuser() + ":(OI)(CI)F"], stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **HIDDEN)
-    if _call([program("initdb"), "-D", str(new), "-U", USER, "-E", "UTF8", "--locale=C", "-A", "scram-sha-256",
-              "--pwfile", str(key), "--no-instructions"], log):
+    if _call([program("initdb"), "-D", _arg(new), "-U", USER, "-E", "UTF8", "--locale=C", "-A", "scram-sha-256",
+              "--pwfile", _arg(key), "--no-instructions"], log):
         raise DatabaseError("the database could not be made:\n" + _tail(log))
     with (new / "postgresql.conf").open("a", encoding="utf-8") as f:
         f.write(SETTINGS + settings)
@@ -194,7 +199,7 @@ def _start(data: Path, key: Path) -> str:
             data, made, have.group(1) if have else "broken"))
     for _ in range(3):          # somebody may take the port in between
         log.write_bytes(b"")
-        rc = _call([program("pg_ctl"), "start", "-w", "-t", str(START_SEC), "-D", str(data),
+        rc = _call([program("pg_ctl"), "start", "-w", "-t", str(START_SEC), "-D", _arg(data),
                     "-o", "-p %d" % _free_port()], log)
         url = "" if rc else _running(data, key)
         if url:
@@ -233,7 +238,7 @@ def users(db) -> int:
 def stop(data: Path = DATA) -> bool:
     if not (data / "postmaster.pid").is_file():
         return True
-    return _call([program("pg_ctl"), "stop", "-m", "fast", "-w", "-D", str(data)],
+    return _call([program("pg_ctl"), "stop", "-m", "fast", "-w", "-D", _arg(data)],
                  data.with_name(data.name + ".log")) == 0
 
 
@@ -252,12 +257,13 @@ def watch(data: Path, key: Path, idle: float) -> None:
 
 
 # ---- copies for the owner ----
-def _tool(name: str, url: str, *args: str) -> None:
-    """The password goes through the environment: a command line can be read by others."""
+def _tool(name: str, url: str, *args: str, **files) -> None:
+    """files: stdin or stdout, opened here, whatever their names are.
+    The password goes through the environment: a command line can be read by others."""
     parts = conninfo.conninfo_to_dict(url)
     env = dict(os.environ, PGPASSWORD=str(parts.pop("password", "") or ""))
     run = subprocess.run([program(name), "-d", conninfo.make_conninfo("", **parts), *args], env=env,
-                         stdin=subprocess.DEVNULL, capture_output=True, **HIDDEN)
+                         stderr=subprocess.PIPE, **{"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, **files}, **HIDDEN)
     if run.returncode:
         raise DatabaseError("%s: %s" % (name, run.stderr.decode("utf-8", errors="replace").strip()))
 
@@ -265,13 +271,15 @@ def _tool(name: str, url: str, *args: str) -> None:
 def backup(url: str, file: Path) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     part = file.with_name(file.name + ".part")
-    _tool("pg_dump", url, "-Fc", "-f", str(part))
+    with part.open("wb") as out:
+        _tool("pg_dump", url, "-Fc", stdout=out)
     part.replace(file)
 
 
 def restore(url: str, file: Path) -> None:
     """All of it or nothing."""
-    _tool("pg_restore", url, "--clean", "--if-exists", "--no-owner", "--single-transaction", str(file))
+    with file.open("rb") as copy:
+        _tool("pg_restore", url, "--clean", "--if-exists", "--no-owner", "--single-transaction", stdin=copy)
 
 
 if __name__ == "__main__":

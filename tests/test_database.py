@@ -156,8 +156,8 @@ def test_a_first_start_that_was_broken_off(campaign):
 
 
 @pytest.mark.parametrize("short_names", [True, False])
-def test_a_folder_with_turkish_letters(tmp_path, monkeypatch, short_names):
-    home = tmp_path / "Oyunlar\u0131m \u015f\u011f" / "pgsql"
+def test_a_folder_with_letters_windows_does_not_know(tmp_path, monkeypatch, short_names):
+    home = tmp_path / "Oyunlar\u0131m \u0418\u0433\u0440\u044b" / "pgsql"     # no code page has both
     shutil.copytree(Path(pg_server.program("postgres")).parent.parent, home)
     monkeypatch.setenv("WOR_PGSQL", str(home / "bin"))
     monkeypatch.setenv("ProgramData", str(tmp_path / "ProgramData"))
@@ -168,7 +168,10 @@ def test_a_folder_with_turkish_letters(tmp_path, monkeypatch, short_names):
     url = pg_server.ensure(data, data.parent / "secrets" / "database.key", idle=2)
     db = store.Store(url)
     db.save_world({"a": "\u0131"})
-    pg_server.backup(url, home.parent / "backup.dump")
+    copy = home.parent / "backup \u0131\u0418.dump"
+    pg_server.backup(url, copy)
+    db.save_world({"a": "b"})
+    pg_server.restore(url, copy)
     assert db.load_world() == {"a": "\u0131"}
     db.close()
     assert pg_server.stop(data)
