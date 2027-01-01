@@ -73,6 +73,33 @@ def patch_presentations(prsnt_path: Path, qs_path: Path) -> int:
     return qidx
 
 
+# What the engine's multiplayer asks a player. Here the server knows his side,
+# his soldier and what he carries, so nobody is asked.
+QUESTIONS = ("multiplayer_welcome_message", "multiplayer_team_select", "multiplayer_troop_select", "multiplayer_item_select")
+
+
+def patch_questions(prsnt_path: Path) -> int:
+    """Each of them closes before it shows anything. Returns how many changed."""
+    lines = prsnt_path.read_text(encoding="utf-8", errors="replace").split("\n")
+    changed = 0
+    for i, line in enumerate(lines):
+        head = line.split()
+        if len(head) != 4 or head[0][6:] not in QUESTIONS or not head[0].startswith("prsnt_"):
+            continue
+        shut = "-60.000000  1 %d 1 0 " % PRESENTATION_SET_DURATION
+        triggers = range(i + 1, i + 1 + int(head[3]))
+        if lines[i + 1] == shut:
+            continue
+        for at in triggers:
+            when = lines[at].split()[0]
+            lines[at] = shut if at == i + 1 else when + "  0 "
+        changed += 1
+    if changed:
+        prsnt_path.write_text("\n".join(lines), encoding="utf-8")
+        print("side, soldier and equipment are not asked any more:", changed)
+    return changed
+
+
 def patch_scripts(scripts_path: Path) -> None:
     text = scripts_path.read_text(encoding="utf-8", errors="replace")
     if "wse_initial_window_start" in text:
@@ -284,6 +311,7 @@ def patch_all(mod: Path | None = None) -> int:
     fix_header_ops(lua_dir / "msfiles" / "header_operations.py")
     patch_scripts(mod / "scripts.txt")
     patch_presentations(mod / "presentations.txt", mod / "quick_strings.txt")
+    patch_questions(mod / "presentations.txt")
     qstr = patch_simple_triggers(mod / "simple_triggers.txt", mod / "quick_strings.txt")
     patch_battle_mission(mod / "mission_templates.txt", qstr)
     copy_shaders()

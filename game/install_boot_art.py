@@ -29,6 +29,7 @@ OVERRIDE_NAMES = {
     "main_menu_nord.dds",
     "escape_menu.dds",
     "mp_ui_bg.dds",         # behind the engine's server list while a game connects (battle and town only)
+    "mp_ui_profile.dds",    # behind its profile screen, where a lost connection ends (the same)
 }
 MARKER = ".boot_art_overlay"
 BAR_COLOUR = 0xFF264A80        # the loading bar's filling: dark blue; the game's own is 0xFFFF6541
@@ -63,7 +64,8 @@ def bake_boot_art() -> Path:
         for name in ("loadscreen2.dds", "load_screen_2.dds", "main_menu_nord.dds"):
             shutil.copyfile(art / "loadscreen.dds", art / name)
         if place != "map":
-            shutil.copyfile(art / "loadscreen.dds", art / "mp_ui_bg.dds")
+            write_dxt1_dds(art / "mp_ui_bg.dds", join_picture(im, JOIN_TEXT[place]))
+            write_dxt1_dds(art / "mp_ui_profile.dds", join_picture(im, ""))
         # Engine ESC parchment texture (1024x512).
         dark = picture(MENU_PICTURE)
         menu = Image.open(dark if dark.is_file() else src).convert("RGB")
@@ -73,6 +75,41 @@ def bake_boot_art() -> Path:
         _cover_resize(im, 340, 275).convert("RGB").save(art / "main.bmp", format="BMP")     # module list splash
         print("boot art baked:", place, "from", src.name)
     return BOOT_ART
+
+
+JOIN_TEXT = {"battle": "Joining the battle...", "town": "Entering the town..."}
+
+
+def join_picture(im, text: str):
+    """The picture as the first loading screen has it: our logo in the corner
+    and, for the bar that wor_native.lua puts there, a line under it."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    from start_pause_poc import _launcher_logo_png
+
+    w, h = 1920, 1080
+    im = im.convert("RGB").resize((w, h), Image.Resampling.LANCZOS).convert("RGBA")
+    png = _launcher_logo_png()
+    if png is not None:
+        logo = Image.open(png).convert("RGBA")
+        logo = logo.crop(logo.getbbox())
+        size = min(430 / logo.width, 130 / logo.height)
+        logo = logo.resize((round(logo.width * size), round(logo.height * size)), Image.Resampling.LANCZOS)
+        im.alpha_composite(logo, (100, 32))
+    if text:
+        font = None
+        for name in ("constanb.ttf", "georgiab.ttf", "arialbd.ttf"):
+            try:
+                font = ImageFont.truetype(name, 38)
+                break
+            except OSError:
+                continue
+        if font is not None:
+            at = (w // 2, round(h * 0.934))
+            dark = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            ImageDraw.Draw(dark).text(at, text, font=font, anchor="mm", fill=(0, 0, 0, 255), stroke_width=5, stroke_fill=(0, 0, 0, 255))
+            im.alpha_composite(dark.filter(ImageFilter.GaussianBlur(6)))
+            ImageDraw.Draw(im).text(at, text, font=font, anchor="mm", fill=(240, 226, 196, 255))
+    return im.convert("RGB").resize((2048, 1024), Image.Resampling.LANCZOS)
 
 
 def _is_junction(path: Path) -> bool:

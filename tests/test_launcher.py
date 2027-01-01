@@ -324,7 +324,7 @@ def test_the_loading_screens_differ_by_place(tmp_path, monkeypatch):
     for place in ("map", "town", "battle"):
         made = {n for n in boot.OVERRIDE_NAMES | {"main.bmp"} if (boot.art_of(place) / n).is_file()}
         # Behind the server list; the map's game has no list and keeps the picture it knows.
-        assert boot.OVERRIDE_NAMES | {"main.bmp"} == made | ({"mp_ui_bg.dds"} if place == "map" else set())
+        assert boot.OVERRIDE_NAMES | {"main.bmp"} == made | ({"mp_ui_bg.dds", "mp_ui_profile.dds"} if place == "map" else set())
 
 
 def test_a_picture_we_do_not_make_stays_the_games(tmp_path, monkeypatch):

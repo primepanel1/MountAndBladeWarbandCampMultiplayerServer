@@ -11,15 +11,13 @@ local JOIN_FILE = "join_now.txt"
 
 local EVENT_CHANGE_TEAM = 19
 local EVENT_CHANGE_TROOP = 20
-local PRSNT_TEAM_SELECT = 5
-local PRSNT_TROOP_SELECT = 6
 local PRSNT_GAME_START = 72
 local EK_ITEM0, EK_ITEM1, EK_ITEM2, EK_ITEM3 = 0, 1, 2, 3
 local EK_HEAD, EK_BODY, EK_FOOT, EK_GLOVES, EK_HORSE = 4, 5, 6, 7, 8
 local SLOT_SELECTED_BEGIN = 2
 local MT_BATTLE = 42
 local MAX_CONNECTS = 1
-local INTERVAL = 90
+local INTERVAL = 5           -- frames of the (hidden) main menu before the join
 
 local tick_n = 0
 local frames = 0
@@ -302,25 +300,12 @@ local function try_playable()
   local ok2, err2 = pcall(function()
     return game.multiplayer_send_int_to_server(EVENT_CHANGE_TROOP, troop)
   end)
-  local ui = "skip"
-  if spawn_tries == 2 then
-    local ok3, err3 = pcall(function()
-      return game.start_presentation(PRSNT_TEAM_SELECT)
-    end)
-    ui = tostring(ok3) .. "/" .. tostring(err3)
-  elseif spawn_tries == 3 then
-    local ok3, err3 = pcall(function()
-      return game.start_presentation(PRSNT_TROOP_SELECT)
-    end)
-    ui = tostring(ok3) .. "/" .. tostring(err3)
-  end
   status(
     "play try=" .. spawn_tries
       .. " team=" .. team
       .. " troop=" .. troop
       .. " t_ok=" .. tostring(ok1) .. "/" .. tostring(err1)
       .. " tr_ok=" .. tostring(ok2) .. "/" .. tostring(err2)
-      .. " ui=" .. ui
   )
 end
 
@@ -1765,6 +1750,25 @@ local function server_list_frame()
   return true
 end
 
+-- Before the battle the main menu and the profile are only passed through,
+-- hidden. Whoever is still on one after a while would look at an empty window:
+-- close it, the bridge shows the map again and joins once more.
+local MENU_GUARD_S = 10
+local menu_since = nil
+local function menu_guard(idx)
+  local name = N_.screen_name(idx)
+  if name ~= "main_menu" and (name ~= "profile" or mission_ever or net_wait_until or exit_at
+      or os.time() < connecting_until or N_.net_error_code() ~= 0) then
+    menu_since = nil
+    return
+  end
+  menu_since = menu_since or os.time()
+  if os.time() - menu_since >= MENU_GUARD_S then
+    status("WOR " .. name .. " for " .. MENU_GUARD_S .. " s without a join, exit")
+    os.exit(0)
+  end
+end
+
 local function on_frame(idx, this, dt)
   if exit_at and os.time() >= exit_at then
     status("WOR exit after box")
@@ -1773,6 +1777,7 @@ local function on_frame(idx, this, dt)
   N_.hold_options()
   native_cmd_poll()
   profile_guard(idx)
+  menu_guard(idx)
   if box_close_at and idx == 0 and os.time() >= box_close_at then
     box_close_at = nil
     status("WOR box auto-closed")

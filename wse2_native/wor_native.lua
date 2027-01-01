@@ -287,30 +287,117 @@ function M.pump_net_error()
   ffi.cast("void(__thiscall*)(void*)", M.addr(M.NET_ERROR_VA))(M.ptr(M.NET_STATE_VA))
 end
 
--- ============ The engine's server list ============
--- A connect runs from this screen's frame, so the screen has to be open, but
--- nobody needs to see it: everything on it is hidden and only its background
--- is left, which wears our loading picture (mp_ui_bg.dds, install_boot_art.py).
--- The screen keeps its window at +0x58, a window its parts at +0x270 (a vector),
--- and a part is not drawn while bit 0 of +0x16c is set (0x68c430 sets it).
+-- ============ The engine's own menus while a game joins ============
+-- A join passes through three screens nobody needs to see: the main menu, the
+-- server list (the connect runs from its frame, so it has to be open) and the
+-- profile. Everything on them is hidden and cannot be clicked; the last two
+-- keep their background, which wears our picture (mp_ui_bg.dds and
+-- mp_ui_profile.dds, install_boot_art.py). The list also gets a loading bar.
+-- A screen keeps its window at +0x58, a window its parts at +0x270 (a vector).
+-- Of a part: bit 0 of +0x16c, not drawn (0x68c430 sets it); +0xd8, what the
+-- mouse did to it since the last frame (0x68af50 reads it).
 M.PART_HIDE_VA = 0x68c430
 M.PART_ADD_VA  = 0x621300
+M.PART_EVENT_VA = 0x68af50
+M.VEILED_SCREENS = { "server_list", "main_menu", "profile" }
 M.list_idx = nil
+M.veiled_idx = {}                                -- index -> name
+
+-- The bar is made the way the loading screen makes its own (0x4e4fa0).
+M.BAR_CODE = {
+  new   = { 0x858194, "558bec83ec10eb0d" },      -- operator new
+  part  = { 0x689840, "558bec83ec0856d9053c39a0", 8 },  -- a part's constructor (an address follows)
+  mesh  = { 0x6699b0, "558bec83ec50538b5d08568b" },     -- finds a mesh by its name
+  copy  = { 0x647f80, "558bec515356576890020000" },
+  place = { 0x64be70, "558bec83e4f883ec24535657" },     -- a mesh's corners: from, to
+}
+M.MESHES_VA = 0xa5a630
+-- left, bottom, right, top; the screen is 1 wide and 0.75 high
+M.BAR_FRAME = { 0.100, 0.0800, 0.900, 0.1080 }
+M.BAR_FILL  = { 0.1084, 0.0860, 0.8892, 0.1010 }
+M.bar = nil
+
+local function starts(va, hex)
+  return ffi.string(M.ptr(va), #hex / 2) == (hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+local function bar_mesh(name)
+  -- the engine's string: ?, text, room, length, room for 48
+  local str, text = ffi.new("uint32_t[16]"), nil
+  text = ffi.cast("char*", str + 4)
+  ffi.copy(text, name)
+  str[1], str[2], str[3] = tonumber(ffi.cast("uintptr_t", text)), 0x30, #name
+  local found = ffi.cast("void*(__thiscall*)(void*, void*)", M.ptr(M.BAR_CODE.mesh[1]))(M.ptr(M.MESHES_VA), str)
+  if found == nil then return nil end
+  local copy = ffi.cast("void*(__thiscall*)(void*)", M.ptr(M.BAR_CODE.copy[1]))(found)
+  return copy ~= nil and copy or nil
+end
+
+local function bar_place(mesh, box, share)
+  local from, to = ffi.new("float[2]", box[1], box[2]), ffi.new("float[2]", box[1] + (box[3] - box[1]) * share, box[4])
+  ffi.cast("void(__thiscall*)(void*, float*, float*)", M.ptr(M.BAR_CODE.place[1]))(mesh, from, to)
+end
+
+local function bar_part(window, mesh, box, share)
+  local part = ffi.cast("void*(__cdecl*)(size_t)", M.ptr(M.BAR_CODE.new[1]))(0x230)
+  part = ffi.cast("void*(__thiscall*)(void*)", M.ptr(M.BAR_CODE.part[1]))(part)
+  local function method(slot, kind)
+    return ffi.cast(kind, ffi.cast("void*", M.u32(ffi.cast("uint8_t*", M.u32(part, 0)), slot)))
+  end
+  method(0xf8, "void(__thiscall*)(void*, float*)")(part, ffi.new("float[2]", 0, 0))         -- position
+  method(0x78, "void(__thiscall*)(void*, float*)")(part, ffi.new("float[2]", 1, 0.04))      -- size
+  method(0x94, "void(__thiscall*)(void*, int, void*)")(part, 0, mesh)
+  bar_place(mesh, box, share)
+  ffi.cast("void(__thiscall*)(void*, void*)", M.ptr(M.PART_ADD_VA))(window, part)
+  return tonumber(ffi.cast("uintptr_t", part))
+end
+
+-- How full after so many seconds: quick at first, never quite full.
+function M.bar_share(seconds)
+  return 0.95 - 0.60 * math.exp(-seconds / 4)
+end
+
+function M.make_bar(window)
+  local frame, fill = bar_mesh("progressbar"), bar_mesh("progressbar_handle")
+  if not frame or not fill then return {} end
+  local bar = { mine = {}, since = os.clock(), fill = fill }
+  bar.mine[bar_part(window, frame, M.BAR_FRAME, 1)] = true
+  bar.mine[bar_part(window, fill, M.BAR_FILL, M.bar_share(0))] = true
+  return bar
+end
+
+-- The parts of the screen on top, if it is one of ours to hide.
+local function veiled_parts()
+  local idx = M.top_screen()
+  if not idx or not M.veiled_idx[idx] then return nil end        -- a closed one's parts are gone
+  local at = M.u32(M.screen(idx), 0x58)
+  if at == 0 then return nil end
+  local window = ffi.cast("uint8_t*", at)
+  local first, last = M.u32(window, 0x270), M.u32(window, 0x274)
+  if first == 0 or last < first or last - first > 4 * 500 then return nil end
+  local parts = {}
+  for p = first, last - 4, 4 do
+    local part = M.u32(ffi.cast("uint8_t*", p))
+    if part ~= 0 then parts[#parts + 1] = part end
+  end
+  return parts, window, idx
+end
 
 function M.veil_list()
-  if not M.list_idx then return 0 end
-  local open = false
-  for _, i in ipairs(M.screen_stack()) do open = open or i == M.list_idx end
-  if not open then return 0 end                  -- its parts are gone with it
-  local window = M.u32(M.screen(M.list_idx), 0x58)
-  if window == 0 then return 0 end
-  window = ffi.cast("uint8_t*", window)
-  local first, last = M.u32(window, 0x270), M.u32(window, 0x274)
-  if first == 0 or last < first or last - first > 4 * 500 then return 0 end
-  local n = 0
-  for at = first, last - 4, 4 do
-    local part = M.u32(ffi.cast("uint8_t*", at))
-    if part ~= 0 then
+  local parts, window, idx = veiled_parts()
+  if not parts then return 0 end
+  if idx == M.list_idx and M.bar_on then
+    if not M.bar then
+      M.bar = {}                                 -- one try for each time it opens
+      local ok, bar = pcall(M.make_bar, window)
+      if ok then M.bar = bar elseif M.log then M.log("no loading bar: " .. tostring(bar)) end
+    elseif M.bar.fill then
+      bar_place(M.bar.fill, M.BAR_FILL, M.bar_share(os.clock() - M.bar.since))
+    end
+  end
+  local n, mine = 0, idx == M.list_idx and M.bar and M.bar.mine or {}
+  for _, part in ipairs(parts) do
+    if not mine[part] then
       local flags = ffi.cast("uint8_t*", part) + 0x16c
       if flags[0] % 2 == 0 then flags[0] = flags[0] + 1 end
       n = n + 1
@@ -319,15 +406,28 @@ function M.veil_list()
   return n
 end
 
--- From now on the list is never seen. Needs hook_screen_push and hook_frames.
-function M.hide_server_list()
-  local function starts(va, hex)
-    return ffi.string(M.ptr(va), #hex / 2) == (hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
+-- Before the screen's own frame looks: nobody clicked anything.
+function M.deafen()
+  for _, part in ipairs(veiled_parts() or {}) do
+    ffi.cast("uint32_t*", part + 0xd8)[0] = 0
   end
-  if not (starts(M.PART_HIDE_VA, "83896c01000001c3") and starts(M.PART_ADD_VA, "558bec568bf18d4508508d8e70020000")) then
+end
+
+-- From now on these screens are never seen. Needs hook_screen_push and hook_frames.
+function M.hide_server_list()
+  if not (starts(M.PART_HIDE_VA, "83896c01000001c3") and starts(M.PART_ADD_VA, "558bec568bf18d4508508d8e70020000")
+      and starts(M.PART_EVENT_VA, "558bec8b91d8000000568b750885d6")) then
     return nil, "another engine version: the server list stays as it is"
   end
   M.list_idx = M.find_screen("server_list")
+  for _, name in ipairs(M.VEILED_SCREENS) do
+    local idx = M.find_screen(name)
+    if idx then M.veiled_idx[idx] = name end
+  end
+  M.bar_on = true
+  for _, code in pairs(M.BAR_CODE) do
+    M.bar_on = M.bar_on and starts(code[1], code[3] and code[2]:sub(1, 2 * code[3]) or code[2])
+  end
   return M.list_idx
 end
 
@@ -335,10 +435,10 @@ local function veil()
   local ok, err = pcall(M.veil_list)
   if ok and err > 0 and err ~= M.veiled then
     M.veiled = err
-    if M.log then M.log("server list: " .. err .. " parts hidden") end
+    if M.log then M.log(tostring(M.veiled_idx[M.top_screen()]) .. ": " .. err .. " parts hidden, bar " .. tostring(M.bar and M.bar.fill ~= nil)) end
   end
   if not ok then
-    M.list_idx = nil
+    M.veiled_idx = {}
     if M.log then M.log("server list not hidden: " .. tostring(err)) end
   end
 end
@@ -350,6 +450,7 @@ function M.hook_screen_push(handler)
     function(orig, i)
       local r = handler(i)
       if type(r) == "number" then i = r end
+      M.bar = nil                                -- it went with the last screen's window
       orig(i)
       veil()                                     -- before its first picture
     end)
@@ -365,7 +466,7 @@ local function patch_u32(p, v)
   C.VirtualProtect(p, 4, old[0], tmp)
 end
 
--- only: this screen's index, or nil for all of them
+-- only: { [index] = anything } of the screens it is for, or nil for all of them
 function M.hook_frames(handler, only)
   local by_obj = {}
   for i = 0, M.SCREEN_COUNT - 1 do
@@ -375,7 +476,7 @@ function M.hook_frames(handler, only)
   local n = 0
   for i = 0, M.SCREEN_COUNT - 1 do
     local s = M.screen(i)
-    if s and (only == nil or only == i) then
+    if s and (only == nil or only[i]) then
       local vt = M.u32(s, 0)
       if not M.frame_hooks[vt] then
         local slot = ffi.cast("uint32_t*", vt) + M.FRAME_SLOT
@@ -393,8 +494,10 @@ function M.hook_frames(handler, only)
             if M.log then M.log("frame hook error: " .. M.last_error) end
             skip = false
           end
+          local hidden = M.veiled_idx[idx]
+          if hidden then pcall(M.deafen) end
           if skip ~= true then orig(this, dt) end
-          if idx == M.list_idx then veil() end   -- its frame shows some parts again
+          if hidden then veil() end              -- its frame shows some parts again
         end))
         patch_u32(slot, tonumber(ffi.cast("uintptr_t", cb)))
         M.frame_hooks[vt] = { slot = slot, origp = origp, orig = orig, cb = cb }

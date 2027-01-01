@@ -771,7 +771,26 @@ if not is_dedicated() then
       N.hold_options()
     end)
     if veiled then
-      N.hook_frames(function() return false end, veiled)
+      -- The join passes through hidden screens. Whoever stays on one (refused,
+      -- no answer) has nothing to click there: back to the map.
+      local since, patience = nil, 30
+      local box, mission = N.find_screen("message_box"), N.find_screen("mission")
+      local on = { [box or -1] = true, [mission or -1] = true }
+      for idx in pairs(N.veiled_idx) do
+        on[idx] = true
+      end
+      N.hook_frames(function(idx)
+        if not N.veiled_idx[idx] then
+          since, patience = nil, idx == box and 3 or 15      -- 3: he has just read why
+          return false
+        end
+        since = since or os.time()
+        if os.time() - since >= patience then
+          status("no way into the town, back to the map")
+          location_mp_quit()
+        end
+        return false
+      end, on)
     end
   else
     status("native off: " .. tostring(ok and type(N) == "table" and N.err or N))

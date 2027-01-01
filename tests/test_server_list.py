@@ -9,6 +9,8 @@ from test_options import EXES, NATIVE, ROOT, reader
 
 LIST, VTABLE, PARTS = 26, 0x9EACA0, 3
 HIDE, ADD = (0x68C430, "83896c01000001c3"), (0x621300, "558bec568bf18d4508508d8e70020000")
+EVENT = (0x68AF50, "558bec8b91d8000000568b750885d6")
+MENU, MENU_VTABLE = 4, 0x9EBF44
 
 
 @pytest.fixture
@@ -26,7 +28,7 @@ def game():
     native = rt.execute(NATIVE)
     native.base = base
     image = lambda va: base + va - 0x400000
-    for va, code in (HIDE, ADD):
+    for va, code in (HIDE, ADD, EVENT):
         ctypes.memmove(image(va), bytes.fromhex(code), len(code) // 2)
     heap = base + 0x800000
     screen, window, children, stack = heap, heap + 0x100, heap + 0x400, heap + 0x500
@@ -36,9 +38,16 @@ def game():
     put(window + 0x270, children, children + 4 * PARTS)
     put(children, *parts)
     put(image(0xAC35B8) + 4 * LIST, screen)
+    menu = heap + 0x600
+    put(menu, image(MENU_VTABLE))
+    put(menu + 0x58, window)
+    put(image(0xAC35B8) + 4 * MENU, menu)
     put(image(0xAC3650), stack, stack + 4)
     put(stack, LIST)
     native.put, native.at = put, {"image": image, "stack": stack, "window": window, "screen": screen}
+    native.parts = rt.table(*parts)
+    native.broken = rt.eval("function() error('no') end")
+    native.fake_bar = rt.eval("function(part) return { mine = { [part] = true } } end")
     native.flags = lambda: [ctypes.c_uint8.from_address(p + 0x16C).value for p in parts]
     native.set_flag = lambda i, v: ctypes.c_uint8.__setattr__(ctypes.c_uint8.from_address(parts[i] + 0x16C), "value", v)
     yield native
@@ -72,7 +81,7 @@ def test_another_engine_version_is_not_touched(game):
 @pytest.mark.parametrize("exe", EXES, ids=lambda p: p.parts[-3])
 def test_the_engine_is_the_one_we_know(exe):
     at = reader(exe)
-    for va, code in (HIDE, ADD):
+    for va, code in (HIDE, ADD, EVENT):
         assert at(va, len(code) // 2).hex() == code
 
 
@@ -81,3 +90,80 @@ def test_battle_and_town_hide_it_and_bring_the_picture():
         assert "N.hide_server_list()" in (ROOT / path).read_text(encoding="utf-8")
     art = Path(ROOT / "game/install_boot_art.py").read_text(encoding="utf-8")
     assert art.count('"mp_ui_bg.dds"') == 2
+
+
+def test_the_main_menu_is_hidden_and_deaf(game):
+    """It stood there for a second and a half before every battle, and could be clicked."""
+    game.hide_server_list()
+    game.put(game.at["stack"], MENU)
+    clicks = [p + 0xD8 for p in game.parts.values()]
+    for at in clicks:
+        game.put(at, 0x10000)
+    assert game.veil_list() == PARTS and game.flags() == [1, 1, 1]
+    game.deafen()
+    assert [ctypes.c_uint32.from_address(at).value for at in clicks] == [0, 0, 0]
+
+
+def test_a_screen_over_the_menu_has_taken_its_parts(game):
+    """Every screen destroys the parts of the one before: nothing may be written there."""
+    game.hide_server_list()
+    game.put(game.at["image"](0xAC3650), game.at["stack"], game.at["stack"] + 8)
+    game.put(game.at["stack"], MENU, 3)
+    game.deafen()
+    assert game.veil_list() == 0 and game.flags() == [0, 0, 0]
+
+
+def test_the_bar_is_made_once_and_stays_in_sight(game):
+    game.hide_server_list()
+    game.bar_on, made = True, []
+
+    def make(window):
+        made.append(window)
+        return game.fake_bar(game.parts[2])
+    game.make_bar = make
+    for _ in range(3):
+        assert game.veil_list() == PARTS - 1 and game.flags() == [1, 0, 1]
+    assert len(made) == 1
+
+
+def test_a_bar_that_fails_leaves_the_list_hidden(game):
+    game.hide_server_list()
+    game.bar_on, game.make_bar = True, game.broken
+    assert game.veil_list() == PARTS and game.flags() == [1, 1, 1]
+
+
+def test_the_bar_fills_up_and_is_never_full(game):
+    shares = [game.bar_share(t) for t in (0, 1, 4, 10, 60)]
+    assert shares == sorted(shares) and 0.3 < shares[0] < 0.4 and shares[-1] <= 0.95
+
+
+@pytest.mark.skipif(not EXES, reason="the game is not here")
+@pytest.mark.parametrize("exe", EXES, ids=lambda p: p.parts[-3])
+def test_the_engine_has_what_the_bar_needs(exe, game):
+    at = reader(exe)
+    for name, code in game.BAR_CODE.items():
+        known = bytes.fromhex(code[2])
+        known = known[:code[3] or len(known)]
+        assert at(code[1], len(known)) == known, name
+
+
+QUESTION = "prsnt_%s 2 0 3\n-60.000000  2 2124 1 1000 902 1 999999 \n-62.000000  1 902 1 0 \n-61.000000  0 \n\n"
+OTHER = "prsnt_multiplayer_escape_menu 2 0 1\n-60.000000  1 902 1 999999 \n\n"
+
+
+@pytest.mark.parametrize("folder,name", [("game", "patch_litdum_battle"), ("server/towns", "patch_location_mp")])
+def test_nobody_is_asked_for_his_side_or_soldier(tmp_path, folder, name):
+    from conftest import load_module
+    patch = load_module(name + "_questions", ROOT / folder / (name + ".py"))
+    path = tmp_path / "presentations.txt"
+    path.write_text("presentationsfile version 1\n 5\n" + "".join(QUESTION % q for q in patch.QUESTIONS) + OTHER)
+    assert patch.patch_questions(path) == 4
+    text = path.read_text()
+    shut = "-60.000000  1 902 1 0 \n-62.000000  0 \n-61.000000  0 \n\n"
+    assert text.count(shut) == 4 and text.endswith(OTHER) and text.count("999999") == 1
+    assert patch.patch_questions(path) == 0 and path.read_text() == text      # every start does it again
+
+
+def test_the_battle_does_not_open_them_itself():
+    lua = (ROOT / "game/lua_battle.lua").read_text(encoding="utf-8")
+    assert "TEAM_SELECT" not in lua and "TROOP_SELECT" not in lua
