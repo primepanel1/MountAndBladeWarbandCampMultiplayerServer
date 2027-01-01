@@ -154,7 +154,16 @@ code: for a server on the internet, invite only people you trust.
 | The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 wor.py setup --rebuild --no-bundles`, then `py -3 wor.py deploy` |
 
 Close the server and the games before running these. `py -3 wor.py` lists all commands: `setup`, `test`, `build`,
-`launcher`, `deploy`, `play` (the live test) and `package` (the setup file).
+`launcher`, `deploy`, `play` (the live test), `assets` and `package` (the setup file).
+
+### Asset viewer
+
+`py -3 wor.py assets` opens a window with everything the module has, in 3D: items, troops and characters with their
+equipment and faces, buildings, props, plants, map icons, every action of men and horses, and all models of the loaded
+packages. Armour and weapons can be shown on a man or a woman. It reads the game's own files (nothing is copied or
+changed) and can also open the other modules in the game's `Modules` folder. Drag turns the model, the right button moves
+it, the wheel zooms, a double click centres it, the space bar stops an animation and the arrow keys go through the list.
+`--browser` opens it in the web browser, `--module PATH` opens a module from another folder.
 
 A clone or bundles from before 0.11 still have the old folder names (`CampaignMP_...`). Close everything and run
 `py -3 tools/new_folders.py . ../server ../client_a ../client_b` once. Accounts, the world and keys move along. The setup
@@ -183,6 +192,7 @@ file does this by itself when it updates an installation.
 | `engine\` | WSE2, unpacked by the setup (not in git) |
 | `wse2_native\` | Native hooks into WSE2 (LuaJIT FFI) |
 | `patches\litdum_src\` | Our changes to the module source |
+| `tools\asset_viewer\` | The asset viewer (`py -3 wor.py assets`) |
 | `tools\`, `tests\` | Setup, compile and patch tools; the tests |
 | `pterodactyl\` | Battle and town servers in a Pterodactyl panel on a Linux machine (optional) |
 | `installer\` | The setup file for players and servers |

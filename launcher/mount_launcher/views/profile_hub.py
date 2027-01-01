@@ -14,7 +14,6 @@ from mount_launcher.config import (
 from mount_launcher.views.character_portrait import CharacterPortraitWidget
 from mount_launcher.views.character_sheet import CharacterSheetOverlay
 from mount_launcher.views.inventory_overlay import InventoryOverlay
-from mount_launcher.views.item_viewer import ItemViewerOverlay
 from mount_launcher.views.party_overlay import PartyOverlay
 from mount_launcher.styles import display_font, ui_font
 from mount_launcher.styles import qss as styles
@@ -35,7 +34,6 @@ class ProfileHubView(QWidget):
         "face": "Karakter",
         "inventory": "Envanter",
         "party": "Party",
-        "items": "3D Eşya Görüntüleyici",
     }
 
     def __init__(self, launcher, parent=None):
@@ -90,9 +88,6 @@ class ProfileHubView(QWidget):
         self.party_overlay = PartyOverlay(launcher, self)
         self.party_overlay.hide()
 
-        self.item_viewer = ItemViewerOverlay(launcher, self)
-        self.item_viewer.hide()
-
         self.character_portrait = CharacterPortraitWidget(self)
         self.character_portrait.hide()
 
@@ -113,10 +108,8 @@ class ProfileHubView(QWidget):
         self.btn_party.clicked.connect(lambda: self.show_screen("party"))
         self.btn_face = RefinedButton("KARAKTER", parent=self.footer_bar)
         self.btn_face.clicked.connect(lambda: self.show_screen("face"))
-        self.btn_items = RefinedButton("EŞYALAR", parent=self.footer_bar)
-        self.btn_items.clicked.connect(lambda: self.show_screen("items"))
 
-        for btn in (self.btn_inventory, self.btn_party, self.btn_face, self.btn_items):
+        for btn in (self.btn_inventory, self.btn_party, self.btn_face):
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             btn.setMinimumHeight(PROFILE_NAV_BTN_H)
             btn.setMaximumHeight(PROFILE_NAV_BTN_H)
@@ -124,7 +117,6 @@ class ProfileHubView(QWidget):
         fb.addWidget(self.btn_inventory, 1)
         fb.addWidget(self.btn_party, 1)
         fb.addWidget(self.btn_face, 1)
-        fb.addWidget(self.btn_items, 1)
 
         self.btn_battle = RefinedButton("HARİTAYA ÇIK", accent=True, parent=self.footer_bar)
         self.btn_battle.setMinimumWidth(132)
@@ -180,7 +172,6 @@ class ProfileHubView(QWidget):
             self.bg.setGeometry(cx, cy, cw, ch)
             self.inventory_overlay.setGeometry(cx, cy, cw, ch)
             self.party_overlay.setGeometry(cx, cy, cw, ch)
-            self.item_viewer.setGeometry(0, mid_y, w, mid_h)
             if self.character_sheet is not None:
                 self.character_sheet.setGeometry(cx, cy, cw, ch)
             if self._current == "inventory":
@@ -195,7 +186,6 @@ class ProfileHubView(QWidget):
             self.bg.setGeometry(0, mid_y, w, mid_h)
             self.inventory_overlay.setGeometry(0, mid_y, w, mid_h)
             self.party_overlay.setGeometry(0, mid_y, w, mid_h)
-            self.item_viewer.setGeometry(0, mid_y, w, mid_h)
             if self.character_sheet is not None:
                 self.character_sheet.setGeometry(0, mid_y, w, mid_h)
             if self._current == "face" and self.character_sheet is None:
@@ -211,8 +201,6 @@ class ProfileHubView(QWidget):
             self.party_overlay.raise_()
             self.title_bar.raise_()
             self.footer_bar.raise_()
-        if self._current == "items":
-            self.item_viewer.raise_()
         if self._current == "face":
             if self.character_sheet is not None:
                 self.character_sheet.raise_()
@@ -290,10 +278,6 @@ class ProfileHubView(QWidget):
         self.party_overlay.setVisible(on_party)
         if on_party:
             self.party_overlay.refresh()
-        on_items = key == "items"
-        self.item_viewer.setVisible(on_items)
-        if on_items:
-            self.item_viewer.refresh()
         on_face = key == "face"
         use_sheet = on_face and self.character_sheet is not None
         self.bg.setVisible(not use_sheet)
@@ -352,7 +336,6 @@ class ProfileHubView(QWidget):
         self.btn_inventory.set_active(self._current == "inventory")
         self.btn_party.set_active(self._current == "party")
         self.btn_face.set_active(self._current == "face")
-        self.btn_items.set_active(self._current == "items")
         self.btn_face.setVisible(self._current != "face")
 
     def show_hub(self) -> None:

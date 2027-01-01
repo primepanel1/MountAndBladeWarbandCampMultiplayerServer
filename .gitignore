@@ -37,6 +37,7 @@
 !/launcher/Mount_&_Blade_Warband_logo.png
 !/launcher/profile/layout_uv.json
 !/launcher_new/ui/**
+!/tools/asset_viewer/**
 # copied from launcher/pictures when the launcher is built
 /launcher_new/ui/img/
 !/launcher_new/src-tauri/Cargo.toml
