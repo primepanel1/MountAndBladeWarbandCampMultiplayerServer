@@ -765,6 +765,7 @@ if not is_dedicated() then
     local okc, cut, err = pcall(N.cut_options)
     status("options left to the server: " .. tostring(okc and cut or err or cut))
     N.hold_options()
+    N.join_text = "Entering the town..."
     local veiled, verr = N.hide_server_list()
     status("server list hidden: " .. tostring(veiled or verr))
     N.hook_screen_push(function()

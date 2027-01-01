@@ -152,6 +152,40 @@ def test_the_engine_has_what_the_bar_needs(exe, game):
         assert at(code[1], len(known)) == known, name
 
 
+@pytest.mark.skipif(not EXES, reason="the game is not here")
+@pytest.mark.parametrize("exe", EXES, ids=lambda p: p.parts[-3])
+def test_a_part_has_the_methods_the_line_of_text_needs(exe, game):
+    known = {0x78: 0x68AFD0, 0x80: 0x68B030, 0x88: 0x68B140, 0x94: 0x68B1D0, 0xC0: 0x68C0B0, 0xCC: 0x68C100, 0xF8: 0x68C530}
+    table = struct.unpack("<64I", reader(exe)(game.PART_VTABLE, 256))
+    assert {slot: table[slot // 4] for slot in known} == known
+
+
+def test_under_a_message_the_list_stays_hidden(game):
+    """"Incorrect password" stood before two buttons of the list, 2.1.2027."""
+    game.hide_server_list()
+    game.box_idx, box = 7, 7
+    game.put(game.at["image"](0xAC3650), game.at["stack"], game.at["stack"] + 8)
+    game.put(game.at["stack"], LIST, box)
+    assert game.veil_list() == PARTS and game.flags() == [1, 1, 1]
+
+
+def test_the_main_menu_has_no_black_stripes(game):
+    game.hide_server_list()
+    flags = [game.at["image"](va) for va in (0xA86335, 0xA7ED95, 0xA7ED96)]
+    for at in flags:
+        ctypes.c_uint8.from_address(at).value = 1
+    game.veil_list()
+    assert [ctypes.c_uint8.from_address(at).value for at in flags] == [1, 1, 1]      # the list's own business
+    game.put(game.at["stack"], MENU)
+    game.veil_list()
+    assert [ctypes.c_uint8.from_address(at).value for at in flags] == [0, 0, 0]
+
+
+def test_each_place_says_what_is_being_joined():
+    assert 'N.join_text = "Joining the battle..."' in (ROOT / "game/lua_battle.lua").read_text(encoding="utf-8")
+    assert 'N.join_text = "Entering the town..."' in (ROOT / "server/towns/lua_location.lua").read_text(encoding="utf-8")
+
+
 QUESTION = "prsnt_%s 2 0 3\n-60.000000  2 2124 1 1000 902 1 999999 \n-62.000000  1 902 1 0 \n-61.000000  0 \n\n"
 OTHER = "prsnt_multiplayer_escape_menu 2 0 1\n-60.000000  1 902 1 999999 \n\n"
 

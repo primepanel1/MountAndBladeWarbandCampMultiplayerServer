@@ -329,10 +329,11 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
     hurt = {s: {t: rows.get((s, t), [0, 0, 0, 0])[3] for t in want[s]} for s in want}
 
     def fits(slot: int) -> bool:
-        """The dead are gone and the wounded cannot fight; the first of them may be well again."""
+        """The dead are gone and the wounded cannot fight; the first of them may
+        be well again, and a single one is then the whole army's wounded."""
         now = army(slot)
         return all(want[slot].get(t, 0) - hurt[slot].get(t, 0) <= now.get(t, 0) <= want[slot].get(t, 0)
-                   for t in {*now, *want[slot]}) and (not any(hurt[slot].values()) or now != want[slot])
+                   for t in {*now, *want[slot]}) and (sum(hurt[slot].values()) <= 1 or now != want[slot])
 
     try:
         wait(lambda _st: all(fits(s) for s in want), 25, "both players' armies match the result: %s, wounded %s" % (want, hurt))

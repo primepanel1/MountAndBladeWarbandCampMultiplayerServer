@@ -210,9 +210,9 @@ function M.screen_stack()
   return out
 end
 
-function M.top_screen()
+function M.top_screen(under)                     -- under: so many below the top
   local st = M.screen_stack()
-  return st[#st]
+  return st[#st - (under or 0)]
 end
 
 function M.push_screen(i)
@@ -292,8 +292,9 @@ end
 -- server list (the connect runs from its frame, so it has to be open) and the
 -- profile. Everything on them is hidden and cannot be clicked; the last two
 -- keep their background, which wears our picture (mp_ui_bg.dds and
--- mp_ui_profile.dds, install_boot_art.py). The main menu and the list also get a
--- loading bar, and the main menu, black without its buttons, the picture too.
+-- mp_ui_profile.dds, install_boot_art.py). All three get the logo, the bar and
+-- the line of text of the very first loading screen, so that they look like one;
+-- the main menu, black without its buttons, gets the picture too.
 -- A screen keeps its window at +0x58, a window its parts at +0x270 (a vector).
 -- Of a part: bit 0 of +0x16c, not drawn (0x68c430 sets it); +0xd8, what the
 -- mouse did to it since the last frame (0x68af50 reads it).
@@ -313,10 +314,16 @@ M.BAR_CODE = {
   place = { 0x64be70, "558bec83e4f883ec24535657" },     -- a mesh's corners: from, to
 }
 M.MESHES_VA = 0xa5a630
--- left, bottom, right, top; the screen is 1 wide and 0.75 high
-M.BAR_FRAME = { 0.100, 0.0800, 0.900, 0.1080 }
-M.BAR_FILL  = { 0.1084, 0.0860, 0.8892, 0.1010 }
-M.BAR_SCREENS = { server_list = true, main_menu = true }
+-- left, bottom, right, top; the screen is 1 wide and 0.75 high. Where the first
+-- loading screen (0x5c2d20) has them: its bar is at 0.1, 0.07, the meshes
+-- stretched by 0.8/0.642 and 0.03/0.02; the logo is starting_game_logo_* in
+-- game_variables.txt.
+M.BAR_FRAME = { 0.0838, 0.0685, 0.9125, 0.1105 }
+M.BAR_FILL  = { 0.0925, 0.0775, 0.9012, 0.1000 }
+M.LOGO_BOX  = { 0, 0.65, 0.32, 0.73 }
+M.TEXT_COLOUR = 0xffbbaa22
+M.PART_VTABLE = 0x9fa5a0
+M.join_text = "Joining..."
 M.bar = nil
 M.join_since = nil                               -- one bar for the whole join
 
@@ -324,12 +331,18 @@ local function starts(va, hex)
   return ffi.string(M.ptr(va), #hex / 2) == (hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
 end
 
+-- The engine's string: ?, text, room, length, room for 48. It copies what it keeps.
+local function engine_string(words)
+  words = words:sub(1, 47)
+  local str = ffi.new("uint32_t[16]")
+  local text = ffi.cast("char*", str + 4)
+  ffi.copy(text, words)
+  str[1], str[2], str[3] = tonumber(ffi.cast("uintptr_t", text)), 0x30, #words
+  return str
+end
+
 local function bar_mesh(name)
-  -- the engine's string: ?, text, room, length, room for 48
-  local str, text = ffi.new("uint32_t[16]"), nil
-  text = ffi.cast("char*", str + 4)
-  ffi.copy(text, name)
-  str[1], str[2], str[3] = tonumber(ffi.cast("uintptr_t", text)), 0x30, #name
+  local str = engine_string(name)
   local found = ffi.cast("void*(__thiscall*)(void*, void*)", M.ptr(M.BAR_CODE.mesh[1]))(M.ptr(M.MESHES_VA), str)
   if found == nil then return nil end
   local copy = ffi.cast("void*(__thiscall*)(void*)", M.ptr(M.BAR_CODE.copy[1]))(found)
@@ -341,14 +354,31 @@ local function bar_place(mesh, box, share)
   ffi.cast("void(__thiscall*)(void*, float*, float*)", M.ptr(M.BAR_CODE.place[1]))(mesh, from, to)
 end
 
-local function bar_part(window, mesh, box, share)
+local function new_part(bottom)
   local part = ffi.cast("void*(__cdecl*)(size_t)", M.ptr(M.BAR_CODE.new[1]))(0x230)
   part = ffi.cast("void*(__thiscall*)(void*)", M.ptr(M.BAR_CODE.part[1]))(part)
+  assert(M.ptr(M.PART_VTABLE) == ffi.cast("uint8_t*", M.u32(part, 0)), "not the part we know")
   local function method(slot, kind)
     return ffi.cast(kind, ffi.cast("void*", M.u32(ffi.cast("uint8_t*", M.u32(part, 0)), slot)))
   end
-  method(0xf8, "void(__thiscall*)(void*, float*)")(part, ffi.new("float[2]", 0, 0))         -- position
+  method(0xf8, "void(__thiscall*)(void*, float*)")(part, ffi.new("float[2]", 0, bottom))    -- position
   method(0x78, "void(__thiscall*)(void*, float*)")(part, ffi.new("float[2]", 1, 0.04))      -- size
+  return part, method
+end
+
+-- In the game's own letters, in the middle under the bar.
+local function text_part(window, words)
+  local part, method = new_part(0.025)
+  method(0xcc, "void*(__thiscall*)(void*, float*, void*)")(part, ffi.new("float[4]"), engine_string(words))
+  ffi.cast("void(__thiscall*)(void*, void*)", M.ptr(M.PART_ADD_VA))(window, part)
+  method(0x88, "void(__thiscall*)(void*, int)")(part, 0x10)                                 -- centred
+  method(0x80, "void(__thiscall*)(void*, float*)")(part, ffi.new("float[2]", 0.03, 0.03))   -- letters
+  method(0xc0, "void(__thiscall*)(void*, uint32_t)")(part, M.TEXT_COLOUR)
+  return tonumber(ffi.cast("uintptr_t", part))
+end
+
+local function bar_part(window, mesh, box, share)
+  local part, method = new_part(0)
   method(0x94, "void(__thiscall*)(void*, int, void*)")(part, 0, mesh)
   bar_place(mesh, box, share)
   ffi.cast("void(__thiscall*)(void*, void*)", M.ptr(M.PART_ADD_VA))(window, part)
@@ -366,6 +396,9 @@ function M.make_bar(window, name)
     local picture = bar_mesh("mp_ui_bg")
     if picture then bar.mine[bar_part(window, picture, { 0, 0, 1, 0.75 }, 1)] = true end
   end
+  local logo = bar_mesh("warrider_logo")
+  if logo then bar.mine[bar_part(window, logo, M.LOGO_BOX, 1)] = true end
+  bar.mine[text_part(window, M.join_text)] = true
   local frame, fill = bar_mesh("progressbar"), bar_mesh("progressbar_handle")
   if not frame or not fill then return bar end
   bar.fill = fill
@@ -374,10 +407,12 @@ function M.make_bar(window, name)
   return bar
 end
 
--- The parts of the screen on top, if it is one of ours to hide.
+-- The parts of the screen on top, if it is one of ours to hide. A box with a
+-- message leaves the screen under it in sight, every other one destroys it.
 local function veiled_parts()
   local idx = M.top_screen()
-  if not idx or not M.veiled_idx[idx] then return nil end        -- a closed one's parts are gone
+  if idx and idx == M.box_idx then idx = M.top_screen(1) end
+  if not idx or not M.veiled_idx[idx] then return nil end
   local at = M.u32(M.screen(idx), 0x58)
   if at == 0 then return nil end
   local window = ffi.cast("uint8_t*", at)
@@ -395,7 +430,10 @@ function M.veil_list()
   local parts, window, idx = veiled_parts()
   if not parts then return 0 end
   local name = M.veiled_idx[idx]
-  if M.BAR_SCREENS[name] and M.bar_on then
+  if name == "main_menu" then                   -- it shows itself as a film, with black stripes
+    M.ptr(0xa86335)[0], M.ptr(0xa7ed95)[0], M.ptr(0xa7ed96)[0] = 0, 0, 0
+  end
+  if M.bar_on then
     M.join_since = M.join_since or os.clock()
     if not M.bar then
       M.bar = {}                                 -- one try for each time it opens
@@ -430,6 +468,7 @@ function M.hide_server_list()
     return nil, "another engine version: the server list stays as it is"
   end
   M.list_idx = M.find_screen("server_list")
+  M.box_idx = M.find_screen("message_box")
   for _, name in ipairs(M.VEILED_SCREENS) do
     local idx = M.find_screen(name)
     if idx then M.veiled_idx[idx] = name end
@@ -460,7 +499,7 @@ function M.hook_screen_push(handler)
     function(orig, i)
       local r = handler(i)
       if type(r) == "number" then i = r end
-      M.bar = nil                                -- it went with the last screen's window
+      if i ~= M.box_idx then M.bar = nil end     -- it went with the last screen's window
       orig(i)
       if M.screen_name(i) == "mission" then M.join_since = nil end
       veil()                                     -- before its first picture

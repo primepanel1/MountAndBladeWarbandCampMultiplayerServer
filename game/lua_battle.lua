@@ -1832,6 +1832,7 @@ local function install_native()
     fc:close()
   end
   server_list_idx = N.find_screen("server_list")
+  N.join_text = "Joining the battle..."
   local veiled, verr = N.hide_server_list()
   status("server list hidden: " .. tostring(veiled or verr))
   local hp, perr = N.hook_screen_push(on_screen_push)

@@ -349,3 +349,13 @@ def test_surgery_reaches_everyone_who_reads_the_result(server, tmp_path):
     bridge = load_module("lit_join_battle", LIT / "join_battle.py")
     bridge.write_apply(tmp_path, bridge.dead_stacks(text, 0), bridge.wounded_stacks(text, 0))
     assert (tmp_path / "apply_casualties.txt").read_text() == "remove=11,%d\nwound=11,%d\n" % (dead, wounded)
+
+
+def test_the_dead_are_written_once_where_the_game_runs(tmp_path, monkeypatch):
+    """A second copy of the module kept the file for good."""
+    bridge = load_module("bridge_apply", LIT / "start_battle_bridge.py")
+    spare, runs = tmp_path / "game/lua", tmp_path / "campaign/lua"
+    monkeypatch.setattr(bridge, "campaign_lua_dirs", lambda _name: [spare, runs])
+    bridge.apply_casualties(0, "winner=B\narmy=0,0,11,20,15,3,2\n")
+    assert not spare.exists()
+    assert (runs / "apply_casualties.txt").read_text() == "remove=11,3\nwound=11,2\n"

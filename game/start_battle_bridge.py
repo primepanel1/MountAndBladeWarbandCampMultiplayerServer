@@ -267,7 +267,8 @@ def launch_battle_client(
 
 def apply_casualties(slot: int, result_text: str) -> None:
     stacks, wounded = dead_stacks(result_text, slot), wounded_stacks(result_text, slot)
-    for lua in campaign_lua_dirs(server_access.MODULE):
+    # Only where the game runs (the last one): in the other copy the file would stay.
+    for lua in campaign_lua_dirs(server_access.MODULE)[-1:]:
         write_apply(lua, stacks, wounded)
     log("applied casualties %s, wounded %s" % (stacks, wounded))
 
