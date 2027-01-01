@@ -39,7 +39,7 @@ forwarded to the machine, and `panel_setup.py` then needs your public address as
 | `egg-wor-*.json` | the two eggs |
 | `image/` | the image: Debian, Wine, the dedicated server; `wor_sleep.c` puts idle servers to sleep |
 
-The [petocharts](https://github.com/smmpanelscripts1/petocharts) add-on draws charts of each server. Put its files in
+The [petocharts](https://github.com/primepanel1/petocharts) add-on draws charts of each server. Put its files in
 `pterodactyl/petocharts/` before step 1 and `setup.sh` installs it, with the Blueprint edition of the panel.
 
 The image holds files of the game. Keep it on your machine; do not push it to a registry.

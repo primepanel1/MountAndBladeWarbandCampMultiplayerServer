@@ -39,7 +39,7 @@ README = """War Of Realms %s - %s
 
 Uninstall: Windows settings, Apps, "War Of Realms", or uninstall.bat here.
 Source code and help:
-https://github.com/smmpanelscripts1/MountAndBladeWarbandCampMultiplayerServer
+https://github.com/primepanel1/MountAndBladeWarbandCampMultiplayerServer
 """
 HOW = {
     "player": "Start: the War Of Realms shortcut on the desktop (WarOfRealms.exe here).\n"

@@ -21,7 +21,7 @@ You need Windows 10 or 11, **Mount & Blade: Warband** on Steam and a Workshop su
 **[Diplomacy 4.litdum](https://steamcommunity.com/sharedfiles/filedetails/?id=1518700104)**.
 
 1. Download `WarOfRealms-Setup-....exe` from the
-   [releases page](https://github.com/smmpanelscripts1/MountAndBladeWarbandCampMultiplayerServer/releases).
+   [releases page](https://github.com/primepanel1/MountAndBladeWarbandCampMultiplayerServer/releases).
    The file is not signed, so Windows warns about an unknown publisher: "More info", then "Run anyway". Its SHA-256
    is next to it on the page.
 2. Setup finds the game and the mod itself and opens their Steam page when one is missing. It cannot include
@@ -55,7 +55,7 @@ The repo must be cloned into the game folder under the name `dev`:
 
 ```bat
 cd /d "C:\Program Files (x86)\Steam\steamapps\common\MountBlade Warband"
-git clone https://github.com/smmpanelscripts1/MountAndBladeWarbandCampMultiplayerServer.git dev
+git clone https://github.com/primepanel1/MountAndBladeWarbandCampMultiplayerServer.git dev
 cd dev
 py -3 -m pip install -r requirements.txt
 py -3 tools/setup_dev.py --check

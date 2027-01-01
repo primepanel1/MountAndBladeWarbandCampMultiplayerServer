@@ -7,7 +7,7 @@ link or the rules between them change, the third one for everything else.
 from __future__ import annotations
 
 VERSION = "0.11.0"
-RELEASES_URL = "https://github.com/smmpanelscripts1/MountAndBladeWarbandCampMultiplayerServer/releases/latest"
+RELEASES_URL = "https://github.com/primepanel1/MountAndBladeWarbandCampMultiplayerServer/releases/latest"
 
 
 def _pair(version: str) -> tuple:
