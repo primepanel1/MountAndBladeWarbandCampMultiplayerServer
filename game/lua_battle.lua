@@ -1048,7 +1048,6 @@ local function scene_ready()
   return false
 end
 
-local siege_since = nil
 local siege_tick
 local tower = {}
 local function check_reload()
@@ -1066,7 +1065,7 @@ local function check_reload()
   slot_of, pid_of = {}, {}
   spawn_queue, spawn_begun = { [0] = {}, [1] = {} }, false
   spawned, fallen = { [0] = 0, [1] = 0 }, { [0] = 0, [1] = 0 }
-  on_foot, placed, siege_since, tower = {}, {}, nil, {}
+  on_foot, placed, tower = {}, {}, {}
   scene_ok = false
   army_done_tick = 0
   calm.fallen = -1
@@ -1082,10 +1081,7 @@ local function check_reload()
 end
 
 -- Siege: a player appears where the field battle puts him; bring him to his
--- side's place. After a while the garrison comes out of its last corners, as
--- in the campaign's own sieges.
-local SIEGE_CHARGE_TICKS = 360
-local GRC_EVERYONE, MORDR_CHARGE = 9, 2
+-- side's place.
 
 -- The siege tower. The scene has it standing at the wall with its bridge down,
 -- where the entry points 50 to 55 are its way there (50 far out, 55 the wall).
@@ -1269,12 +1265,6 @@ function siege_tick(st, humans)
   if not fine then                            -- the battle goes on without it
     tower.state = "none"
     status("siege tower: " .. tostring(err))
-  end
-  siege_since = siege_since or tick_n
-  if tick_n - siege_since == SIEGE_CHARGE_TICKS then
-    -- To a group, not a side: a player's number, -1 for the soldiers nobody commands.
-    pcall(game.team_give_order, -1, GRC_EVERYONE, MORDR_CHARGE)
-    status("the garrison charges")
   end
 end
 

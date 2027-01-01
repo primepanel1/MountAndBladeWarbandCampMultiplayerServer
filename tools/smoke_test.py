@@ -986,11 +986,9 @@ def siege() -> None:
     wait(lambda _st: everywhere(12), 40, "his 12 soldiers guard it in every game")
     look = lambda s: tuple(centers(s)[castle][k] for k in ("faction", "garrison", "defenders", "state"))   # noqa: E731
     say("      before the restart (faction, garrison, defenders, state): %s" % (look(HOST),))
-    reborn()
-    first = look(HOST)
-    say("      after it: world host %s, player B %s" % (first, look(1)))
-    if first[:2] != (PLAYERS_LAND, 12):
-        raise RuntimeError("the world host did not get the garrison back: %s" % (first,))
+    reborn()        # the world host sorts its places some seconds after it is on the map
+    wait(lambda _st: look(HOST)[:2] == (PLAYERS_LAND, 12), 30, "the world host has the castle and the garrison back")
+    say("      after it: world host %s, player B %s" % (look(HOST), look(1)))
     restart(0)
     # An army of the game may besiege the weak castle by now (state 5) and kill
     # its soldiers: every game must show what the world host has.
