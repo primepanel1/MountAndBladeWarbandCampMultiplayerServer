@@ -369,11 +369,12 @@ end
 -- In the game's own letters, in the middle under the bar.
 local function text_part(window, words)
   local part, method = new_part(0.025)
-  method(0xcc, "void*(__thiscall*)(void*, float*, void*)")(part, ffi.new("float[4]"), engine_string(words))
   ffi.cast("void(__thiscall*)(void*, void*)", M.ptr(M.PART_ADD_VA))(window, part)
   method(0x88, "void(__thiscall*)(void*, int)")(part, 0x10)                                 -- centred
   method(0x80, "void(__thiscall*)(void*, float*)")(part, ffi.new("float[2]", 0.03, 0.03))   -- letters
   method(0xc0, "void(__thiscall*)(void*, uint32_t)")(part, M.TEXT_COLOUR)
+  -- last: the letters are made now, in the size set before
+  method(0xcc, "void*(__thiscall*)(void*, float*, void*)")(part, ffi.new("float[4]"), engine_string(words))
   return tonumber(ffi.cast("uintptr_t", part))
 end
 
