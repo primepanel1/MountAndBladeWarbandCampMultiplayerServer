@@ -364,7 +364,12 @@ def fight_together() -> None:
     if not target:
         raise RuntimeError("no small party near player A: %s" % parties)
     say("player A attacks party %s with %s soldiers" % (target[2], target[6]))
-    attack_together(target[2], drop=1)
+    # The server lets nobody attack from afar: both go to it first, B to his own copy of it.
+    seen = [ln.split() for ln in cmd(lua_dir(1), "near").splitlines() if ln.startswith(target[0] + " ")]
+    if not seen:
+        raise RuntimeError("player B does not see party %s" % target[0])
+    attack_together(target[2], drop=1, helper_sees=seen[0][2])
+
     def outcome(slot: int) -> str:
         log = (lua_dir(slot) / "poc_status.txt").read_text(encoding="utf-8", errors="replace").splitlines()
         return next((ln for ln in reversed(log) if "pve battle:" in ln), "")
