@@ -269,3 +269,14 @@ def test_the_dead_leave_and_the_wounded_stay_wounded(c):
         c.frame(50)
     assert c.g.army[11] == 17 and c.g.hurt[11] == 5
     assert not (c.dir / "apply_casualties.txt").exists()
+
+
+def test_renown_fades_with_the_worlds_weeks_only(c):
+    hours = lambda h: c.rt.execute("game.op.store_current_hours = function() return %d end" % h)
+    hours(5000)
+    assert reported(c) == "2500"                # his own clock has just been set: no week has passed
+    hours(5100)                                 # 5040 begins a week
+    assert reported(c) == "2488"
+    assert reported(c) == "2488"
+    hours(9000)                                 # weeks he did not play
+    assert reported(c) == "2488"

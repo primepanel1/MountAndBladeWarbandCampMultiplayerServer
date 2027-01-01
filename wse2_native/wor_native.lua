@@ -287,6 +287,62 @@ function M.pump_net_error()
   ffi.cast("void(__thiscall*)(void*)", M.addr(M.NET_ERROR_VA))(M.ptr(M.NET_STATE_VA))
 end
 
+-- ============ The engine's server list ============
+-- A connect runs from this screen's frame, so the screen has to be open, but
+-- nobody needs to see it: everything on it is hidden and only its background
+-- is left, which wears our loading picture (mp_ui_bg.dds, install_boot_art.py).
+-- The screen keeps its window at +0x58, a window its parts at +0x270 (a vector),
+-- and a part is not drawn while bit 0 of +0x16c is set (0x68c430 sets it).
+M.PART_HIDE_VA = 0x68c430
+M.PART_ADD_VA  = 0x621300
+M.list_idx = nil
+
+function M.veil_list()
+  if not M.list_idx then return 0 end
+  local open = false
+  for _, i in ipairs(M.screen_stack()) do open = open or i == M.list_idx end
+  if not open then return 0 end                  -- its parts are gone with it
+  local window = M.u32(M.screen(M.list_idx), 0x58)
+  if window == 0 then return 0 end
+  window = ffi.cast("uint8_t*", window)
+  local first, last = M.u32(window, 0x270), M.u32(window, 0x274)
+  if first == 0 or last < first or last - first > 4 * 500 then return 0 end
+  local n = 0
+  for at = first, last - 4, 4 do
+    local part = M.u32(ffi.cast("uint8_t*", at))
+    if part ~= 0 then
+      local flags = ffi.cast("uint8_t*", part) + 0x16c
+      if flags[0] % 2 == 0 then flags[0] = flags[0] + 1 end
+      n = n + 1
+    end
+  end
+  return n
+end
+
+-- From now on the list is never seen. Needs hook_screen_push and hook_frames.
+function M.hide_server_list()
+  local function starts(va, hex)
+    return ffi.string(M.ptr(va), #hex / 2) == (hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
+  end
+  if not (starts(M.PART_HIDE_VA, "83896c01000001c3") and starts(M.PART_ADD_VA, "558bec568bf18d4508508d8e70020000")) then
+    return nil, "another engine version: the server list stays as it is"
+  end
+  M.list_idx = M.find_screen("server_list")
+  return M.list_idx
+end
+
+local function veil()
+  local ok, err = pcall(M.veil_list)
+  if ok and err > 0 and err ~= M.veiled then
+    M.veiled = err
+    if M.log then M.log("server list: " .. err .. " parts hidden") end
+  end
+  if not ok then
+    M.list_idx = nil
+    if M.log then M.log("server list not hidden: " .. tostring(err)) end
+  end
+end
+
 -- handler(index) -> nil (devam) | sayi (baska ekrana yonlendir)
 function M.hook_screen_push(handler)
   return M.hook("screen_push", M.SCREEN_PUSH_VA, 7, M.SCREEN_PUSH_PROLOGUE,
@@ -294,7 +350,8 @@ function M.hook_screen_push(handler)
     function(orig, i)
       local r = handler(i)
       if type(r) == "number" then i = r end
-      return orig(i)
+      orig(i)
+      veil()                                     -- before its first picture
     end)
 end
 
@@ -308,7 +365,8 @@ local function patch_u32(p, v)
   C.VirtualProtect(p, 4, old[0], tmp)
 end
 
-function M.hook_frames(handler)
+-- only: this screen's index, or nil for all of them
+function M.hook_frames(handler, only)
   local by_obj = {}
   for i = 0, M.SCREEN_COUNT - 1 do
     local s = M.screen(i)
@@ -317,7 +375,7 @@ function M.hook_frames(handler)
   local n = 0
   for i = 0, M.SCREEN_COUNT - 1 do
     local s = M.screen(i)
-    if s then
+    if s and (only == nil or only == i) then
       local vt = M.u32(s, 0)
       if not M.frame_hooks[vt] then
         local slot = ffi.cast("uint32_t*", vt) + M.FRAME_SLOT
@@ -336,6 +394,7 @@ function M.hook_frames(handler)
             skip = false
           end
           if skip ~= true then orig(this, dt) end
+          if idx == M.list_idx then veil() end   -- its frame shows some parts again
         end))
         patch_u32(slot, tonumber(ffi.cast("uintptr_t", cb)))
         M.frame_hooks[vt] = { slot = slot, origp = origp, orig = orig, cb = cb }

@@ -765,9 +765,14 @@ if not is_dedicated() then
     local okc, cut, err = pcall(N.cut_options)
     status("options left to the server: " .. tostring(okc and cut or err or cut))
     N.hold_options()
+    local veiled, verr = N.hide_server_list()
+    status("server list hidden: " .. tostring(veiled or verr))
     N.hook_screen_push(function()
       N.hold_options()
     end)
+    if veiled then
+      N.hook_frames(function() return false end, veiled)
+    end
   else
     status("native off: " .. tostring(ok and type(N) == "table" and N.err or N))
   end

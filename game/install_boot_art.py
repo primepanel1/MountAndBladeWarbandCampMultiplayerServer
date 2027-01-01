@@ -28,6 +28,7 @@ OVERRIDE_NAMES = {
     "warrider_logo.dds",
     "main_menu_nord.dds",
     "escape_menu.dds",
+    "mp_ui_bg.dds",         # behind the engine's server list while a game connects (battle and town only)
 }
 MARKER = ".boot_art_overlay"
 BAR_COLOUR = 0xFF264A80        # the loading bar's filling: dark blue; the game's own is 0xFFFF6541
@@ -61,6 +62,8 @@ def bake_boot_art() -> Path:
         write_dxt1_dds(art / "loadscreen.dds", im.resize((2048, 1024), Image.Resampling.LANCZOS))
         for name in ("loadscreen2.dds", "load_screen_2.dds", "main_menu_nord.dds"):
             shutil.copyfile(art / "loadscreen.dds", art / name)
+        if place != "map":
+            shutil.copyfile(art / "loadscreen.dds", art / "mp_ui_bg.dds")
         # Engine ESC parchment texture (1024x512).
         dark = picture(MENU_PICTURE)
         menu = Image.open(dark if dark.is_file() else src).convert("RGB")
@@ -129,7 +132,7 @@ def overlay_textures(mod: Path, art: Path) -> None:
         if not src.is_file():
             continue
         name = src.name
-        if name.lower() in OVERRIDE_NAMES or name == MARKER:
+        if (name.lower() in OVERRIDE_NAMES and (art / name.lower()).is_file()) or name == MARKER:
             continue
         dst = tex / name
         if dst.exists() or dst.is_symlink():

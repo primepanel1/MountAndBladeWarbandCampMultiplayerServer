@@ -51,6 +51,7 @@ P7 = "server/campaign"
 RT = P7 + "/runtime"
 BATTLE_RT = "server/battle/runtime"
 RECRUIT = 46      # Swadian recruit
+SERGEANT = 50     # their swords kill, so a surgeon has something to do
 LORDS = range(261, 381)
 STATUS = "http://127.0.0.1:27100/warband/link/status"
 NO_WINDOW = 0x08000000
@@ -272,6 +273,9 @@ def battle_status() -> dict:
     return ask_server(STATUS.replace("link", "battle"))
 
 
+last_rows: dict = {}
+
+
 def result_rows() -> dict:
     """{(owner, troop): (spawned, alive, dead, wounded)} of the last battle."""
     rows = {}
@@ -317,11 +321,21 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
         if re.search(r"player \d+ is|now obeys|round over|round \d|siege tower|stands at entry|has no player|is back", ln):
             say("      " + ln)
     rows = result_rows()
+    last_rows.clear()
+    last_rows.update(rows)
     wait(lambda _st: battle_status()["fight_state"] == "idle", 60, "the battle is closed")
     want = {s: {t: n - rows.get((s, t), [0, 0, 0, 0])[2] for t, n in before[s].items()} for s in before}
     want = {s: {t: n for t, n in w.items() if n} for s, w in want.items()}
+    hurt = {s: {t: rows.get((s, t), [0, 0, 0, 0])[3] for t in want[s]} for s in want}
+
+    def fits(slot: int) -> bool:
+        """The dead are gone and the wounded cannot fight; the first of them may be well again."""
+        now = army(slot)
+        return all(want[slot].get(t, 0) - hurt[slot].get(t, 0) <= now.get(t, 0) <= want[slot].get(t, 0)
+                   for t in {*now, *want[slot]}) and (not any(hurt[slot].values()) or now != want[slot])
+
     try:
-        wait(lambda _st: all(army(s) == want[s] for s in want), 25, "both players' armies match the result: %s" % want)
+        wait(lambda _st: all(fits(s) for s in want), 25, "both players' armies match the result: %s, wounded %s" % (want, hurt))
     except RuntimeError:
         raise RuntimeError("armies %s, expected %s" % ({s: army(s) for s in want}, want)) from None
 
@@ -353,14 +367,21 @@ def attack_together(party: str, drop: int | None = None, helper_sees: str = "") 
     run_battle(before, drop=drop)
 
 
+def renown(slot: int) -> int:
+    return int(stored_rows("players")[slot].split("|")[11])
+
+
 def fight_together() -> None:
     for slot, n in ((0, 20), (1, 15)):
         cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % (RECRUIT, n))
+        cmd(lua_dir(slot), "op|party_add_members|0,%d,5" % SERGEANT)
     say("armies given, waiting for the server to store them")
     time.sleep(14)
     parties = [ln.split() for ln in cmd(lua_dir(0), "near").splitlines() if ln.startswith("Q")]
-    # The smallest: after a defeat both players sit in the captivity menu, where their map stands still.
-    target = min((p for p in parties if 8 <= int(p[6]) <= 30), key=lambda p: int(p[6]), default=None)
+    known = {s: renown(s) for s in (0, 1)}
+    # Enough of them to give renown, but not to win: after a defeat both players
+    # sit in the captivity menu, where their map stands still.
+    target = max((p for p in parties if 8 <= int(p[6]) <= 30), key=lambda p: int(p[6]), default=None)
     if not target:
         raise RuntimeError("no small party near player A: %s" % parties)
     say("player A attacks party %s with %s soldiers" % (target[2], target[6]))
@@ -377,6 +398,12 @@ def fight_together() -> None:
     for slot in (0, 1):
         wait(lambda _st, s=slot: outcome(s) != "", 15, NAMES[slot] + " got the battle's outcome")
         say("      " + outcome(slot))
+    for slot in (0, 1):
+        if "Battle won" in outcome(slot):
+            had, more = known[slot], re.search(r"Renown: \+(\d+)", outcome(slot))
+            gain = int(more[1]) if more else 0           # weak enemies give none
+            wait(lambda _st, s=slot: renown(s) == had + gain, 30,
+                 "the server keeps %s's renown: %d + %d" % (NAMES[slot], had, gain))
 
 
 def holds(slot: int, lord: int) -> int:
@@ -456,6 +483,8 @@ def duel() -> None:
 
     for slot in (0, 1):
         cmd(lua_dir(slot), "op|party_add_members|0,%d,5" % RECRUIT)
+        cmd(lua_dir(slot), "op|party_add_members|0,%d,25" % SERGEANT)
+    cmd(lua_dir(0), "op|troop_raise_skill|0,10,8")       # player A is a surgeon, player B is not
     time.sleep(14)
     before = {s: army(s) for s in (0, 1)}
     act(0, 1)
@@ -464,6 +493,8 @@ def duel() -> None:
     act(1, 2)
     wait(lambda _st: battle_status()["teams"] == {"0": 0, "1": 1}, 15, "player B accepts, on opposite sides")
     run_battle(before, retreat=1)
+    fell = {s: [sum(n[i] for (o, _t), n in last_rows.items() if o == s) for i in (2, 3)] for s in (0, 1)}
+    say("fell with a surgeon: %d dead, %d wounded; without: %d dead, %d wounded" % (*fell[0], *fell[1]))
 
 
 def saved_gold(slot: int) -> int:

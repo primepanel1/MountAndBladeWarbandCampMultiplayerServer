@@ -3179,6 +3179,17 @@ function pstate.set_renown(n)
   pcall(game.troop_set_slot, 0, pstate.S_RENOWN, tonumber(n or "") or pstate.NEW_RENOWN)
 end
 
+-- The game's own rule: each week a 200th of his renown is forgotten. By the
+-- world's calendar, and only for a week he sees end.
+function pstate.fade()
+  local week = math.floor((lhs("store_current_hours") or 0) / 168)
+  if pstate.week and week == pstate.week + 1 then
+    local n = lhs("troop_get_slot", 0, pstate.S_RENOWN) or 0
+    pstate.set_renown(n - math.floor(n / 200))
+  end
+  pstate.week = week
+end
+
 function pstate.read()
   pcall(game.set_fixed_point_multiplier, 1000)
   pcall(game.party_get_position, pstate.POS, 0)
@@ -3322,6 +3333,7 @@ function pstate.tick()
   end
   if t - pstate.save_at >= pstate.SAVE_MS then
     pstate.save_at = t
+    pstate.fade()
     local s = npc.ready and pstate.read() or nil
     if s and s ~= pstate.last then
       pstate.last = s

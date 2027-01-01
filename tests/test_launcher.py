@@ -321,7 +321,24 @@ def test_the_loading_screens_differ_by_place(tmp_path, monkeypatch):
     boot.bake_boot_art()
     screens = [(boot.art_of(place) / "loadscreen.dds").read_bytes() for place in ("map", "town", "battle")]
     assert len(set(screens)) == 3 and all(len(s) == 128 + 2048 * 1024 // 2 for s in screens)
-    assert all((boot.art_of(p) / n).is_file() for p in ("map", "town", "battle") for n in boot.OVERRIDE_NAMES | {"main.bmp"})
+    for place in ("map", "town", "battle"):
+        made = {n for n in boot.OVERRIDE_NAMES | {"main.bmp"} if (boot.art_of(place) / n).is_file()}
+        # Behind the server list; the map's game has no list and keeps the picture it knows.
+        assert boot.OVERRIDE_NAMES | {"main.bmp"} == made | ({"mp_ui_bg.dds"} if place == "map" else set())
+
+
+def test_a_picture_we_do_not_make_stays_the_games(tmp_path, monkeypatch):
+    boot = load_module("boot_art_linker", DEV / "game" / "install_boot_art.py")
+    workshop, art, mod = tmp_path / "workshop", tmp_path / "art", tmp_path / "LitdumSrcA"
+    for folder in (workshop, art, mod):
+        folder.mkdir()
+    for name in ("loadscreen.dds", "mp_ui_bg.dds"):
+        (workshop / name).write_bytes(b"theirs")
+    (art / "loadscreen.dds").write_bytes(b"ours")
+    monkeypatch.setattr(boot, "WORKSHOP_TEX", workshop)
+    boot.overlay_textures(mod, art)
+    assert (mod / "Textures/mp_ui_bg.dds").read_bytes() == b"theirs"
+    assert (mod / "Textures/loadscreen.dds").read_bytes() == b"ours"
 
 
 def test_the_pictures_reach_every_folder_a_game_reads(tmp_path, monkeypatch):

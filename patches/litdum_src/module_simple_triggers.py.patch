@@ -1,5 +1,5 @@
 diff --git a/module_simple_triggers.py b/module_simple_triggers.py
-index 43caf42..a73a2ae 100644
+index 43caf42..1edf366 100644
 --- a/module_simple_triggers.py
 +++ b/module_simple_triggers.py
 @@ -14,6 +14,13 @@ from header_troops import *
@@ -79,7 +79,22 @@ index 43caf42..a73a2ae 100644
        (lt, ":var0", 3),
        (store_random_in_range, ":var7", 0, 100),
        (lt, ":var7", 30),
-@@ -5804,4 +5822,13 @@ simple_triggers = [
+@@ -3095,12 +3113,10 @@ simple_triggers = [
+     (assign, reg0, ":var0"),
+   ]),
+ 
++  # Renown fades in lua_dual.lua (pstate.fade): this clock starts anew with every
++  # start of the game, so the week was over at once.
+   (168,
+   [
+-    (troop_get_slot, ":var0", "trp_player", 7),
+-    (store_div, ":var1", ":var0", 200),
+-    (val_sub, ":var0", ":var1"),
+-    (troop_set_slot, "trp_player", 7, ":var0"),
+   ]),
+ 
+   (1,
+@@ -5804,4 +5820,13 @@ simple_triggers = [
      (call_script, "script_quest_check_active_tournaments"),
    ]),
  
