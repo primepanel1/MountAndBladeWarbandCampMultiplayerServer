@@ -117,13 +117,18 @@ def test_the_bar_is_made_once_and_stays_in_sight(game):
     game.hide_server_list()
     game.bar_on, made = True, []
 
-    def make(window):
-        made.append(window)
+    def make(window, name):
+        made.append(name)
         return game.fake_bar(game.parts[2])
     game.make_bar = make
     for _ in range(3):
         assert game.veil_list() == PARTS - 1 and game.flags() == [1, 0, 1]
-    assert len(made) == 1
+    assert made == ["server_list"]
+    since = game.join_since
+    game.bar = None                              # another screen opens: a new bar, as full as the last
+    game.put(game.at["stack"], MENU)
+    game.veil_list()
+    assert made == ["server_list", "main_menu"] and game.join_since == since
 
 
 def test_a_bar_that_fails_leaves_the_list_hidden(game):

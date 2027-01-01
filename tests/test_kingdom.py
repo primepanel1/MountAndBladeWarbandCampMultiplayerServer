@@ -149,6 +149,14 @@ def test_a_member_cannot_do_what_the_king_does(server):
     assert controller.SIEGES.owners[OTHER][0] == 1
 
 
+def settled(condition, what):
+    """Waits for it, and for the server to be through with the whole order:
+    who leaves is off the list a moment before his land goes back."""
+    wait_for(condition, what=what)
+    with kingdoms()._lock:
+        pass
+
+
 def test_the_king_gives_land_and_it_comes_back(server):
     host, (a, b) = king(server, 0, 1)
     owns(1, center=OTHER, was=0)
@@ -158,7 +166,7 @@ def test_the_king_gives_land_and_it_comes_back(server):
     assert owners[VILLAGE][0] == 1                      # the villages go along
     says(b, "new fief")
     b.event("KING", "leave")
-    wait_for(lambda: kingdoms().of(1) is None, what="him to leave")
+    settled(lambda: kingdoms().of(1) is None, "him to leave")
     assert (owners[CASTLE][0], owners[VILLAGE][0], owners[OTHER][0]) == (0, 0, 1)
     code, left = controller.ALLIES.stand(0, 1)
     assert code == 4 and left > 0                       # nobody attacks the same moment
@@ -182,7 +190,7 @@ def test_the_crown_goes_on(server):
     c.event("KING", "leave")
     wait_for(lambda: kingdoms().all[0]["king"] == 1, what="the next king")
     b.event("KING", "leave")
-    wait_for(lambda: not kingdoms().all, what="the end")
+    settled(lambda: not kingdoms().all, "the end")
     assert controller.SIEGES.owners[CASTLE][0] == 0     # his land stays his
 
 

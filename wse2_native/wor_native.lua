@@ -292,7 +292,8 @@ end
 -- server list (the connect runs from its frame, so it has to be open) and the
 -- profile. Everything on them is hidden and cannot be clicked; the last two
 -- keep their background, which wears our picture (mp_ui_bg.dds and
--- mp_ui_profile.dds, install_boot_art.py). The list also gets a loading bar.
+-- mp_ui_profile.dds, install_boot_art.py). The main menu and the list also get a
+-- loading bar, and the main menu, black without its buttons, the picture too.
 -- A screen keeps its window at +0x58, a window its parts at +0x270 (a vector).
 -- Of a part: bit 0 of +0x16c, not drawn (0x68c430 sets it); +0xd8, what the
 -- mouse did to it since the last frame (0x68af50 reads it).
@@ -315,7 +316,9 @@ M.MESHES_VA = 0xa5a630
 -- left, bottom, right, top; the screen is 1 wide and 0.75 high
 M.BAR_FRAME = { 0.100, 0.0800, 0.900, 0.1080 }
 M.BAR_FILL  = { 0.1084, 0.0860, 0.8892, 0.1010 }
+M.BAR_SCREENS = { server_list = true, main_menu = true }
 M.bar = nil
+M.join_since = nil                               -- one bar for the whole join
 
 local function starts(va, hex)
   return ffi.string(M.ptr(va), #hex / 2) == (hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
@@ -357,12 +360,17 @@ function M.bar_share(seconds)
   return 0.95 - 0.60 * math.exp(-seconds / 4)
 end
 
-function M.make_bar(window)
+function M.make_bar(window, name)
+  local bar = { mine = {} }
+  if name == "main_menu" then
+    local picture = bar_mesh("mp_ui_bg")
+    if picture then bar.mine[bar_part(window, picture, { 0, 0, 1, 0.75 }, 1)] = true end
+  end
   local frame, fill = bar_mesh("progressbar"), bar_mesh("progressbar_handle")
-  if not frame or not fill then return {} end
-  local bar = { mine = {}, since = os.clock(), fill = fill }
+  if not frame or not fill then return bar end
+  bar.fill = fill
   bar.mine[bar_part(window, frame, M.BAR_FRAME, 1)] = true
-  bar.mine[bar_part(window, fill, M.BAR_FILL, M.bar_share(0))] = true
+  bar.mine[bar_part(window, fill, M.BAR_FILL, M.bar_share(os.clock() - M.join_since))] = true
   return bar
 end
 
@@ -386,16 +394,18 @@ end
 function M.veil_list()
   local parts, window, idx = veiled_parts()
   if not parts then return 0 end
-  if idx == M.list_idx and M.bar_on then
+  local name = M.veiled_idx[idx]
+  if M.BAR_SCREENS[name] and M.bar_on then
+    M.join_since = M.join_since or os.clock()
     if not M.bar then
       M.bar = {}                                 -- one try for each time it opens
-      local ok, bar = pcall(M.make_bar, window)
+      local ok, bar = pcall(M.make_bar, window, name)
       if ok then M.bar = bar elseif M.log then M.log("no loading bar: " .. tostring(bar)) end
     elseif M.bar.fill then
-      bar_place(M.bar.fill, M.BAR_FILL, M.bar_share(os.clock() - M.bar.since))
+      bar_place(M.bar.fill, M.BAR_FILL, M.bar_share(os.clock() - M.join_since))
     end
   end
-  local n, mine = 0, idx == M.list_idx and M.bar and M.bar.mine or {}
+  local n, mine = 0, M.bar and M.bar.mine or {}
   for _, part in ipairs(parts) do
     if not mine[part] then
       local flags = ffi.cast("uint8_t*", part) + 0x16c
@@ -452,6 +462,7 @@ function M.hook_screen_push(handler)
       if type(r) == "number" then i = r end
       M.bar = nil                                -- it went with the last screen's window
       orig(i)
+      if M.screen_name(i) == "mission" then M.join_since = nil end
       veil()                                     -- before its first picture
     end)
 end
