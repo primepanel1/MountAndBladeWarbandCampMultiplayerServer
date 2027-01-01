@@ -105,6 +105,17 @@ def _renown(text: str) -> int:
     return int(parts[11]) if len(parts) > 11 else START_RENOWN
 
 
+def party_skill(text: str, skill: int) -> int:
+    """The best level the player or a companion with him has in this skill."""
+    parts, best = text.split("|"), 0
+    for ch in (parts[8].split("~") if len(parts) > 8 else []):
+        f = ch.split(":")
+        levels = f[6].split(",") if len(f) > 6 else []
+        if len(levels) > skill and levels[skill].isdigit():
+            best = max(best, int(levels[skill]))
+    return best
+
+
 def _experience(parts: List[str]) -> Dict[str, int]:
     """troop -> experience of the player and his companions"""
     return {f[0]: int(f[1]) for f in (ch.split(":") for ch in (parts[8].split("~") if len(parts) > 8 else []))

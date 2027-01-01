@@ -225,3 +225,47 @@ def test_without_one_he_starts_with_a_name(tmp_path, monkeypatch, state):
     Known.STATE = state
     c = Known(tmp_path, monkeypatch)
     assert c.troop(7, 0) == 2500 and reported(c) == "2500"
+
+
+RENOWN = """
+local L = game.op
+L.store_character_level = function(t) return ({ [0] = 10, [46] = 4, [55] = 25 })[t] or 1 end
+function W.scripts.change_troop_renown(t, n) asked = n; troops[t][7] = (troops[t][7] or 0) + math.max(1, n - math.floor(troops[t][7] / 200)) end
+game.script.change_troop_renown = "change_troop_renown"
+"""
+
+
+def won_battle(c, lists, won=1):
+    c.rt.execute("asked = nil")
+    before = c.troop(7, 0)
+    c.say("PVM", "%d|-|0|-|Q|77|9|100%s" % (won, lists))
+    return c.g.asked, c.troop(7, 0) - before
+
+
+def test_a_won_battle_gives_renown_by_the_enemys_strength(c):
+    c.rt.execute(RENOWN)
+    # 60 knights (16 each) = 960 against 100 recruits (1 each) and himself (3):
+    # 960 * 923% * 103/104 / 5 = 1755, root 41
+    assert won_battle(c, "|55:60|46:100|") == (41, 29)          # 2500 known: 12 less
+    # 100 recruits against the same: 100 * 96% * 103/104 / 5 = 18, root 4
+    assert won_battle(c, "|46:100|46:100|") == (4, 1)
+    assert won_battle(c, "|55:300|46:100|")[0] == 50            # never more
+    alone, _ = won_battle(c, "|55:10|46:100|")
+    helped, _ = won_battle(c, "|55:10|46:100|46:300")
+    assert alone > helped > 0                                   # with friends it is less of a feat
+    assert any("Renown: +29." in t for t in c.said())
+
+
+@pytest.mark.parametrize("lists,won", [("|55:60|46:100|", 0), ("|55:60|46:100|", 2), ("", 1)])
+def test_no_renown_without_a_won_battle(c, lists, won):
+    c.rt.execute(RENOWN)
+    assert won_battle(c, lists, won) == (None, 0)
+
+
+def test_the_dead_leave_and_the_wounded_stay_wounded(c):
+    c.rt.execute("hurt = {}; function game.party_wound_members(_, t, n) hurt[t] = (hurt[t] or 0) + n end; army[11] = 20")
+    (c.dir / "apply_casualties.txt").write_text("remove=11,3\nwound=11,5\n")
+    for _ in range(200):
+        c.frame(50)
+    assert c.g.army[11] == 17 and c.g.hurt[11] == 5
+    assert not (c.dir / "apply_casualties.txt").exists()

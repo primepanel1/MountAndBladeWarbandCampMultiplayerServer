@@ -103,7 +103,7 @@ function S.remote_player_catchup_other()
 end
 W.scripts = S
 for name in pairs(S) do game.script[name] = name end
-function game.call_script(name) S[name]() end
+function game.call_script(name, ...) S[name](...) end
 for k, v in pairs({ g_rp_other_party = -1, g_rp_battle_marker = -1, g_rp_other_seen = 0, g_rp_other_hidden = 0,
                     g_rp_other_spawned = 0, g_rp_other_state = 0, g_rp_other_x = 0, g_rp_other_y = 0,
                     g_rp_other_n = 0, g_rp_local_slot = 0 }) do G[k] = v end

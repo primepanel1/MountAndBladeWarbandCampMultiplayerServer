@@ -287,9 +287,10 @@ local function apply_casualties()
   local removes = {}
   for line in f:lines() do
     line = line:gsub("%s+", "")
-    local tid, n = line:match("^remove=(%d+),(%d+)$")
-    if tid then
-      removes[#removes + 1] = { tonumber(tid), tonumber(n) }
+    -- the dead come first, then the wounded
+    local what, tid, n = line:match("^(%a+)=(%d+),(%d+)$")
+    if what == "remove" or what == "wound" then
+      removes[#removes + 1] = { tonumber(tid), tonumber(n), what == "wound" }
     end
   end
   f:close()
@@ -305,9 +306,9 @@ local function apply_casualties()
     local tid, n = removes[i][1], removes[i][2]
     if tid > 0 and n > 0 then
       pcall(function()
-        return game.party_remove_members(0, tid, n)
+        return (removes[i][3] and game.party_wound_members or game.party_remove_members)(0, tid, n)
       end)
-      status("removed troop=" .. tid .. " n=" .. n)
+      status((removes[i][3] and "wounded" or "removed") .. " troop=" .. tid .. " n=" .. n)
     end
   end
   pcall(os.remove, APPLY_FILE)
@@ -3731,6 +3732,32 @@ function pve.reward(killed, wounded)
     left_behind > 0 and (" (" .. left_behind .. " left behind, bags full)") or "", pris)
 end
 
+-- Renown for a won battle, as the game counts it (calculate_renown_value): by
+-- the enemy's strength when the battle began, against the friends' and his own.
+function pve.strength(stacks)
+  local sum = 0
+  for tid, n in tostring(stacks or ""):gmatch("(%d+):(%d+)") do
+    local level = (lhs("store_character_level", tonumber(tid)) or 1) + 4
+    sum = sum + math.max(1, math.floor(level * level * 2 / 100)) * tonumber(n)
+  end
+  return sum
+end
+
+function pve.renown(enemy, army, friends)
+  local foe = pve.strength(enemy)
+  local own = pve.strength(army) + pve.strength("0:1/" .. table.concat(pstate.heroes(), ":1/") .. ":1")
+  local all = own + pve.strength(friends) + 1
+  local v = math.floor(foe * math.floor(foe * 100 / all) / 100)
+  v = math.floor(math.floor(v * own / all) / 5)
+  local gain = math.floor(math.sqrt(math.min(v, 2500)))
+  if gain <= 0 then
+    return ""
+  end
+  local before = lhs("troop_get_slot", 0, pstate.S_RENOWN) or 0
+  nc.call("change_troop_renown", 0, gain)      -- gives less to who is well known
+  return " Renown: +" .. ((lhs("troop_get_slot", 0, pstate.S_RENOWN) or 0) - before) .. "."
+end
+
 -- The game never forgets the last party met, and the cleanup of parties the
 -- world no longer has spares that one: a beaten party would stay on this map
 -- until the player met another. Called when it was routed.
@@ -3742,10 +3769,12 @@ end
 
 -- Player, after a battle-server fight against a world party: "won (1 yes, 0
 -- no, 2 undecided)|his share of the dead tid:n/...|enemy left standing|his
--- share of the wounded|kind|id|all enemy dead|his share in percent".
+-- share of the wounded|kind|id|all enemy dead|his share in percent|the enemy,
+-- his soldiers and his friends' when the battle began".
 link_on("PVM", function(data)
   local won, dead, left, wnd, kind, id, total, percent =
     tostring(data):match("^(%d)|([^|]*)|(%d+)|([^|]*)|(%a)|(%d+)|(%d+)|(%d+)")
+  local enemy, army, friends = tostring(data):match("|(%d+:[%d:/]+)|([%d:/]*)|([%d:/]*)$")
   pve.waiting = nil
   if not won then
     status("pve battle: unreadable result " .. tostring(data))
@@ -3762,6 +3791,10 @@ link_on("PVM", function(data)
     end
     local ok, more = pcall(pve.reward, dead, wnd)
     text = text .. (ok and more or (" (reward failed: " .. tostring(more) .. ")"))
+    if enemy then
+      ok, more = pcall(pve.renown, enemy, army, friends)
+      text = text .. (ok and more or (" (renown failed: " .. tostring(more) .. ")"))
+    end
   end
   if won == "1" then
     _G.wor_quest.won(pve.target)

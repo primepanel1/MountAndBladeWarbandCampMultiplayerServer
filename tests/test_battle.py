@@ -210,7 +210,8 @@ def test_pve_result_reaches_the_world_host(server, monkeypatch, tmp_path, winner
            "winner=%s\narmy=0,0,11,20,18,2,1\narmy=-1,1,21,9,4,5,3\narmy=-1,1,22,3,3,0,0\n" % winner)
     # troop 21: 5 dead, 4 up of which 3 wounded; troop 22: 3 standing
     assert host.wait_event("PVA") == "L|300|21:5|%s|4|21:3|0" % won
-    assert a.wait_event("PVM") == "%s|21:5|4|21:3|L|300|5|100" % won
+    assert a.wait_event("PVM") == "%s|21:5|4|21:3|L|300|5|100|21:9/22:3|%s|" % (
+        won, battle.fmt(battle.parse_stacks(STACKS)))
 
 
 def joint(server, near=True):
@@ -305,3 +306,46 @@ def test_only_one_server_opens_for_a_battle(tmp_path, monkeypatch):
     monkeypatch.setattr(jb, "wait_daemon_round", lambda: 0)
     monkeypatch.setattr(jb.subprocess, "call", lambda *a, **k: pytest.fail("a second battle server"))
     assert jb.main() == 0 and jb.read_battle_state() == "starting"
+
+
+def doctor(points, who=0):
+    return "%d:0:0:0:0:1:%s:1" % (who, ",".join(["0"] * 10 + [str(points)] + ["0"] * 31))
+
+
+def test_the_best_surgeon_of_the_party_counts():
+    import audit
+
+    state = "0|0|0|%s|-|-|?|-|%s|-|0" % (STACKS, doctor(2) + "~" + doctor(7, 300))
+    assert not audit.problem(state) and audit.party_skill(state, battle.SKILL_SURGERY) == 7
+    assert audit.party_skill("0|0|0|-", battle.SKILL_SURGERY) == audit.party_skill("", battle.SKILL_SURGERY) == 0
+
+
+def test_surgery_saves_four_in_a_hundred_per_point():
+    text = "winner=A\narmy=0,0,11,5000,0,5000,0\narmy=1,0,11,5000,10,4990,10\narmy=-1,1,21,5000,0,5000,0\n"
+    fight = {"battle_id": 3, "password": "x", "surgery": {"0": 10, "1": 0}}
+    out = battle.surgery(fight, text)
+    assert out == battle.surgery(fight, text)                   # everybody reads the same
+    got = battle.parse_result(out)
+    alive, dead, wounded = got["armies"][0][11]
+    assert got["winner"] == "A" and alive == wounded and alive + dead == 5000 and 1800 < wounded < 2200
+    assert got["armies"][1][11] == [10, 4990, 10] and got["armies"][-1][21] == [0, 5000, 0]
+    assert battle.surgery({"battle_id": 3}, text) == text
+
+
+def test_surgery_reaches_everyone_who_reads_the_result(server, tmp_path):
+    host, a = ready_for_pve(server)
+    state = "0|0|0|11:200:0|-|-|?|-|%s|-|0" % doctor(10)
+    a.event("PSAVE", state)
+    wait_for(lambda: server.hub.player_state.get(0) == state, what="the surgeon")
+    assert controller.start_pve_battle(0, "L", "300", "21:9") == ""
+    fight = controller.WORLD.fight_of(0)
+    (controller.battle_cache_dir(fight["server"]) / "battle_result.txt").write_text(
+        "winner=A\narmy=0,0,11,200,0,200,0\narmy=-1,1,21,9,0,9,0\n")
+    text = controller.fight_result(fight)[0]
+    _alive, dead, wounded = battle.parse_result(text)["armies"][0][11]
+    assert dead + wounded == 200 and 40 < wounded < 120
+    controller.end_battle(fight)
+    assert status(server)["last_result"] == text
+    bridge = load_module("lit_join_battle", LIT / "join_battle.py")
+    bridge.write_apply(tmp_path, bridge.dead_stacks(text, 0), bridge.wounded_stacks(text, 0))
+    assert (tmp_path / "apply_casualties.txt").read_text() == "remove=11,%d\nwound=11,%d\n" % (dead, wounded)

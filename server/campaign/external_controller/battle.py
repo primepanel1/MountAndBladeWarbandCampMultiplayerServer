@@ -8,6 +8,7 @@ battle.json, which join_battle.py, the status page and the battle end read.
 from __future__ import annotations
 
 import json
+import random
 import secrets
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ FILE_NAME = "battle.json"
 WHERE_NAME = "where.json"      # address and port, when the battle is not on this PC (panel_battle.py)
 IDLE, CHALLENGED, GATHERING, ACCEPTED = "idle", "challenged", "gathering", "accepted"
 NPC_OWNER = -1
+SKILL_SURGERY, SURGERY_PERCENT = 10, 4      # per point, as the skill's text in the game says
 Stacks = List[Tuple[int, int]]
 
 
@@ -138,6 +140,28 @@ def parse_result(text: str) -> dict:
     return out
 
 
+def surgery(fight: dict, text: str) -> str:
+    """The result with the dead the players' surgeons saved as wounded. The
+    battle server knows no skills. Several readers ask for the same result, so
+    the dice are bound to the battle: each of them sees the same men saved."""
+    skills = fight.get("surgery") or {}
+    if not any(skills.values()):
+        return text
+    dice = random.Random("%s %s" % (fight["battle_id"], fight.get("password", "")))
+    out = []
+    for line in text.splitlines():
+        try:
+            key, _, val = line.strip().partition("=")
+            owner, team, troop, spawned, alive, dead, wounded = (int(v) for v in val.split(",")) if key == "army" else ()
+        except ValueError:
+            out.append(line)
+            continue
+        chance = SURGERY_PERCENT * int(skills.get(str(owner), 0))
+        saved = sum(dice.randrange(100) < chance for _ in range(dead))
+        out.append("army=%d,%d,%d,%d,%d,%d,%d" % (owner, team, troop, spawned, alive + saved, dead - saved, wounded + saved))
+    return "\n".join(out) + "\n"
+
+
 def fmt(stacks: Stacks) -> str:
     return "/".join("%d:%d" % s for s in stacks if s[1] > 0)
 
@@ -176,6 +200,8 @@ def pve_outcome(fight: dict, text: str) -> dict:
         "won": {"A": 1, "B": 0}.get(res["winner"], 2),
         "dead": dead, "wounded": wounded,
         "left": sum(r[0] - r[2] for r in npc.values()),
-        "shares": {s: {"dead": dead_of[s], "wounded": wounded_of[s], "percent": round(100 * w / total)}
+        "shares": {s: {"dead": dead_of[s], "wounded": wounded_of[s], "percent": round(100 * w / total),
+                       "army": fight["armies"].get(str(s), []),
+                       "friends": [st for o in weights if o != s for st in fight["armies"].get(str(o), [])]}
                    for s, w in weights.items()},
     }

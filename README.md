@@ -102,6 +102,9 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
 - **Ports to open** for players on other PCs: TCP 27101 and UDP 7241-7248, 7250-7749. Everything else listens on
   127.0.0.x. The game itself can only talk to port 80, so each client's net link answers it there on a loopback
   address; if another program (IIS, for example) holds port 80 for the whole PC, duels will not work.
+- **After a battle** the dead leave the army and the wounded come back wounded. Each point of the party's surgery skill
+  saves 4% of those who would have died. A battle won against a party or a castle gives renown by the enemy's strength;
+  duels between players give none.
 - **Several battles** can run at the same time, each on its own server process and port (7248, 7247, ...). `"battle_servers"`
   in `server\config.json` sets how many (4 by default, 8 at most).
 - **Battles and towns on another machine** (optional, off by default): the server can use battle and town servers that run in a

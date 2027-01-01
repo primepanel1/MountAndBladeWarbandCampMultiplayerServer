@@ -54,9 +54,10 @@ def pve_done(fight: dict) -> None:
         if slot not in out["shares"]:
             p7c.LINK.send_event(slot, "MSG", "[WoR] The battle was over before you arrived.")
     for slot, share in out["shares"].items():
-        p7c.LINK.send_event(slot, "PVM", "%d|%s|%d|%s|%s|%s|%d|%d" % (
+        p7c.LINK.send_event(slot, "PVM", "%d|%s|%d|%s|%s|%s|%d|%d|%s|%s|%s" % (
             out["won"], fmt(share["dead"]), out["left"], fmt(share["wounded"]),
-            npc["kind"], npc["id"], p7c.battle.count(out["dead"]), share["percent"]))
+            npc["kind"], npc["id"], p7c.battle.count(out["dead"]), share["percent"],
+            fmt(npc["stacks"]), fmt(share["army"]), fmt(share["friends"])))
 
 
 def schedule_battle_relaunch(fight: dict) -> None:

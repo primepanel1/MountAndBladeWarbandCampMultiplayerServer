@@ -346,9 +346,15 @@ def dead_stacks(result_text: str, slot: int) -> list[tuple[int, int]]:
     return [(troop, row[1]) for troop, row in army.items() if row[1] > 0]
 
 
-def write_apply(lua_dir: Path, dead_stacks: list[tuple[int, int]]) -> None:
+def wounded_stacks(result_text: str, slot: int) -> list[tuple[int, int]]:
+    army = battle.parse_result(result_text)["armies"].get(int(slot), {})
+    return [(troop, row[2]) for troop, row in army.items() if row[2] > 0]
+
+
+def write_apply(lua_dir: Path, dead_stacks: list[tuple[int, int]], wounded: list[tuple[int, int]] = ()) -> None:
     lua_dir.mkdir(parents=True, exist_ok=True)
     lines = ["remove=%d,%d" % (tid, n) for tid, n in dead_stacks if n > 0]
+    lines += ["wound=%d,%d" % (tid, n) for tid, n in wounded if n > 0]
     (lua_dir / "apply_casualties.txt").write_text(
         ("\n".join(lines) + "\n") if lines else "",
         encoding="ascii",

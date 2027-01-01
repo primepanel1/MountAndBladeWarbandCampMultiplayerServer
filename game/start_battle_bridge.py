@@ -29,7 +29,7 @@ for _p in (P7, LIT):
         sys.path.remove(str(_p))
     sys.path.insert(0, str(_p))
 
-from join_battle import dead_stacks, write_apply  # noqa: E402
+from join_battle import dead_stacks, wounded_stacks, write_apply  # noqa: E402
 import server_access  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
 from wor_layout import campaign_lua_dirs  # noqa: E402
@@ -266,10 +266,10 @@ def launch_battle_client(
 
 
 def apply_casualties(slot: int, result_text: str) -> None:
-    stacks = dead_stacks(result_text, slot)
+    stacks, wounded = dead_stacks(result_text, slot), wounded_stacks(result_text, slot)
     for lua in campaign_lua_dirs(server_access.MODULE):
-        write_apply(lua, stacks)
-    log("applied casualties %s" % stacks)
+        write_apply(lua, stacks, wounded)
+    log("applied casualties %s, wounded %s" % (stacks, wounded))
 
 
 def main() -> int:

@@ -578,7 +578,7 @@ def fight_result(fight: dict) -> tuple:
         path = cache / "battle_result.txt"
         at = path.stat().st_mtime
         if at >= (cache / battle.FILE_NAME).stat().st_mtime:
-            return path.read_text(encoding="utf-8", errors="replace"), at
+            return battle.surgery(fight, path.read_text(encoding="utf-8", errors="replace")), at
     except OSError:
         pass
     return "", 0.0
@@ -1047,6 +1047,11 @@ def saved_army(slot: int) -> battle.Stacks:
     return battle.parse_stacks(fields[3]) if len(fields) > 3 else []
 
 
+def surgeon(slot: int) -> int:
+    """His party's surgery skill, as the server last stored it."""
+    return audit.party_skill(LINK.player_state.get(int(slot), ""), battle.SKILL_SURGERY) if LINK is not None else 0
+
+
 def send_help(slot: int, data: str) -> None:
     if LINK is not None:
         LINK.send_event(int(slot), "HELP", data)
@@ -1275,6 +1280,7 @@ def on_join(slot: int, kind: str, data: str) -> None:
                 fight.setdefault("late", []).append(slot)
                 battle.give_name(fight, slot)
                 fight.setdefault("totals", {})[str(slot)] = audit.soldiers(LINK.player_state.get(slot, ""))
+                fight.setdefault("surgery", {})[str(slot)] = surgeon(slot)
                 battle.save_helper(cache, fight, slot, army)
     if why:
         LINK.send_event(slot, "MSG", "[WoR] " + why)
@@ -1343,6 +1349,8 @@ def begin_battle(fight: dict) -> None:
         battle.give_name(fight, s)
     if LINK is not None:
         fight["totals"] = {str(s): audit.soldiers(LINK.player_state.get(s, "")) for s in battle.players(fight)}
+        if not fight.get("tournament"):
+            fight["surgery"] = {str(s): surgeon(s) for s in battle.players(fight)}
     battle.save(battle_cache_dir(fight["server"]), fight)
     npc = fight["npc"]
     log_ok("BATTLE %s starts: %s vs %s -> %s:%s" % (
