@@ -25,6 +25,8 @@ SERVER = DEV.parent / "server"
 FOLDER = "wor-pterodactyl"
 
 PARTS = {"battle": ("server/battle/runtime", "LitdumBattle"), "location": ("server/towns/runtime", "LocationMP")}
+# The servers' settings. The ones in the runtime folders are copies of the last game on this PC, maybe of an old version.
+SETTINGS = {"battle": "game/LitdumBattle.txt", "location": "server/towns/LocationMP.txt"}
 # A server neither shows nor plays anything, and nothing of past games or of this PC goes along.
 NO_FOLDERS = {"music", "sounds", "textures", "textureshd", "directx", "logs", "loc_logs", "dumps", "appdata", "phase8battle"}
 NO_FILES = re.compile(r"mb_warband_wse2(_p\w+)?\.exe|wse2_launcher\.exe|.*rgl_log\.txt|battle_result\.txt|(connect|join)_pass\.txt"
@@ -51,6 +53,8 @@ def game_files(kind: str, server: Path = SERVER) -> dict:
         if parts[0] == "modules" and parts[1] not in (module.lower(), "native"):
             continue
         out["image/%s/%s" % (kind, rel.as_posix())] = path
+    settings = server / SETTINGS[kind]
+    out["image/%s/%s" % (kind, settings.name)] = settings
     return out
 
 

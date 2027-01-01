@@ -30,7 +30,10 @@ def server(tmp_path):
         "server/battle/runtime/Modules/LitdumBattle/lua/connect_pass.txt": "secret",
         "server/battle/runtime/Modules/LitdumBattle/lua/battle_result.txt": "old",
         "server/battle/runtime/Modules/Other/module.ini": "x",
-        "server/towns/runtime/LocationMP.txt": "start",
+        "server/towns/LocationMP.txt": "now",
+        "server/towns/runtime/LocationMP.txt": "the last town here",
+        "game/LitdumBattle.txt": "now",
+        "server/battle/runtime/LitdumBattle.txt": "set_pass secret",
         "server/towns/runtime/LocationMP_town_6_castle.txt": "set_pass secret",
         "server/towns/runtime/Modules/LocationMP/module.ini": "x",
     }.items():
@@ -48,8 +51,9 @@ def server(tmp_path):
 def test_only_what_a_server_needs_goes_along(send, server):
     there = send.collect(server)
     game = sorted(n for n in there if n.startswith(("image/battle/", "image/location/")))
-    assert game == ["image/battle/Modules/LitdumBattle/lua/main.lua", "image/battle/mb_warband_wse2_dedicated.exe",
+    assert game == ["image/battle/LitdumBattle.txt", "image/battle/Modules/LitdumBattle/lua/main.lua", "image/battle/mb_warband_wse2_dedicated.exe",
                     "image/location/LocationMP.txt", "image/location/Modules/LocationMP/module.ini"]
+    assert [send.data(there[n]) for n in game if n.endswith("MP.txt") or n.endswith("Battle.txt")] == [b"now"] * 2
     assert set(send.MINE) < set(there)
     assert not [n for n, body in there.items() if isinstance(body, bytes) and n.endswith(".sh") and b"\r" in body]
 
