@@ -93,3 +93,36 @@ def test_empty_server_does_not_overwrite_the_save(server):
     server.db.save_world({"world_hours": 5})
     server.hub.save_state(force=True)
     assert server.db.load_world() == {"world_hours": "5"}
+
+
+FULL = "10|20|500|11:5:0|-|-|?|-|-|-|0|"
+
+
+def test_renown_is_kept_and_cannot_jump(start_server):
+    s = start_server()
+    a = s.join(0)
+    a.event("PSAVE", FULL + "2540")
+    wait_for(lambda: s.hub.player_state.get(0) == FULL + "2540", what="his renown")
+    a.event("PSAVE", FULL + "90000")
+    assert a.wait_event("PFIX") == FULL + "2540"
+    a.event("PSAVE", FULL + "2100")                 # it may fall, and stays so
+    wait_for(lambda: s.hub.player_state[0] == FULL + "2100", what="the loss")
+    s.hub.save_state(force=True)
+    a = start_server().join(0)
+    a.event("HELLO", "lua")
+    assert a.wait_event("PRESTORE") == FULL + "2100"
+
+
+def test_renown_before_it_was_kept():
+    import audit
+
+    check = audit.Audit().check
+    assert check(0, "", FULL + "2500")[0] == check(0, FULL[:-1], FULL + "2600")[0] == audit.OK
+    assert check(0, "", FULL + "9000")[0] == check(0, FULL[:-1], FULL + "9000")[0] == audit.REJECT
+
+
+def test_a_trade_leaves_renown_alone():
+    import trade
+
+    after = trade.swapped(FULL + "2600", trade.Offer(100), trade.Offer(), 40, 7)
+    assert after.split("|")[2] == "400" and after.split("|")[10:] == ["7", "2600"]

@@ -306,15 +306,9 @@ remote_player_scripts = [
      (try_end),
    ]),
 
-  # Peace with the bandits, and a name for everybody: the server does not keep
-  # renown, so it is the same again at every start.
+  # Peace with the bandits. Renown comes from the server (pstate in lua_dual.lua).
   ("remote_player_apply_peace",
    [
-     (troop_get_slot, ":renown", "trp_player", slot_troop_renown),
-     (try_begin),
-       (lt, ":renown", 2500),
-       (troop_set_slot, "trp_player", slot_troop_renown, 2500),
-     (try_end),
      (try_begin),
        (party_is_active, "p_main_party"),
        (party_set_bandit_attraction, "p_main_party", 0),

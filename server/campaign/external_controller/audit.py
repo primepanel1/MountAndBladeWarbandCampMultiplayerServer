@@ -19,14 +19,16 @@ MAX_INT = 2 ** 31 - 1
 
 # One save (about ten seconds) may never add more than this ...
 STEP = {"gold": 100_000, "soldiers": 300, "items": 400_000, "attributes": 10, "skills": 15, "proficiencies": 400,
-        "experience": 500_000, "soldier_xp": 2_000_000, "stuffed": 0}
+        "experience": 500_000, "soldier_xp": 2_000_000, "stuffed": 0, "renown": 500}
 # ... and more than this within WINDOW_SEC is worth a look.
 WINDOW = {"gold": 25_000, "soldiers": 120, "items": 100_000, "attributes": 5, "skills": 10, "proficiencies": 200,
-          "experience": 100_000, "soldier_xp": 400_000}
+          "experience": 100_000, "soldier_xp": 400_000, "renown": 500}
 WINDOW_SEC = 600.0
 UNIT = {"gold": "gold", "soldiers": "soldiers", "items": "worth of items", "attributes": "attribute points",
         "skills": "skill points", "proficiencies": "weapon skill points", "experience": "experience",
-        "soldier_xp": "experience of the soldiers", "stuffed": "item(s) holding more than fits in them"}
+        "soldier_xp": "experience of the soldiers", "stuffed": "item(s) holding more than fits in them",
+        "renown": "renown"}
+START_RENOWN = 2500           # a new player, and a state from before renown was kept
 FULL = 4                      # a large bag holds more than a plain one, but not this many times
 LOSS_WAIT_SEC = 60.0          # the game has this long to take the dead off
 
@@ -49,6 +51,7 @@ FIELDS = [re.compile(p, re.ASCII) for p in (
     r"(?:-|%s(?:~%s)*)?" % (_CHAR, _CHAR),            # characters
     _list(r"\d{1,6}:\d{1,10}"),                       # soldier experience
     r"\d{1,10}",                                      # number of the last trade (trade.py)
+    r"\d{1,7}",                                       # renown
 )]
 
 
@@ -95,6 +98,11 @@ def problem(text: str) -> str:
 def soldiers(text: str) -> int:
     parts = text.split("|")
     return sum(int(s.split(":")[1]) for s in parts[3].split("/") if ":" in s) if len(parts) > 3 else 0
+
+
+def _renown(text: str) -> int:
+    parts = text.split("|")
+    return int(parts[11]) if len(parts) > 11 else START_RENOWN
 
 
 def _experience(parts: List[str]) -> Dict[str, int]:
@@ -145,6 +153,7 @@ class Audit:
         # Buying turns gold into items and selling items into gold.
         if out["items"] > 0 > out["gold"]:
             out["items"] = max(0, out["items"] + out["gold"])
+        out["renown"] = _renown(new) - _renown(old)
         a, b = _experience(old.split("|")) if old else {}, _experience(new.split("|"))
         out["experience"] = max([b[t] - a[t] for t in b if t in a] or [0])
         a, b = _characters(old.split("|")) if old else {}, _characters(new.split("|"))

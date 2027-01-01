@@ -190,3 +190,38 @@ def test_old_news_is_ignored(c):
     c.news("22:100:4")
     c.say("TAV", "0|||")
     assert c.slot(447) == 2
+
+
+class Known(Client):
+    """A player the server knows: what it keeps is given instead of "none"."""
+    STATE = "none"
+
+    def say(self, kind, data):
+        super().say(kind, self.STATE if kind == "PRESTORE" else data)
+
+
+def reported(c):
+    for _ in range(300):
+        c.frame(50)
+    return c.sent("PSAVE")[-1].split("|")[11]
+
+
+def test_renown_comes_from_the_server(tmp_path, monkeypatch):
+    Known.STATE = "10|20|500|-|-|-|?|-|-|-|0|1870"
+    c = Known(tmp_path, monkeypatch)
+    assert c.troop(7, 0) == 1870
+    c.g.game.troop_set_slot(0, 7, 1930)
+    assert reported(c) == "1930"
+    c.say("PFIX", Known.STATE)
+    c.g.game.troop_set_slot(0, 7, 90000)
+    Client.say(c, "PFIX", Known.STATE)
+    for _ in range(40):
+        c.frame(50)
+    assert c.troop(7, 0) == 1870
+
+
+@pytest.mark.parametrize("state", ["none", "10|20|500|-", "10|20|500|-|-|-|?|-|-|-|3"])
+def test_without_one_he_starts_with_a_name(tmp_path, monkeypatch, state):
+    Known.STATE = state
+    c = Known(tmp_path, monkeypatch)
+    assert c.troop(7, 0) == 2500 and reported(c) == "2500"

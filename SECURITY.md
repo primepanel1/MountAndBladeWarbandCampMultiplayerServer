@@ -39,7 +39,7 @@ are the same, so update both.
   servers nobody uses are closed.
 - **Cheat check** (`audit.py`): every report of a player's game is compared with the last one. What cannot be true is refused
   and his game is put back; growth that is only unusual is written down (`server\accounts.bat audit`). It covers money, soldiers and
-  their experience, items and how much is in them, and the experience, attributes and skills of the characters.
+  their experience, items and how much is in them, and the experience, attributes and skills of the characters, and renown.
   With `"cheat_check": "log"` impossible gains are only written down. A report that is not in the right form is refused in
   both modes.
 - **The panel** (optional, `pterodactyl/`): its API key is kept in the server's `secrets` folder and never goes to a player. The

@@ -2992,7 +2992,8 @@ end
 -- own state (PSAVE), so a fresh game never overwrites the saved one.
 -- trade: the number of the last swap this game has taken over (trade.py). A
 -- report with an older number than the server's is not kept there.
-local pstate = { pending = nil, done = false, trade = 0, started_at = nil, save_at = 0, last = nil, SAVE_MS = 10000, POS = 9, S_REL = 22 }
+local pstate = { pending = nil, done = false, trade = 0, started_at = nil, save_at = 0, last = nil, SAVE_MS = 10000, POS = 9, S_REL = 22, S_RENOWN = 7,
+  NEW_RENOWN = 2500 }      -- what a new player has (START_RENOWN in audit.py)
 link_on("PRESTORE", function(data)
   if not pstate.done then
     pstate.pending = data
@@ -3173,14 +3174,18 @@ function pstate.apply_sxp(sxp)
   return "soldier xp " .. n
 end
 
+function pstate.set_renown(n)
+  pcall(game.troop_set_slot, 0, pstate.S_RENOWN, tonumber(n or "") or pstate.NEW_RENOWN)
+end
+
 function pstate.read()
   pcall(game.set_fixed_point_multiplier, 1000)
   pcall(game.party_get_position, pstate.POS, 0)
   local x, y = lhs("position_get_x", pstate.POS), lhs("position_get_y", pstate.POS)
   local h = pstate.heroes()
-  return string.format("%d|%d|%d|%s|%s|%s|%s|%s|%s|%s|%d", x or 0, y or 0, lhs("store_troop_gold", 0) or 0, lord_stacks_str(0),
+  return string.format("%d|%d|%d|%s|%s|%s|%s|%s|%s|%s|%d|%d", x or 0, y or 0, lhs("store_troop_gold", 0) or 0, lord_stacks_str(0),
     pstate.inv_str(), #h > 0 and table.concat(h, "/") or "-", npc.ready and pstate.rel_str() or "?", pstate.pris_str(),
-    pstate.chars_str(), pstate.sxp_str(), pstate.trade)
+    pstate.chars_str(), pstate.sxp_str(), pstate.trade, math.max(0, lhs("troop_get_slot", 0, pstate.S_RENOWN) or 0))
 end
 
 function pstate.apply_more(inv, heroes, rel)
@@ -3263,7 +3268,8 @@ function pstate.apply(data)
   local inv, heroes, rel, tail = (more or ""):match("^|([^|]*)|([^|]*)|([^|]*)(.*)$")
   local extra = inv and pstate.apply_more(inv, heroes, rel) or "no inventory data"
   -- Restored before the prisoners: the prisoner limit depends on a skill.
-  local pris, chars, sxp, trade = (tail or ""):match("^|([^|]*)|?([^|]*)|?([^|]*)|?(%d*)$")
+  local pris, chars, sxp, trade, renown = (tail or ""):match("^|([^|]*)|?([^|]*)|?([^|]*)|?(%d*)|?(%d*)$")
+  pstate.set_renown(renown)      -- a state from before 0.13 has none
   pstate.trade = tonumber(trade or "") or 0
   if chars and chars ~= "" then
     extra = extra .. ", " .. pstate.apply_chars(chars)
@@ -3296,6 +3302,7 @@ function pstate.tick()
       status("player state restored from the server: " .. pstate.apply(pstate.pending))
       pcall(game.display_message, "[WoR] Your position, gold and army were restored from the server.")
     else
+      pstate.set_renown()
       status("player state: none on the server (new player)")
     end
     pstate.done, pstate.pending, pstate.save_at = true, nil, t
