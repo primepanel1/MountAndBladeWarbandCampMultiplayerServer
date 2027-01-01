@@ -312,6 +312,7 @@ local function apply_casualties()
     end
   end
   pcall(os.remove, APPLY_FILE)
+  return true
 end
 
 function poc_arm_connect()
@@ -3331,15 +3332,34 @@ function pstate.tick()
     pstate.save_at = t - pstate.SAVE_MS      -- report it at once
     return
   end
-  if t - pstate.save_at >= pstate.SAVE_MS then
-    pstate.save_at = t
-    pstate.fade()
-    local s = npc.ready and pstate.read() or nil
-    if s and s ~= pstate.last then
-      pstate.last = s
-      link_send_event("PSAVE", s)
-    end
+  pstate.save(t)
+end
+
+function pstate.save(t)
+  if t - pstate.save_at < pstate.SAVE_MS then
+    return
   end
+  pstate.save_at = t
+  pstate.fade()
+  local s = npc.ready and pstate.read() or nil
+  if s and s ~= pstate.last then
+    pstate.last = s
+    link_send_event("PSAVE", s)
+  end
+end
+
+-- The map stands still behind the Esc menu. A battle that ends now must still
+-- cost its soldiers, and the server must know: he may quit from here.
+function pstate.esc_tick()
+  local t = now_ms()
+  if not pstate.done or pstate.fix or t < (pstate.esc_at or 0) then
+    return
+  end
+  pstate.esc_at = t + 500
+  if apply_casualties() then
+    pstate.save_at = t - pstate.SAVE_MS      -- report it at once
+  end
+  pstate.save(t)
 end
 
 -- PvE against world parties (12.12.2026). With a world owner every lord,
@@ -7167,6 +7187,13 @@ local function native_on_frame(idx)
     if not ok and not link_io_err_logged then
       link_io_err_logged = true
       status("menu link ERROR " .. tostring(err))
+    end
+    if world_started and not is_host() and N_.screen_name(idx) == "esc_menu" then
+      ok, err = pcall(pstate.esc_tick)
+      if not ok and not pstate.err_logged then
+        pstate.err_logged = true
+        status("player state ERROR " .. tostring(err))
+      end
     end
   end
   if box_close_at and idx == 0 and os.time() >= box_close_at then

@@ -280,3 +280,30 @@ def test_renown_fades_with_the_worlds_weeks_only(c):
     assert reported(c) == "2488"
     hours(9000)                                 # weeks he did not play
     assert reported(c) == "2488"
+
+
+NATIVE = """
+local nothing = function() end
+return setmetatable({ available = true, base = 0, screen_name = function() return SCREEN end,
+  screen_stack = function() return { 5 } end, party_walk = false,
+  hook_frames = function(handler) on_menu_frame = handler end }, { __index = function() return nothing end })
+"""
+
+
+@pytest.mark.parametrize("screen,left", [("esc_menu", 17), ("inventory", 20)])
+def test_a_battle_that_ends_behind_the_esc_menu_costs_its_soldiers(tmp_path, monkeypatch, screen, left):
+    """The map stands still there, and who quits from it once kept his dead."""
+    (tmp_path / "wor_native.lua").write_text(NATIVE)
+    c = Client(tmp_path, monkeypatch)
+    c.rt.execute("SCREEN = '%s'; army[11] = 20; hurt = {}; "
+                 "function game.party_wound_members(_, t, n) hurt[t] = (hurt[t] or 0) + n end" % screen)
+    reported(c)
+    (c.dir / "apply_casualties.txt").write_text("remove=11,3\nwound=11,5\n")
+    c.g.game.troop_set_slot(0, 7, 2600)
+    for _ in range(40):
+        c.W.t += 50
+        c.g.on_menu_frame(5)
+    assert c.g.army[11] == left
+    assert (c.g.hurt[11] or 0) == (5 if left == 17 else 0)
+    saved = c.sent("PSAVE")[-1].split("|")[11]
+    assert saved == ("2600" if left == 17 else "2500")      # the server knows at once
