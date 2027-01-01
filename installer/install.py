@@ -67,6 +67,22 @@ def is_link(path: Path) -> bool:
         return False
 
 
+def drop_retired(root: Path) -> int:
+    """Files of earlier versions that this one has no use for (retired.txt)."""
+    gone = 0
+    for name in (ROOT / "installer" / "retired.txt").read_text(encoding="utf-8").split():
+        path = root / name
+        if path.is_file():
+            path.unlink()
+            gone += 1
+            for folder in path.relative_to(root).parents[:-1]:
+                try:
+                    (root / folder).rmdir()         # only when it is empty now
+                except OSError:
+                    break
+    return gone
+
+
 def own_languages(modules: Path, workshop: Path) -> None:
     """Our texts go into the module's languages folder: it must not be a link
     into the Workshop."""
@@ -158,6 +174,8 @@ def install(args) -> int:
     if new_folders.old_names(ROOT):       # an update from before 0.11: accounts, world and logins move along
         print("\n=== New folder names")
         new_folders.move([ROOT])
+
+    print("Files of earlier versions removed: %d" % drop_retired(ROOT))
 
     import setup_dev as setup          # reads install.json
 

@@ -4,7 +4,7 @@
 if (!window.__TAURI__) window.demo = (() => {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const zero = keys => Object.fromEntries(keys.split(" ").map(k => [k, 0]));
-  const base = { version: "0.11.1", update: "", server: "sunucu.ornek.com", account: "Baldur", lastName: "", lang: "tr", music: false, volume: 38, newHero: true,
+  const base = { version: "0.12.0", update: "", server: "sunucu.ornek.com", account: "Baldur", lastName: "", lang: "tr", music: false, volume: 38, newHero: true,
     character: { gender: 0, attrs: { str: 4, agi: 4, int: 4, cha: 4 }, profs: { one_handed: 15, two_handed: 15, polearms: 15, archery: 15, crossbows: 15, throwing: 15 },
       skills: zero("ironflesh power_strike power_throw power_draw weapon_master shield athletics riding horse_archery looting trainer tracking tactics pathfinding spotting inventory_management wound_treatment surgery first_aid engineer persuasion prisoner_management leadership trade") } };
   let now = structuredClone(base), fail = {};

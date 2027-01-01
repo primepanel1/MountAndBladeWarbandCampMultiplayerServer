@@ -11,6 +11,7 @@
 !/LICENSE
 !/installer/Setup.cs
 !/installer/requirements.txt
+!/installer/retired.txt
 !/requirements.txt
 !/requirements-dev.txt
 !/patches/litdum_src/*.patch

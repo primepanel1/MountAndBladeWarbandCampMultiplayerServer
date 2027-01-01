@@ -161,3 +161,16 @@ def test_quit_in_a_town_calls_the_towns_own_script(tmp_path, before, ops):
     assert menu.read_text(encoding="utf-8").splitlines()[1].split() == want.split()
     towns.patch_escape_quit_to_lua(menu, strings)         # every start does it again
     assert menu.read_text(encoding="utf-8").splitlines()[1].split() == want.split()
+
+def test_an_update_removes_what_earlier_versions_left(tmp_path):
+    import install
+
+    names = (DEV / "installer" / "retired.txt").read_text(encoding="utf-8").split()
+    for name in names + ["game/own.txt", "server/campaign/secrets/admin.key"]:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    assert install.drop_retired(tmp_path) == len(names) and install.drop_retired(tmp_path) == 0
+    left = {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*")}
+    assert left == {"game", "game/own.txt", "server", "server/campaign", "server/campaign/secrets",
+                    "server/campaign/secrets/admin.key"}
+    assert not [n for n in names if (DEV / n).exists()]       # what we still ship is not on the list
