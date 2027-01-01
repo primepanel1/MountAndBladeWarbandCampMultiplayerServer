@@ -139,7 +139,28 @@ def test_a_bar_that_fails_leaves_the_list_hidden(game):
 
 def test_the_bar_fills_up_and_is_never_full(game):
     shares = [game.bar_share(t) for t in (0, 1, 4, 10, 60)]
-    assert shares == sorted(shares) and 0.3 < shares[0] < 0.4 and shares[-1] <= 0.95
+    assert shares == sorted(shares) and 0.65 < shares[0] < 0.75 and shares[-1] <= 0.97
+
+
+def test_the_engines_loading_screen_looks_the_same(game):
+    """It came between two of ours with its own logo, a hint and no bar."""
+    assert "loading" in list(game.VEILED_SCREENS.values())
+    game.hide_server_list()
+    game.bar_on, made = True, []
+    game.veiled_idx[MENU] = "loading"
+    game.put(game.at["stack"], MENU)
+
+    def make(window, name):
+        made.append(name)
+        return game.fake_bar(game.parts[2])
+    game.make_bar = make
+    assert game.veil_list() == PARTS - 1 and game.flags() == [1, 0, 1] and made == ["loading"]
+
+
+def test_a_slow_computer_is_not_thrown_out_of_the_town_while_loading():
+    lua = (ROOT / "server/towns/lua_location.lua").read_text(encoding="utf-8")
+    hook = lua[lua.index("N.hook_frames(function(idx)"):]
+    assert hook.index("if idx == loading then") < hook.index("patience = nil") < hook.index("location_mp_quit()")
 
 
 @pytest.mark.skipif(not EXES, reason="the game is not here")

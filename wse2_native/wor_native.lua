@@ -288,11 +288,12 @@ function M.pump_net_error()
 end
 
 -- ============ The engine's own menus while a game joins ============
--- A join passes through three screens nobody needs to see: the main menu, the
--- server list (the connect runs from its frame, so it has to be open) and the
--- profile. Everything on them is hidden and cannot be clicked; the last two
--- keep their background, which wears our picture (mp_ui_bg.dds and
--- mp_ui_profile.dds, install_boot_art.py). All three get the logo, the bar and
+-- A join passes through screens nobody needs to see: the main menu, the server
+-- list (the connect runs from its frame, so it has to be open) and the profile.
+-- Everything on them is hidden and cannot be clicked; the last two keep their
+-- background, which wears our picture (mp_ui_bg.dds and mp_ui_profile.dds,
+-- install_boot_art.py). The engine's own loading screen comes in between, with
+-- another logo, a hint and no bar. All four get the logo, the bar and
 -- the line of text of the very first loading screen, so that they look like one;
 -- the main menu, black without its buttons, gets the picture too.
 -- A screen keeps its window at +0x58, a window its parts at +0x270 (a vector).
@@ -301,7 +302,7 @@ end
 M.PART_HIDE_VA = 0x68c430
 M.PART_ADD_VA  = 0x621300
 M.PART_EVENT_VA = 0x68af50
-M.VEILED_SCREENS = { "server_list", "main_menu", "profile" }
+M.VEILED_SCREENS = { "server_list", "main_menu", "profile", "loading" }
 M.list_idx = nil
 M.veiled_idx = {}                                -- index -> name
 
@@ -386,9 +387,10 @@ local function bar_part(window, mesh, box, share)
   return tonumber(ffi.cast("uintptr_t", part))
 end
 
--- How full after so many seconds: quick at first, never quite full.
+-- How full after so many seconds: it goes on where the first loading screen
+-- ends, quick at first, never quite full.
 function M.bar_share(seconds)
-  return 0.95 - 0.60 * math.exp(-seconds / 4)
+  return 0.97 - 0.27 * math.exp(-seconds / 4)
 end
 
 function M.make_bar(window, name)

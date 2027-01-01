@@ -776,11 +776,16 @@ if not is_dedicated() then
       -- no answer) has nothing to click there: back to the map.
       local since, patience = nil, 30
       local box, mission = N.find_screen("message_box"), N.find_screen("mission")
+      local loading = N.find_screen("loading")               -- takes as long as it takes
       local on = { [box or -1] = true, [mission or -1] = true }
       for idx in pairs(N.veiled_idx) do
         on[idx] = true
       end
       N.hook_frames(function(idx)
+        if idx == loading then
+          since = nil
+          return false
+        end
         if not N.veiled_idx[idx] then
           since, patience = nil, idx == box and 3 or 15      -- 3: he has just read why
           return false
