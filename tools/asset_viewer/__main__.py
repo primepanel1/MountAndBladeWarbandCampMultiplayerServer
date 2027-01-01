@@ -88,7 +88,7 @@ class Viewer:
 
     def catalog(self, name: str) -> Catalog:
         with self.lock:
-            return self.open(name or next(iter(self.modules)))
+            return self.open(name or next(iter(self.modules), ""))      # no module found: not found
 
     def answer(self, path: str, q: dict):
         """(type, bytes) for a page, or None."""
