@@ -146,8 +146,14 @@ def arm_battle_join() -> None:
 
 
 def pid_alive(pid: int) -> bool:
-    if os.name != "nt" or not pid:
+    if not pid:
         return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)         # asks only, sends nothing
+        except OSError:
+            return False
+        return True
     import ctypes
     from ctypes import wintypes
 

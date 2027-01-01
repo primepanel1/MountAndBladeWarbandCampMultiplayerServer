@@ -136,6 +136,57 @@ def test_losses_go_to_the_owner(pair):
     assert sorted(pair.w.kicked.values()) == [1, 2]
 
 
+def spots(field):
+    """Where every soldier stands; a position is just a name here."""
+    field.lua.execute("""
+        local at, reg = {}, {}
+        function game.agent_get_position(r, a) reg[r] = at[a] or ("own place of " .. a) end
+        function game.agent_set_position(a, r) at[a] = reg[r] end
+        moved = function() local n = 0; for _ in pairs(at) do n = n + 1 end; return n end""")
+    return field.lua.globals().moved
+
+
+def test_the_last_enemies_out_of_reach_are_brought_to_the_fight(pair):
+    moved = spots(pair)
+    pair.tick(100)
+    assert moved() == 0                            # six are too many for that
+    pair.hit("killed", 4, team=1)
+    pair.tick(55)
+    assert moved() == 0
+    pair.tick(10)
+    assert moved() == 2 and pair.result is None
+    pair.hit("killed", 2, team=1)
+    pair.tick(1)
+    assert pair.result["winner"] == "A"
+
+
+def test_enemies_nobody_ever_saw_do_not_hold_the_field(tmp_path, monkeypatch):
+    """Two of the six never show up, or fall and are cleared away before they are counted."""
+    f = Field(tmp_path, monkeypatch, ([0], []), [(21, 6)], {"0": [[11, 4]]})
+    f.lua.execute("""
+        local add, skip = game.add_visitors_to_current_scene, 2
+        function game.add_visitors_to_current_scene(entry, troop, n, team, group)
+            if team == 1 and skip > 0 then skip = skip - 1 else add(entry, troop, n, team, group) end
+        end""")
+    f.join(2, "PlayerA")
+    f.tick(1)
+    f.spawn_player(2)
+    f.tick(4)
+    assert len(f.bots(team=1)) == 4
+    f.tick(12)
+    f.hit("killed", 1, group=2)
+    f.hit("killed", 4, team=1)
+    f.tick(1)
+    assert f.result == {"winner": "A", "armies": {0: {11: [3, 1, 0]}, -1: {21: [2, 4, 2]}}}
+
+
+def test_a_players_last_soldiers_are_left_where_they_are(pair):
+    moved = spots(pair)
+    pair.hit("killed", 8, team=0)
+    pair.tick(100)
+    assert moved() == 0
+
+
 def test_a_dead_players_soldiers_follow_his_friend(pair):
     pair.w.agents[pair.w.players[2].agent].st = "killed"
     pair.tick(20)

@@ -861,6 +861,53 @@ local function between_rounds(st, list)
 end
 
 -- A side is beaten when neither its soldiers nor its players stand.
+-- The last of the enemy may stand where nobody gets at them (on a wall, 2027-01-01:
+-- one man of 392 held up a won siege for seven minutes). When nobody has fallen for
+-- a minute, they are put next to a soldier of the other side and the fight goes on.
+local STUCK_TICKS, STUCK_MEN = 60, 5
+local calm = { fallen = -1, since = 0 }
+
+local function free_the_stuck(n)
+  local fell = n[0].killed + n[0].wounded + n[1].killed + n[1].wounded
+  if fell ~= calm.fallen then
+    calm.fallen, calm.since = fell, tick_n
+  end
+  if tick_n - calm.since < STUCK_TICKS or waiting() > 0 then
+    return
+  end
+  calm.since = tick_n
+  for team = 0, 1 do
+    local last, other = {}, nil
+    for agent, f in pairs(fate) do
+      if f.st == "alive" and f.team == team and f.row and f.row.owner == NPC_OWNER then
+        last[#last + 1] = agent
+      elseif f.st == "alive" and f.team == 1 - team then
+        other = other or agent
+      end
+    end
+    if other and #last == n[team].alive and #last > 0 and #last <= STUCK_MEN
+      and pcall(game.agent_get_position, 11, other) then
+      for _, agent in ipairs(last) do
+        pcall(game.agent_set_position, agent, 11)
+      end
+      status("nobody fell for " .. STUCK_TICKS .. " s: the last " .. #last .. " of side " .. TEAM_NAME[team] .. " are put next to the enemy")
+      return
+    end
+  end
+end
+
+-- Nobody of that side is left standing or to come, but its army has soldiers nobody ever
+-- saw (2 of 314 in a castle, 2027-01-01): the castle then counted as still held.
+local function count_the_unseen(st, team)
+  for _, a in ipairs(st.armies) do
+    local unseen = a.count - (a.killed or 0) - (a.wounded or 0)
+    if a.team == team and a.owner == NPC_OWNER and unseen > 0 then
+      status("troop " .. a.troop .. ": " .. unseen .. " never seen on the field, counted as wounded")
+      a.wounded = (a.wounded or 0) + unseen
+    end
+  end
+end
+
 local function maybe_finish_round(st, list, n)
   if result_written or not army_done then
     return
@@ -896,10 +943,19 @@ local function maybe_finish_round(st, list, n)
   elseif ended and peak[0] > 0 and peak[1] > 0 then
     winner = "draw"
   end
+  if winner and not st.rounds then
+    for team = 0, 1 do
+      if up[team] == 0 and up[1 - team] > 0 then
+        count_the_unseen(st, team)
+      end
+    end
+  end
   if winner == "A" and st.rounds and st.round < #st.rounds then
     next_round(st)
   elseif winner then
     end_round(winner, st, list, "score " .. score_a .. "-" .. score_b .. " standing " .. up[0] .. "-" .. up[1])
+  elseif not winner then
+    free_the_stuck(n)
   end
 end
 
@@ -1013,6 +1069,7 @@ local function check_reload()
   on_foot, placed, siege_since, tower = {}, {}, nil, {}
   scene_ok = false
   army_done_tick = 0
+  calm.fallen = -1
   result_written = false
   peak = { [0] = 0, [1] = 0 }
   equipped_agents = {}
@@ -1215,7 +1272,8 @@ function siege_tick(st, humans)
   end
   siege_since = siege_since or tick_n
   if tick_n - siege_since == SIEGE_CHARGE_TICKS then
-    pcall(game.team_give_order, 1, GRC_EVERYONE, MORDR_CHARGE)
+    -- To a group, not a side: a player's number, -1 for the soldiers nobody commands.
+    pcall(game.team_give_order, -1, GRC_EVERYONE, MORDR_CHARGE)
     status("the garrison charges")
   end
 end
