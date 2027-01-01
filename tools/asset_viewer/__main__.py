@@ -164,7 +164,7 @@ def window(url: str) -> bool:
     view = QWebEngineView()
     view.setWindowTitle(TITLE)
     view.setWindowIcon(QIcon(str(DEV / "launcher" / "launcher.ico")))
-    view.page().setBackgroundColor(QColor("#171410"))
+    view.page().setBackgroundColor(QColor("#EFE6D0"))
 
     def save(download) -> None:
         name, _ = QFileDialog.getSaveFileName(view, TITLE, str(Path.home() / "Pictures" / download.downloadFileName()), "PNG (*.png)")

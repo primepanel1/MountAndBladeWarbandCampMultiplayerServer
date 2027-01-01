@@ -7,7 +7,7 @@ const WORDS = {
     horse: "Binek", onehand: "Tek el", twohand: "Çift el", polearm: "Mızrak", arrows: "Ok", bolts: "Arbalet oku", shield: "Kalkan", bow: "Yay", crossbow: "Arbalet", thrown: "Fırlatma", goods: "Mal", head: "Kask", body: "Zırh", foot: "Çizme", hand: "Eldiven", book: "Kitap", other: "Diğer", animal: "Hayvan", pistol: "Tabanca", musket: "Tüfek", bullets: "Mermi",
     hero: "Karakter", soldier: "Asker", woman: "Kadın", castle: "Kale", town: "Şehir", village: "Köy", inside: "İç mekân", banner: "Sancak", siege: "Kuşatma", furniture: "Eşya", nature: "Doğa",
     grass: "Ot", bush: "Çalı", tree: "Ağaç", rock: "Kaya", place: "Yerleşim", figure: "Figür", life: "Günlük", walk: "Yürüme", attack: "Saldırı", defend: "Savunma", death: "Ölüm", ride: "Binicilik", mod: "Modun", game: "Oyunun",
-    alone: "Tek başına", man: "Erkekte", female: "Kadında", turn: "Kendi dönsün", wire: "Tel kafes", textures: "Kaplama", grid: "Izgara", back: "Arka plan", fit: "Ortala", save: "Resmi kaydet", play: "Oynat", pause: "Durdur", rest: "Hareketsiz",
+    alone: "Tek başına", man: "Erkekte", female: "Kadında", turn: "Kendi dönsün", wire: "Tel kafes", textures: "Kaplama", grid: "Izgara", back: "Arka plan", fit: "Ortala", save: "Resmi kaydet", play: "Oynat", pause: "Durdur", rest: "Hareketsiz", sides: "Bütün taraflar", language: "Dil: Türkçe",
     stats: "Özellikler", worn: "Giydikleri", again: "Başka kıyafet dene", used: "Kullananlar", parts: "Parçalar", info: "Bilgi", faction: "Taraf", level: "Seviye", points: "nokta", faces: "üçgen", package: "Paket", more: n => `${n} tane daha göster`,
     charge: "Çarpma", turning: "Manevra", size: "Boy", price: "Fiyat", weight: "Ağırlık", abundance: "Bulunurluk", headarmor: "Kafa zırhı", bodyarmor: "Gövde zırhı", legarmor: "Bacak zırhı", difficulty: "Gereken", hp: "Dayanıklılık", speed: "Hız", missile_speed: "Atış hızı", reach: "Uzunluk", ammo: "Adet", thrust: "Saplama", swing: "Savurma", cut: "kesme", pierce: "delme", blunt: "ezme",
   },
@@ -17,15 +17,12 @@ const WORDS = {
     horse: "Horse", onehand: "One-handed", twohand: "Two-handed", polearm: "Polearm", arrows: "Arrows", bolts: "Bolts", shield: "Shield", bow: "Bow", crossbow: "Crossbow", thrown: "Thrown", goods: "Goods", head: "Helmet", body: "Armour", foot: "Boots", hand: "Gloves", book: "Book", other: "Other", animal: "Animal", pistol: "Pistol", musket: "Musket", bullets: "Bullets",
     hero: "Character", soldier: "Soldier", woman: "Woman", castle: "Castle", town: "Town", village: "Village", inside: "Interior", banner: "Banner", siege: "Siege", furniture: "Furniture", nature: "Nature",
     grass: "Grass", bush: "Bush", tree: "Tree", rock: "Rock", place: "Settlement", figure: "Figure", life: "Daily life", walk: "Movement", attack: "Attack", defend: "Defence", death: "Death", ride: "Riding", mod: "Of the mod", game: "Of the game",
-    alone: "Alone", man: "On a man", female: "On a woman", turn: "Turn by itself", wire: "Wireframe", textures: "Textures", grid: "Grid", back: "Background", fit: "Centre", save: "Save picture", play: "Play", pause: "Pause", rest: "Still",
+    alone: "Alone", man: "On a man", female: "On a woman", turn: "Turn by itself", wire: "Wireframe", textures: "Textures", grid: "Grid", back: "Background", fit: "Centre", save: "Save picture", play: "Play", pause: "Pause", rest: "Still", sides: "All factions", language: "Language: English",
     stats: "Stats", worn: "Equipment", again: "Try another outfit", used: "Used by", parts: "Parts", info: "About", faction: "Faction", level: "Level", points: "points", faces: "triangles", package: "Package", more: n => `Show ${n} more`,
     charge: "Charge", turning: "Manoeuvre", size: "Size", price: "Price", weight: "Weight", abundance: "Abundance", headarmor: "Head armour", bodyarmor: "Body armour", legarmor: "Leg armour", difficulty: "Needs", hp: "Hit points", speed: "Speed", missile_speed: "Shot speed", reach: "Reach", ammo: "Amount", thrust: "Thrust", swing: "Swing", cut: "cut", pierce: "pierce", blunt: "blunt",
   },
 };
 const ICONS = {
-  items: "M14 4l6-1-1 6L9 19l-4-4zM4 14l6 6M7 17l-3 3", troops: "M12 3a4 4 0 014 4v2a4 4 0 01-8 0V7a4 4 0 014-4zM4 21c0-5 3-7 8-7s8 2 8 7", buildings: "M4 21V8l2 1V6l2 1V4h8v3l2-1v3l2-1v13zM10 21v-5h4v5",
-  props: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8", plants: "M12 21v-7M12 14c-5 0-7-3-7-6 3 0 7 1 7 6zM12 11c0-5 3-7 7-7 0 4-2 7-7 7z", icons: "M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14",
-  actions: "M13 5a1.5 1.5 0 100-.1M8 11l4-3 3 3 3 1M12 8l-1 6 4 2 1 5M11 14l-2 4-4 1", meshes: "M4 6h16M4 12h16M4 18h16M9 4v16M15 4v16",
   turn: "M20 12a8 8 0 11-3-6.2M20 3v4h-4", wire: "M12 3l9 16H3zM12 3v16M7.5 11h9", textures: "M4 4h16v16H4zM4 15l5-5 5 5 2-2 4 4M15 8h.1", grid: "M3 9h18M3 15h18M9 3v18M15 3v18", back: "M12 3a9 9 0 100 18zM12 3a9 9 0 010 18",
   fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", save: "M12 4v11M7 11l5 5 5-5M4 20h16", play: "M8 5l11 7-11 7z", pause: "M8 5v14M16 5v14",
 };
@@ -36,8 +33,8 @@ const el = (tag, more = {}, ...inside) => { const e = Object.assign(document.cre
 const icon = name => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.innerHTML = `<path d="${ICONS[name]}"/>`; return s; };
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem("assets." + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem("assets." + k, JSON.stringify(v)); } catch { } } };
 
-let lang = store.get("lang", "tr"), module = "", lists = {}, kind = "items", type = "", current = null, scene = null, asked = 0;
-const look = { textured: true, grid: true, floor: true, shadow: true, wire: false, turn: false, back: "dark", ...store.get("look", {}) };
+let lang = store.get("lang", "tr"), module = "", lists = {}, kind = "items", type = "", side = "", current = null, scene = null, asked = 0;
+const look = { textured: true, grid: true, floor: true, shadow: true, wire: false, turn: false, back: "light", ...store.get("view", {}) };
 const motion = { on: true, at: 0, speed: 1, clip: null, action: null, variant: 0 };
 const t = w => WORDS[lang][w] ?? w;
 const title = row => (lang === "tr" && row[2]) || row[1] || row[0];
@@ -128,7 +125,7 @@ async function work() {
     const job = waiting.pop(), key = module + "|" + job.key;
     if (!job.canvas.isConnected) { job.canvas.asked = false; continue; }
     try {
-      if (!pictures.has(key)) { pictures.set(key, await picture(job.kind, job.id)); if (pictures.size > 2500) pictures.delete(pictures.keys().next().value); }
+      if (!pictures.has(key)) { const made = await picture(job.kind, job.id); if (!key.startsWith(module + "|")) continue; pictures.set(key, made); if (pictures.size > 2500) pictures.delete(pictures.keys().next().value); }
       const c = job.canvas.getContext("2d");
       c.canvas.width = c.canvas.height = SIDE; c.putImageData(pictures.get(key), 0, 0);
     } catch (e) { console.warn("picture", job.key, e.message); }
@@ -145,10 +142,11 @@ function small(k, id) { const c = el("canvas", { width: 1, height: 1 }); c.datas
 // ---- the list
 function drawRail() {
   $("kinds").replaceChildren(...Object.keys(WORDS.tr).slice(0, 8).map(k => {
-    const b = el("button", { title: t(k), onclick: () => { kind = k; type = ""; $("search").value = ""; drawRail(); drawList(); } }, icon(k), el("span", { textContent: t(k) }), el("small", { textContent: lists[k]?.length ?? "" }));
+    const b = el("button", { title: t(k), onclick: () => { kind = k; type = side = ""; $("search").value = ""; drawRail(); drawList(); } }, el("span", { textContent: t(k) }), el("small", { textContent: lists[k]?.length ?? "" }));
     b.setAttribute("aria-pressed", k === kind); return b;
   }));
-  for (const b of $("languages").children) b.setAttribute("aria-pressed", b.dataset.lang === lang);
+  $("kinds").querySelector("[aria-pressed=true]").scrollIntoView({ block: "nearest", inline: "nearest" });
+  $("lang").textContent = lang.toUpperCase(); $("lang").title = t("language"); $("lang").setAttribute("aria-label", t("language"));
   $("search").placeholder = t("search"); document.documentElement.lang = lang;
 }
 const plain = s => s.toLocaleLowerCase("tr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i");
@@ -157,9 +155,11 @@ function drawList() {
   // troops are also chosen by faction
   const factions = kind === "troops" ? [...new Set(rows.map(r => r[4]))].filter(f => f && rows.filter(r => r[4] === f).length > 5) : [];
   const chip = (value, name) => { const b = el("button", { textContent: name, onclick: () => { type = value; drawList(); } }); b.setAttribute("aria-pressed", type === value); return b; };
-  $("chips").replaceChildren(...(kinds.length > 1 ? [chip("", t("all")), ...kinds.map(k => chip(k, t(k))), ...factions.map(f => chip("@" + f, rows.find(r => r[4] === f).sides[lang === "tr" ? 1 : 0]))] : []));
+  $("chips").replaceChildren(...(kinds.length > 1 ? [chip("", t("all")), ...kinds.map(k => chip(k, t(k)))] : []));
+  $("faction").hidden = !factions.length; $("faction").setAttribute("aria-label", t("faction"));
+  $("faction").replaceChildren(el("option", { value: "", textContent: t("sides") }), ...factions.map(f => el("option", { value: f, textContent: rows.find(r => r[4] === f).sides[lang === "tr" ? 1 : 0] }))); $("faction").value = side;
   const words = plain($("search").value.trim()).split(/\s+/).filter(Boolean);
-  const shown = rows.filter(r => (!type || r[3] === type || "@" + r[4] === type) && words.every(w => r.text.includes(w)));
+  const shown = rows.filter(r => (!type || r[3] === type) && (!side || r[4] === side) && words.every(w => r.text.includes(w)));
   $("count").textContent = t("found")(shown.length);
   waiting.length = 0;
   $("grid").replaceChildren(...shown.map(r => {
@@ -257,14 +257,14 @@ function drawDetails(model) {
   box.replaceChildren(...out); box.scrollTop = 0;
 }
 function drawTools() {
-  const b = (name, on, act) => { const e = el("button", { title: t(name), onclick: () => { act(); store.set("look", look); drawTools(); } }, icon(name)); e.setAttribute("aria-label", t(name)); if (on !== null) e.setAttribute("aria-pressed", on); return e; };
+  const b = (name, on, act) => { const e = el("button", { className: "dot", title: t(name), onclick: () => { act(); store.set("view", look); drawTools(); } }, icon(name)); e.setAttribute("aria-label", t(name)); if (on !== null) e.setAttribute("aria-pressed", on); return e; };
   $("tools").replaceChildren(b("fit", null, fit), b("turn", look.turn, () => look.turn = !look.turn), b("textures", look.textured, () => look.textured = !look.textured), b("wire", look.wire, () => look.wire = !look.wire),
-    b("grid", look.grid, () => look.grid = !look.grid), b("back", null, () => look.back = { dark: "light", light: "sky", sky: "dark" }[look.back]), b("save", null, save));
+    b("grid", look.grid, () => look.grid = !look.grid), b("back", null, () => look.back = { light: "dark", dark: "sky", sky: "light" }[look.back]), b("save", null, save));
   $("stage").dataset.back = look.back; look.line = look.back === "dark" ? [.85, .75, .55] : [.15, .12, .1];
 }
 function save() {
   const c = $("view"), out = el("canvas", { width: c.width, height: c.height }), g = out.getContext("2d");
-  const colour = { dark: ["#453c32", "#1d1814"], light: ["#f4eedf", "#cfc3aa"], sky: ["#b9c6cd", "#5d7fa6"] }[look.back], r = g.createRadialGradient(c.width / 2, c.height * .45, 0, c.width / 2, c.height * .45, Math.hypot(c.width, c.height) * .5);
+  const colour = { light: ["#F7F1E3", "#E4D7BB"], dark: ["#5A5044", "#201C18"], sky: ["#D5DCDA", "#8FABC4"] }[look.back], r = g.createRadialGradient(c.width / 2, c.height * .45, 0, c.width / 2, c.height * .45, Math.hypot(c.width, c.height) * .5);
   r.addColorStop(0, colour[0]); r.addColorStop(1, colour[1]); g.fillStyle = r; g.fillRect(0, 0, c.width, c.height); g.drawImage(c, 0, 0);
   out.toBlob(b => { const a = el("a", { href: URL.createObjectURL(b), download: (current?.id ?? "asset") + ".png" }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); });
 }
@@ -298,7 +298,8 @@ $("variant").onchange = e => { motion.variant = +e.target.value; motion.at = 0; 
 $("speed").onchange = e => motion.speed = +e.target.value;
 $("time").oninput = e => { motion.on = false; motion.at = +e.target.value; drawPlay(); };
 $("module").onchange = e => load(e.target.value);
-for (const b of $("languages").children) b.onclick = () => { lang = b.dataset.lang; store.set("lang", lang); drawRail(); drawList(); drawTools(); if (current) show(current.kind, current.id); };
+$("faction").onchange = e => { side = e.target.value; drawList(); };
+$("lang").onclick = () => { lang = lang === "tr" ? "en" : "tr"; store.set("lang", lang); drawRail(); drawList(); drawTools(); if (current) show(current.kind, current.id); };
 
 let before = 0;
 function tick(now) {
@@ -328,7 +329,7 @@ async function load(name) {
     for (const [id, parts] of Object.entries(got.actions)) { lists.actions.parts[id] = parts[0]; lists.actions.parts[id + "|all"] = parts; }
     for (const r of lists.troops) { r.sides = r[4]; r[4] = r.sides[0]; }
     const last = store.get("last", []), first = rowOf(...last) ? last : ["troops", lists.troops.find(r => r[0] === "trp_swadian_knight")?.[0] ?? lists.troops[1][0]];
-    kind = first[0]; type = ""; $("search").value = ""; note(""); drawRail(); drawList(); drawTools(); drawPlay();
+    kind = first[0]; type = side = ""; $("search").value = ""; note(""); drawRail(); drawList(); drawTools(); drawPlay();
     await show(...first);
   } catch (e) { note(e.message); }
 }

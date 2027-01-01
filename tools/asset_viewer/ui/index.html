@@ -8,29 +8,27 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<nav id="rail" aria-label="Kategoriler">
-  <h1>War Of Realms</h1>
-  <div id="kinds"></div>
-  <footer>
-    <select id="module" aria-label="Mod"></select>
-    <div id="languages"><button data-lang="tr">TR</button><button data-lang="en">EN</button></div>
-  </footer>
-</nav>
+<header id="top">
+  <h1>WAR OF REALMS</h1>
+  <nav id="kinds"></nav>
+  <div id="side"><select id="module" aria-label="Mod"></select><button class="dot" id="lang"></button></div>
+</header>
 <section id="list">
   <header>
     <input id="search" type="search" spellcheck="false" autocomplete="off">
     <div id="chips"></div>
+    <select id="faction" hidden></select>
     <p id="count"></p>
   </header>
   <div id="grid"></div>
 </section>
-<main id="stage" data-back="dark">
+<main id="stage" data-back="light">
   <canvas id="view"></canvas>
   <div id="title"><h2></h2><code></code></div>
   <div id="tools"></div>
   <div id="wear" hidden></div>
   <div id="timeline" hidden>
-    <button id="play"></button>
+    <button class="dot" id="play"></button>
     <div id="track"><select id="action"></select><select id="variant"></select><input id="time" type="range" min="0" max="1" step="0.001" value="0"><output id="clock"></output></div>
     <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
   </div>

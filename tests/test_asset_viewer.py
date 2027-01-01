@@ -164,6 +164,13 @@ def test_both_languages_have_the_same_words():
     assert keys(tr) == keys(en) and len(keys(en)) > 90
 
 
+def test_it_has_the_launchers_colours():
+    import re
+    of = lambda f: dict(re.findall(r"--([\w-]+): (#\w{6});", (DEV / f).read_text(encoding="utf-8")))
+    assert len(of("launcher_new/ui/index.html")) > 9
+    assert of("tools/asset_viewer/ui/style.css") == of("launcher_new/ui/index.html")
+
+
 def test_the_old_viewer_is_gone():
     old = DEV / "launcher" / "mount_launcher" / "views"
     assert not (old / "item_viewer.py").exists()
