@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import os
 import re
 import shutil
@@ -116,36 +117,24 @@ def quit_flag_path() -> Path:
     return P7_RT / "Modules" / MOD / "lua" / QUIT_NAME
 
 
-def _esc_bg_sources() -> list[Path]:
-    warband = HERE.parents[1]
-    prime = warband / "launcher"
-    ordered: list[Path] = []
-    cfg = prime / "config.json"
-    if cfg.is_file():
-        try:
-            last = json.loads(cfg.read_text(encoding="utf-8")).get("last_background") or ""
-            if last:
-                ordered.append(prime / str(last))
-        except (OSError, ValueError, TypeError):
-            pass
-    ordered.extend(
-        [
-            prime / "bacground-3.jpeg",
-            prime / "bacground-1.jpeg",
-            prime / "bacground-2.jpeg",
-            prime / "warband_calradia_landscape.png",
-            prime / "warband_nord_siege.png",
-        ]
-    )
-    seen = set()
-    unique: list[Path] = []
-    for path in ordered:
-        key = str(path).lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(path)
-    return unique
+# What each loading screen may show (launcher/pictures).
+PICTURES = WARBAND / "launcher" / "pictures"
+PLACES = {
+    "map": ("wallpaper_sade_tabla", "kale", "koy", "tarlada_koyluler", "denizciler", "liman_balikcilar", "koy_festivali", "dugun"),
+    "town": ("sehir", "pazar_yeri", "han", "kral_taht"),
+    "battle": ("savas_meydani", "yarali_sovalye"),
+}
+MENU_PICTURE = "kale"           # dark: the Esc menu's words stand on it
+
+
+def picture(name: str) -> Path:
+    return PICTURES / (name + ".jpg")
+
+
+def picture_for(place: str) -> Path | None:
+    """Another one every time the game starts."""
+    there = [p for p in map(picture, PLACES[place]) if p.is_file()]
+    return random.choice(there) if there else None
 
 
 def _launcher_logo_png() -> Path | None:
@@ -359,14 +348,14 @@ def install_esc_background(mod: Path) -> None:
     """Install launcher jpeg art for ESC, loading screen, and hide the engine parchment."""
     from PIL import Image
 
-    src = next((p for p in _esc_bg_sources() if p.is_file()), None)
+    src = picture_for("map")
     if src is None:
         print("ESC background skipped: no launcher art found")
         return
     tex = mod / "Textures"
     tex.mkdir(parents=True, exist_ok=True)
     im = Image.open(src)
-    wide = _cover_resize(im, 2048, 1024)
+    wide = im.convert("RGB").resize((2048, 1024), Image.Resampling.LANCZOS)     # the game draws it over the whole screen
     write_dxt1_dds(tex / "main_menu_nord.dds", wide)
     write_dxt1_transparent(tex / "escape_menu.dds", 1024, 512)
     for name in ("loadscreen.dds", "loadscreen2.dds", "load_screen_2.dds"):

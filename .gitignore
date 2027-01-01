@@ -19,31 +19,25 @@
 
 # Data files that are part of the source
 !/game/menu/character.json
-!/archive/menu/PAUSE_POC.txt
 !/server/campaign/Native.txt
-!/server/campaign/PHASE7.txt
 !/server/battle/Native.txt
-!/server/battle/PHASE8.txt
 !/server/towns/LocationMP.txt
-!/server/towns/PHASE10.txt
 !/server/towns/location_registry.json
 !/server/towns/spawn_profiles.json
-!/server/towns/manager/PHASE11.txt
 !/server/towns/manager/location_manager_config.json
-!/game/LITYUM.txt
 !/game/LitdumBattle.txt
 !/game/ui_text/**
-!/archive/wse2_poc/Native.txt
+!/game/menu/esc_panel.png
 !/launcher/*-ascii.txt
-!/launcher/bacground-1.jpeg
-!/launcher/bacground-2.jpeg
-!/launcher/background-4.jpeg
+!/launcher/pictures/*.jpg
 !/launcher/launcher_logo.png
 !/launcher/launcher.ico
 !/launcher/launcher.ico.gen
 !/launcher/Mount_&_Blade_Warband_logo.png
 !/launcher/profile/layout_uv.json
 !/launcher_new/ui/**
+# copied from launcher/pictures when the launcher is built
+/launcher_new/ui/img/
 !/launcher_new/src-tauri/Cargo.toml
 !/launcher_new/src-tauri/Cargo.lock
 !/launcher_new/src-tauri/tauri.conf.json

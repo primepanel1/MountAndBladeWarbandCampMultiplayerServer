@@ -7,3 +7,4 @@ ui_error_server_password_incorrect|War Of Realms: wrong battle password.
 ui_data_file_mismatch|War Of Realms: your game files do not match the server. Update from the launcher.
 ui_synchronization_error|War Of Realms: lost sync with the battle server.
 ui_retrieving_servers|War Of Realms: looking for realm servers...
+ui_quit_without_saving|Quit Game

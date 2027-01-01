@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import audit
+import realm
 import store as store_mod
 import trade
 import wor_tls
@@ -147,11 +148,16 @@ def _rows(table: str) -> int:
 
 class Gate:
     """Lets clients in. AUTH json: mode "login" (name, password), "register"
-    (name, password, invite), "session" (token) or "host" (key: the world host,
-    only from this machine); purpose "game" stays connected, "login" only
-    checks and gets its answer. A login answers with a new session token."""
+    (name, password, invite), "session" (token), "ticket" (from the main server,
+    see realm.py), "info" (nobody, only asks how full it is) or "host" (key: the
+    world host, only from this machine); purpose "game" stays connected, "login"
+    only checks and gets its answer. "account" and "ticket" are for the main
+    server: who the player is, without a character in this world. A login
+    answers with a new session token."""
 
-    def __init__(self, store: store_mod.Store, host_key: str = "", log: Callable[[str], None] = print) -> None:
+    def __init__(self, store: store_mod.Store, host_key: str = "", log: Callable[[str], None] = print,
+                 servers: Optional[realm.Realm] = None) -> None:
+        self.servers = servers or realm.Realm()
         self.store = store
         self.host_key = host_key or secrets.token_urlsafe(32)
         self.log = log
@@ -194,11 +200,14 @@ class Gate:
             mode, name = str(req.get("mode")), str(req.get("name", ""))[:64]
         except (ValueError, AttributeError):
             raise Denied("bad_request", "not a login") from None
+        if mode == "info":
+            return {"purpose": "info"}
         theirs = str(req.get("version", ""))[:20]
         wrong = misfit(theirs) or ("old_client" if req.get("proto") != PROTO else "")
         if wrong:
             raise Denied(wrong, "client %s, server %s" % (theirs or "without a version", VERSION))
-        out = {"purpose": "game" if req.get("purpose") == "game" else "login", "token": ""}
+        purpose = req.get("purpose") if req.get("purpose") in ("game", "account", "ticket") else "login"
+        out = {"purpose": purpose, "token": ""}
         if mode == "host":
             if not ip.startswith("127.") or not hmac.compare_digest(
                     str(req.get("key", "")).encode("utf-8"), self.host_key.encode("utf-8")):
@@ -212,15 +221,28 @@ class Gate:
             password = str(req.get("password", ""))
             self._count_try(ip, name)
             if mode == "register":
-                acc = self.store.register(name, password, str(req.get("invite", "")))
-                self.log("ACCOUNT %s made, player %d" % (acc["name"], acc["slot"]))
+                acc = self.store.register(name, password, str(req.get("invite", "")), purpose != "account")
+                self.log("ACCOUNT %s made" % acc["name"])
             else:
                 acc = self.store.check_password(name, password)
             self._forget_try(ip, name)
             out["token"] = self.store.new_session(acc["id"], bool(req.get("remember")))
+        elif mode == "ticket":
+            self._count_try(ip, "")
+            acc = self.store.member(*self.servers.read(str(req.get("ticket", ""))))
+            self._forget_try(ip, "")
+            out["token"] = self.store.new_session(acc["id"], False)
         else:
             raise Denied("bad_request", "not a login")
-        return dict(out, slot=int(acc["slot"]), name=str(acc["name"]), account=int(acc["id"]))
+        out.update(name=str(acc["name"]), account=int(acc["id"]), slot=-1)
+        if purpose == "account":
+            return dict(out, servers=self.servers.listed(), plays=acc["slot"] is not None)
+        if purpose == "ticket":
+            # A player who came with a ticket himself is not this server's to send on.
+            if acc["member"] is not None:
+                raise Denied("bad_request", "not an account of this server")
+            return dict(out, ticket=self.servers.ticket(str(req.get("server", "")), int(acc["id"]), str(acc["name"])))
+        return dict(out, slot=int(self.store.give_place(acc)["slot"]))
 
 
 class LinkHub:
@@ -830,8 +852,14 @@ class LinkConn:
             self.hub.log_err("LINK %s refused: %s" % (self.peer, exc))
             self.send_lines(["DENIED|%s|%s" % (exc.code, exc)])
             return False
-        answer = {k: who[k] for k in ("slot", "name", "token")}
-        answer["fresh"] = not self.hub.player_state.get(int(who["slot"]))    # no character kept yet
+        if who["purpose"] == "info":
+            here = [s for s in list(self.hub._conns) if s != HOST_SLOT]
+            self.send_lines(["WELCOME|" + json.dumps({"players": len(here), "max": len(PLAYER_SLOTS), "version": VERSION})])
+            return False
+        answer = {k: who[k] for k in ("slot", "name", "token", "servers", "plays", "ticket") if k in who}
+        if who["slot"] != -1:
+            answer["state"] = self.hub.player_state.get(int(who["slot"]), "") if who["purpose"] == "login" else ""
+            answer["fresh"] = not self.hub.player_state.get(int(who["slot"]))    # no character kept yet
         self.send_lines(["WELCOME|" + json.dumps(answer)])
         if who["purpose"] != "game":
             return False

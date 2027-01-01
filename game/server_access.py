@@ -43,6 +43,7 @@ ENV_TOKEN = "WOR_SESSION_TOKEN"
 CONFIGS = (WARBAND / "config.json", WARBAND / "launcher" / "config.json", LIT / "launcher_server.json")
 HOST_KEYS = ("controller_host", "battle_host", "location_host")
 COPY_FILE = LIT / "client_copy.txt"
+MAIN_FILE = LIT / "main_server.json"       # where the player has his account, and his session there
 DOOR_KEY = LIT / "local_door.key"
 # What a client folder runs. Every player has the same files; which player he
 # is comes from the server at login.
@@ -170,6 +171,106 @@ def forget_session() -> None:
         _write_json(SESSION_FILE, {"name": last_name()})
 
 
+# ---- the account at the main server (external_controller/realm.py) ----
+_account_key = ""             # of a player who does not want to be remembered
+
+
+def main_address() -> tuple:
+    data = _read_json(MAIN_FILE)
+    host, port = address(data.get("host")), data.get("port")
+    return (host, port) if host and isinstance(port, int) else server_address()
+
+
+def account_name() -> str:
+    return str(_read_json(MAIN_FILE).get("name") or last_name())
+
+
+def account_token() -> str:
+    if _account_key:
+        return _account_key
+    try:
+        return _dpapi(base64.b64decode(_read_json(MAIN_FILE)["key"]), False).decode("ascii")
+    except (KeyError, OSError, ValueError):
+        return ""
+
+
+def forget_account() -> None:
+    global _account_key
+    _account_key = ""
+    data = _read_json(MAIN_FILE)
+    if data.pop("key", None):
+        _write_json(MAIN_FILE, data)
+    forget_session()
+
+
+def account_login(host: str, port: int, name: str, password: str, invite: str = "", remember: bool = False) -> dict:
+    """Log in at the main server, or register there when there is an invite code."""
+    global _account_key
+    stream, who, _rest = connect(host, port, {
+        "mode": "register" if invite else "login", "purpose": "account", "name": name, "password": password,
+        "invite": invite, "remember": remember})
+    stream.close()
+    forget_session()
+    data = {"host": host, "port": port, "name": who["name"]}
+    _account_key = who["token"]
+    if remember and os.name == "nt":
+        data["key"] = base64.b64encode(_dpapi(_account_key.encode("ascii"), True)).decode("ascii")
+    _write_json(MAIN_FILE, data)
+    return who
+
+
+def account() -> dict:
+    """Who the player is at the main server, and its list of servers. LoginError
+    when he must log in (again)."""
+    token = account_token()
+    if not token:
+        raise LoginError("session", "log in first")
+    stream, who, _rest = connect(*main_address(), {"mode": "session", "purpose": "account", "token": token})
+    stream.close()
+    return who
+
+
+def place_of(server: dict) -> tuple:
+    """(host, port) of a server on the main server's list; the main one's has no address."""
+    if not server.get("address"):
+        return main_address()
+    host, _, port = str(server["address"]).partition(":")
+    if not address(host) or (port and not (port.isdigit() and 0 < int(port) < 65535)):
+        raise LoginError("no_server", "the server's address on the list is wrong")
+    host, port = host, int(port or 27100) + 1
+    # The list comes from a server we know, over an encrypted link: it says
+    # which certificate belongs there, nobody has to compare a code.
+    if _read_json(KNOWN_SERVERS).get("%s:%d" % (host, port)) != server.get("mark"):
+        trust_server(host, port, str(server.get("mark")))
+    return host, port
+
+
+def server_info(server: dict) -> dict:
+    """How full it is, without logging in, and how far away ("ms")."""
+    host, port = place_of(server)
+    stream, info, _rest = connect(host, port, {"mode": "info"}, timeout=3)
+    stream.close()
+    return info
+
+
+def enter_server(server: dict) -> dict:
+    """The player's character on this server: "state", and "fresh" while there
+    is none. From here on the game belongs to this server."""
+    host, port = place_of(server)
+    if server.get("address"):
+        stream, got, _rest = connect(*main_address(), {"mode": "session", "purpose": "ticket", "token": account_token(),
+                                                       "server": server["id"]})
+        stream.close()
+        auth = {"mode": "ticket", "purpose": "login", "ticket": got["ticket"]}
+    else:
+        auth = {"mode": "session", "purpose": "login", "token": account_token()}
+    stream, who, _rest = connect(host, port, auth)
+    stream.close()
+    save_session(who["name"], who["token"] or account_token(), True)
+    use_server(host, port, int(who["slot"]))
+    return who
+
+
 # ---- the link ----
 def clean_code(code: str) -> str:
     return re.sub(r"[^A-Z2-7]", "", code.upper())
@@ -179,7 +280,9 @@ def connect(host: str, port: int, auth: dict, timeout: float = 5.0) -> tuple:
     """(stream, welcome, bytes after the welcome). Nothing secret is sent
     before the server has shown the certificate we know. OSError: not
     reachable. LoginError: refused."""
+    began = time.perf_counter()
     sock = socket.create_connection((host, port), timeout=timeout)
+    ms = max(1, round((time.perf_counter() - began) * 1000))      # there and back once
     stream = wor_tls.TlsStream(sock, wor_tls.client_context(), server_side=False)
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -215,7 +318,7 @@ def connect(host: str, port: int, auth: dict, timeout: float = 5.0) -> tuple:
         if not expected:
             known[where] = seen
             _write_json(KNOWN_SERVERS, known)
-        return stream, json.loads(body), rest
+        return stream, dict(json.loads(body), ms=ms), rest
     except BaseException:
         stream.close()
         raise

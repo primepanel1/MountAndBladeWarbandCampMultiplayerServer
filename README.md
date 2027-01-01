@@ -89,6 +89,9 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
   the client remembers it, and an invite code already contains its fingerprint, so another server cannot pose as it.
   Who logs in from a new PC without an invite code is shown the server's code first and compares it with the owner
   (`server\accounts.bat code`); no password is sent before that.
+- **Several servers, one account.** One server is the main one: players log in there and pick a server from its list. Each
+  server keeps a character of its own for them. On a server that joins, run `server\accounts.bat card`; on the main server run
+  `server\accounts.bat add-server <card> <address> <name>`. The card is a secret between the two owners.
 - **The server decides** who a connection is, what happens in the world, and how a battle ends. Money, items, soldiers
   and experience are still counted in the player's own game. The server checks every report of them, refuses what is
   impossible, puts that game back to its last good state, and writes unusual growth down. Small, patient cheating is
@@ -180,7 +183,6 @@ file does this by itself when it updates an installation.
 | `tools\`, `tests\` | Setup, compile and patch tools; the tests |
 | `pterodactyl\` | Battle and town servers in a Pterodactyl panel on a Linux machine (optional) |
 | `installer\` | The setup file for players and servers |
-| `archive\` | Early experiments, kept for reference. Only the old two-client test scripts still look here |
 
 ## Why are some files not in the repo?
 

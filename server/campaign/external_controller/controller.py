@@ -1484,6 +1484,7 @@ def run_server(args) -> int:
 
     import wor_tls
     from link_server import LINK_PORT_OFFSET, Gate, LinkHub, start_link_server
+    from realm import Realm
     from store import Store
 
     link_port = args.http_port + LINK_PORT_OFFSET
@@ -1502,9 +1503,10 @@ def run_server(args) -> int:
                       audit.Audit(str(server_setting("cheat_check", "block")), prices, amounts),
                       players_simulate=simulate)
         attach_link(hub)
-        WORLD.names.update({int(a["slot"]): str(a["name"]) for a in db.accounts()})
+        WORLD.names.update({int(a["slot"]): str(a["name"]) for a in db.accounts() if a["slot"] is not None})
         try_firewall(link_port)
-        start_link_server(hub, link_port, stop_event, tls, Gate(db, new_key("world_host.key"), log_ok))
+        start_link_server(hub, link_port, stop_event, tls, Gate(db, new_key("world_host.key"), log_ok,
+                                                                       Realm(SECRETS_DIR, str(server_setting("server_name", "")))))
     except Exception as exc:  # noqa: BLE001
         log_err("The client link on port %d did not start: %r" % (link_port, exc))
         return 1

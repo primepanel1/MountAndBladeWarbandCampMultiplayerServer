@@ -133,7 +133,7 @@ pause_poc_scripts = [
      (call_script, "script_remote_player_on_game_start"),
      (try_begin),
        (eq, rp_enabled, 1),
-       (call_script, "script_remote_player_apply_test_buffs"),
+       (call_script, "script_remote_player_apply_peace"),
      (try_end),
    ]),
 
@@ -267,6 +267,20 @@ pause_poc_presentations = [
     (ti_on_presentation_run, [
       (lua_set_top, 0),
       (lua_call, "@poc_connect", 0),
+    ]),
+  ]),
+
+  # The engine runs this one under its own Esc menu: the picture and the board
+  # behind the buttons (game/esc_menu.py, wor_esc_menu in lua_dual.lua).
+  ("game_escape", prsntf_read_only|prsntf_manual_end_only, 0, [
+    (ti_on_presentation_load, [
+      (presentation_set_duration, 999999),
+      (lua_set_top, 0),
+      (lua_call, "@wor_esc_menu", 0),
+    ]),
+    (ti_on_presentation_run, [
+      (lua_set_top, 0),
+      (lua_call, "@wor_esc_frame", 0),
     ]),
   ]),
 

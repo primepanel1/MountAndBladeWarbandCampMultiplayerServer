@@ -380,10 +380,11 @@ def launch_litdum_client() -> subprocess.Popen | None:
     mod_src = RT / "Modules" / mod_name
 
     try:
-        from install_boot_art import install_all as install_boot_art, restore_escape_buttons
+        from install_boot_art import dress_escape_menu, install_all as install_boot_art, restore_escape_buttons
 
         install_boot_art()
-    except Exception:
+    except Exception as exc:
+        print("WARN loading pictures: %r" % exc)
         restore_escape_buttons = None  # type: ignore
 
     # The game asks our own net link, which passes it on over the encrypted link.
@@ -398,6 +399,7 @@ def launch_litdum_client() -> subprocess.Popen | None:
     if restore_escape_buttons:
         try:
             restore_escape_buttons(mod_src)
+            dress_escape_menu(mod_src)
         except Exception:
             pass
 
@@ -408,6 +410,7 @@ def launch_litdum_client() -> subprocess.Popen | None:
     if restore_escape_buttons:
         try:
             restore_escape_buttons(dest)
+            dress_escape_menu(dest)
         except Exception:
             pass
 

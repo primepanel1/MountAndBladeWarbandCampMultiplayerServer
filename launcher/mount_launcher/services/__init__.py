@@ -9,8 +9,6 @@ from mount_launcher.services.warband import (
 )
 from mount_launcher.services.warband_worker import (
     PausePoCLaunchWorker,
-    Phase5DualWorker,
-    Phase7DualWorker,
     WarbandLaunchWorker,
 )
 
@@ -18,8 +16,6 @@ __all__ = [
     "AmbientMusic",
     "WarbandLaunchError",
     "PausePoCLaunchWorker",
-    "Phase5DualWorker",
-    "Phase7DualWorker",
     "WarbandLaunchWorker",
     "find_warband_exe",
     "launch_warband",

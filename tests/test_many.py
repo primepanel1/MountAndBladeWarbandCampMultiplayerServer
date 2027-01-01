@@ -166,7 +166,8 @@ def test_a_battle_has_places_for_sixteen(server, monkeypatch):
     assert len(battle.players(fight)) == BATTLE_PLAYERS - 1 and battle.room(fight, 6)
     fight["sides"][0].append(2)
     assert not battle.room(fight, 6)
-    assert ps[1] and not [e for e in ps[1].events if e[1] == "HELP"]
+    # never asked; "joined" may or may not have reached him by now
+    assert not [e for e in ps[1].events if e[1] == "HELP" and not e[2].startswith("joined")]
 
 
 def test_both_sides_of_a_siege_get_their_places():

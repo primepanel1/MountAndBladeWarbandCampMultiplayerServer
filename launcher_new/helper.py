@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,10 +28,12 @@ for folder in (GAME / "menu", GAME):
     sys.path.insert(0, str(folder))
 
 import character  # noqa: E402
+import player_sheet  # noqa: E402
 import server_access as sa  # noqa: E402
-from wor_version import RELEASES_URL, VERSION  # noqa: E402
+from wor_version import RELEASES_URL, VERSION, misfit  # noqa: E402
 
 RELEASES_API = RELEASES_URL.replace("https://github.com/", "https://api.github.com/repos/")
+MODULE = sa.P7 / "runtime" / "Modules" / sa.MODULE
 ATTRS = ("str", "agi", "int", "cha")
 SETTINGS = {"lang": ("game_language", "en"), "music": ("music_enabled", True), "volume": ("music_volume", 38)}
 
@@ -84,18 +87,24 @@ class Launcher:
         self.send = send
         self.asked = None             # the server whose code the player is comparing
         self.fresh = False            # the server keeps no character of ours yet
+        self.servers: list = []       # the main server's list
+        self.here = ""                # the one whose character we show
+        self.sheet = None             # that character
+        self.missed = False           # that server could not be asked
         self.playing = threading.Lock()
         self.stop = threading.Event()
 
     # ---- what the window shows ----
     def state(self) -> dict:
-        host, port = sa.server_address()
+        host, port = sa.main_address()
         cfg = sa._read_json(CONFIG)
         hero = character.load()
         return {
             "version": VERSION, "update": "", "newHero": self.fresh,
             "server": host if port == 27101 else "%s:%d" % (host, port - 1),
-            "account": sa.last_name() if sa.session_token() else "", "lastName": sa.last_name(),
+            "account": sa.account_name() if sa.account_token() else "", "lastName": sa.account_name(),
+            "here": next((s["name"] for s in self.servers if s["id"] == self.here), ""), "profile": self.sheet,
+            "noData": self.missed,
             "languages": dict(language().available_languages()),
             **{k: cfg.get(name, default) for k, (name, default) in SETTINGS.items()},
             "character": {"gender": hero["gender"], "attrs": {k: hero[k] for k in ATTRS},
@@ -106,19 +115,79 @@ class Launcher:
         return self.state()
 
     def do_session(self) -> dict:
-        """Is the remembered login still good? Asked while the window is already up."""
+        """Is the remembered login still good, and what does the player have
+        where he played last? Asked while the window is already up."""
         try:
-            self.fresh = bool(sa.check_session().get("fresh"))
+            self.know(sa.account())
         except sa.LoginError as exc:
             if exc.code in ("session", "banned"):
-                sa.forget_session()
+                sa.forget_account()
             raise
         return self.state()
 
-    def do_ping(self) -> int:
-        began = time.perf_counter()
-        socket.create_connection(sa.server_address(), timeout=4).close()
-        return max(1, round((time.perf_counter() - began) * 1000))
+    def know(self, who: dict) -> None:
+        """The main server's answer. One from before there were lists has only itself."""
+        self.servers = who.get("servers") or [{"id": "main", "name": "War Of Realms", "address": "", "mark": ""}]
+        cfg = sa._read_json(CONFIG)
+        last = cfg.get("last_server") if cfg.get("last_player") == who["name"] else "main" if who.get("plays") else ""
+        self.here, self.sheet, self.missed = "", None, False
+        if any(s["id"] == last for s in self.servers):
+            try:
+                self.enter(last)
+            except (sa.LoginError, OSError) as exc:      # that server is off: the others may not be
+                print("%s: %r" % (last, exc))
+                self.missed = True
+
+    def enter(self, server: str) -> None:
+        entry = next((s for s in self.servers if s["id"] == server), None)
+        if entry is None:
+            raise Refused("no_server")
+        who = sa.enter_server(entry)
+        self.here, self.fresh, self.missed = server, bool(who.get("fresh")), False
+        self.sheet = player_sheet.read(str(who.get("state") or ""), MODULE,
+                                       str(sa._read_json(CONFIG).get("game_language") or "en"))
+
+    def do_status(self) -> dict:
+        """Is the main server there, and how many play on it? Asked before the login."""
+        try:
+            return {"online": True, "players": int(sa.server_info({})["players"])}
+        except sa.LoginError:           # it answers, but this PC does not know its certificate yet
+            return {"online": True, "players": None}
+        except OSError:
+            return {"online": False, "players": None}
+
+    def do_servers(self) -> list:
+        """The list, each server asked how full it is."""
+        self.servers = sa.account().get("servers") or self.servers
+        last = sa._read_json(CONFIG).get("last_server")
+
+        def look(server: dict) -> dict:
+            out = {"id": server["id"], "name": server["name"], "last": server["id"] == last, "up": False}
+            try:
+                info = sa.server_info(server)
+            except (sa.LoginError, OSError) as exc:
+                print("%s: %r" % (server["name"], exc))
+                return out
+            return dict(out, up=True, players=int(info["players"]), max=int(info["max"]), ms=info["ms"],
+                        misfit=misfit(VERSION, str(info["version"])))
+        for server in self.servers:     # keeps their certificates in one file: not all at once
+            try:
+                sa.place_of(server)
+            except sa.LoginError:
+                pass                    # look() says so
+        with ThreadPoolExecutor(8) as pool:
+            return list(pool.map(look, self.servers))
+
+    def do_enter(self, server: str) -> dict:
+        """The player picked this one. Its character, or "newHero"."""
+        if self.playing.locked():
+            raise Refused("running")
+        self.enter(server)
+        cfg = sa._read_json(CONFIG)
+        new = dict(cfg, last_server=server, last_player=sa.account_name())
+        if new != cfg:
+            sa._write_json(CONFIG, new)
+        return self.state()
 
     def do_update(self) -> str:
         ask = urllib.request.Request(RELEASES_API, headers={"User-Agent": "wor-launcher"})
@@ -130,23 +199,23 @@ class Launcher:
 
     # ---- login ----
     def do_login(self, data: dict) -> dict:
-        host, port = split_address(data["server"])
+        host, port = split_address(data["server"]) if "server" in data else sa.main_address()
         if data.get("trust") and self.asked and self.asked[:2] == (host, port):
             sa.trust_server(*self.asked)
         self.asked = None
         try:
-            who = sa.login(host, port, str(data["name"]), str(data["password"]), str(data.get("invite") or ""),
-                           bool(data.get("remember")))
+            who = sa.account_login(host, port, str(data["name"]), str(data["password"]),
+                                   str(data.get("invite") or ""), bool(data.get("remember")))
         except sa.LoginError as exc:
             if exc.seen:
                 self.asked = (host, port, exc.seen)
             raise
-        self.fresh = bool(who.get("fresh"))
+        self.know(who)
         return self.state()
 
     def do_logout(self) -> dict:
-        sa.forget_session()
-        self.fresh = False
+        sa.forget_account()
+        self.fresh, self.servers, self.here, self.sheet, self.missed = False, [], "", None, False
         return self.state()
 
     # ---- settings and character ----
@@ -209,7 +278,7 @@ class Launcher:
         except BaseException:
             self.end_game(proc)
             raise
-        self.send({"event": "playing", "on": True})       # from now on the X only minimises
+        self.send({"event": "playing", "on": True})       # the window hides until "off"
         threading.Thread(target=self.watch, args=(proc,), daemon=True).start()
 
     def wait_for(self, proc, path: Path) -> None:
@@ -256,7 +325,7 @@ class Launcher:
             out["error"] = {"code": exc.code, "text": str(exc)}
         except OSError as exc:
             print("%s: %r" % (ask.get("name"), exc))
-            near = ask.get("name") in ("login", "session", "ping", "update")
+            near = ask.get("name") in ("login", "session", "status", "servers", "enter", "update")
             out["error"] = {"code": "unreachable" if near else "failed", "text": str(exc)}
         except Exception as exc:  # noqa: BLE001
             import traceback

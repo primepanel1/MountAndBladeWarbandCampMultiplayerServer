@@ -23,6 +23,9 @@ are the same, so update both.
 - **Link**: TLS 1.3, AES-256-GCM. The server makes its own certificate. The client sends neither a password nor a session key
   before it knows that certificate: from the invite code, from an earlier login, or because the player compared the
   server's code with its owner (`server\accounts.bat code` shows it) and said yes. He then trusts exactly that certificate.
+- **Other servers never see the password.** The main server gives a player a signed ticket for the server he picks. It is good for
+  that server only, once, for about a minute. Each pair of servers has a key of its own (`accounts.bat card`). The certificates of
+  the servers on the list come from the main server.
 - **Accounts**: passwords are stored as salted scrypt hashes, session keys and invite codes as hashes. Wrong logins are
   counted per address and per name. On the player's PC the session key is encrypted for his Windows user.
 - **World**: only the world host writes it. `"players_simulate": true` in `server\config.json` lets a player's PC do it when

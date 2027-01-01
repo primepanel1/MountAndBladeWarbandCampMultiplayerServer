@@ -207,7 +207,7 @@ class Copier:
             return
         for src in sorted(src_dir.glob(pattern)):
             # somebody's login and the servers he knows stay on his own PC
-            if not src.is_file() or src.name in ("session.json", "known_servers.json", "local_door.key"):
+            if not src.is_file() or src.name in ("session.json", "main_server.json", "known_servers.json", "local_door.key"):
                 continue
             self.planned += src.stat().st_size
             if self.dry_run:
@@ -318,7 +318,6 @@ def build_server(out: Path, cp: Copier) -> None:
             "phase7_clients.py",
             "window_util.py",
             "profiles_util.py",
-            "setup_runtime.py",
             "join_battle.py",
             "server_passwords.py",
             "panel_api.py",
@@ -505,12 +504,8 @@ def build_client(out: Path, cp: Copier, copy: int = 0) -> None:
     if poc.is_dir():
         dpoc = out / "game/menu"
         cp.glob(poc, dpoc, "*.py")
+        cp.glob(poc, dpoc, "*.png")
         cp.tree(poc / "runtime", dpoc / "runtime")
-
-    # --- Phase 5 (optional A5+B5 test button) ------------------------------ #
-    p5 = WARBAND / "archive/phase5"
-    if p5.is_dir():
-        cp.tree(p5, out / "archive/phase5")
 
     # --- WSE2 binaries ------------------------------------------------------ #
     cp.tree(WARBAND / "engine" / "wse2_dist",

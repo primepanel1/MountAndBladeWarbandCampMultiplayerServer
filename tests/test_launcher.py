@@ -12,6 +12,7 @@ import pytest
 from conftest import DEV, PASSWORD, load_module
 from fake_player import wait_for
 
+import player_sheet
 import server_access as sa
 import wor_tls
 
@@ -21,8 +22,9 @@ UI = DEV / "launcher_new" / "ui"
 @pytest.fixture
 def helper(tmp_path, monkeypatch):
     mod = load_module("launcher_helper", DEV / "launcher_new" / "helper.py")
-    for name in ("KNOWN_SERVERS", "SESSION_FILE"):
+    for name in ("KNOWN_SERVERS", "SESSION_FILE", "MAIN_FILE"):
         monkeypatch.setattr(sa, name, tmp_path / (name.lower() + ".json"))
+    monkeypatch.setattr(sa, "_account_key", "")
     monkeypatch.setattr(sa, "CONFIGS", (tmp_path / "config.json",))
     monkeypatch.setattr(mod, "CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(mod.character, "JSON_PATH", tmp_path / "character.json")
@@ -52,14 +54,68 @@ def test_login_asks_about_an_unknown_server_first(server, helper, monkeypatch):
         assert (no["code"], no["seen"]) == ("unknown", code) and not sa.KNOWN_SERVERS.exists()
     yes = ask(helper, "login", data=dict(data, trust=True))
     assert yes["account"] == "Anna" and yes["newHero"] is True and yes["lang"] == "de"
+    del data["server"]                              # from now on it is known
     assert ask(helper, "session")["account"] == "Anna"
-    server.hub.player_state[0] = "1|2|3|"
-    assert ask(helper, "session")["newHero"] is False
+    server.hub.player_state[0] = STATE
+    got = ask(helper, "session")
+    assert got["newHero"] is False and got["profile"]["gold"] == 1234 and got["here"] == "War Of Realms"
     assert ask(helper, "login", data=dict(data, password="wrong password"))["code"] == "wrong"
-    assert ask(helper, "ping") >= 1
     out = ask(helper, "logout")
     assert out["account"] == "" and out["lastName"] == "Anna"
     assert PASSWORD not in json.dumps(helper.said) and ask(helper, "session")["code"] == "session"
+
+
+def test_a_server_from_the_list(server, helper, monkeypatch, tmp_path):
+    """The only server is its own main server here; two of them are in test_realm.py."""
+    for name in ("main_address", "server_address"):
+        monkeypatch.setattr(sa, name, lambda: ("127.0.0.1", server.link_port))
+    sa.trust_server("127.0.0.1", server.link_port, wor_tls.certificate_fingerprint(server.secrets))
+    ask(helper, "login", data={"name": "Anna", "password": PASSWORD, "remember": False})
+    row, = ask(helper, "servers")
+    assert row["up"] and (row["players"], row["max"], row["misfit"]) == (0, 32, "") and row["ms"] >= 1
+    server.join(1)
+    assert ask(helper, "servers")[0]["players"] == 1
+    assert ask(helper, "enter", server="nowhere")["code"] == "no_server"
+    assert ask(helper, "enter", server="main")["newHero"] is True
+    assert json.loads((tmp_path / "config.json").read_text())["last_player"] == "Anna"
+    assert ask(helper, "servers")[0]["last"] and sa.check_session()["name"] == "Anna"
+    # the same one under eight more names: each is kept and asked
+    mark = wor_tls.certificate_fingerprint(server.secrets)
+    many = [{"id": str(n), "name": str(n), "address": "127.0.0.%d:%d" % (n, server.link_port - 1), "mark": mark} for n in range(1, 9)]
+    with monkeypatch.context() as m:
+        m.setattr(sa, "account", lambda: {"servers": many})
+        m.setattr(sa, "server_info", lambda s: {"players": 0, "max": 32, "version": "0", "ms": 1, "at": sa.place_of(s)})
+        assert all(r["up"] for r in ask(helper, "servers"))
+    assert sum(k.startswith("127.0.0.") for k in json.loads((tmp_path / "known_servers.json").read_text())) == 8
+    monkeypatch.setattr(sa, "server_info", lambda _s: (_ for _ in ()).throw(OSError("off")))
+    assert ask(helper, "servers")[0]["up"] is False
+
+
+def char(tid: int, xp: int) -> str:
+    return "%d:%d:0:0:0:7,5,4,6:%s:80,15,15,15,15,15,0" % (tid, xp, ",".join(["2", "1"] + ["0"] * 40))
+
+
+STATE = "|".join(["5", "6", "1234", "0:1/2:30:4/3:12", "0:1:0:0/10:2:0:5/11:2:0:3", "4", "?", "3:2/2:5",
+                  char(0, 1400) + "~" + char(4, 9), "-", "0"])
+
+
+def test_the_sheet_says_what_the_server_has(tmp_path):
+    (tmp_path / "languages" / "tr").mkdir(parents=True)
+    (tmp_path / "languages" / "tr" / "troops.csv").write_text("\ufefftrp_c|\u015eövalye\n", encoding="utf-8")
+    (tmp_path / "troops.txt").write_text("troopsfile\n5\n" + "".join("trp_%s N_%s\n 1 2\n" % (n, n) for n in "abcde"))
+    (tmp_path / "item_kinds1.txt").write_text("f\n3\n" + "".join(" itm_%s I_%s\n" % (n, n) for n in "abc"))
+    (tmp_path / "skills.txt").write_text("2\nskl_trade Trade\nskl_leadership Leadership\n")
+    got = player_sheet.read(STATE, tmp_path, "tr")
+    assert (got["level"], got["gold"], got["prisoners"]) == (3, 1234, 7)
+    assert got["army"] == [{"name": "\u015eövalye", "n": 30, "wounded": 4}, {"name": "N d", "n": 12, "wounded": 0},
+                           {"name": "N e", "n": 1, "wounded": 0}]
+    assert got["items"] == [{"name": "I b", "n": 1, "worn": True}, {"name": "I c", "n": 2, "worn": False}]
+    assert got["attrs"]["str"] == 7 and got["skills"] == {"trade": 2, "leadership": 1} and got["profs"]["one_handed"] == 80
+
+
+@pytest.mark.parametrize("state", ["", "1|2|3|", "x|y|z", "1|2|3|-|-|-|?|-|-|-|0", "1|2|3|a:b|-|-|?|-|-|-|0"])
+def test_a_player_without_a_character_has_no_sheet(state, tmp_path):
+    assert player_sheet.read(state, tmp_path) is None
 
 
 @pytest.mark.parametrize("bad", ["", "a b", "x:port", "x:0", "x:99999", "http://x/", "x|y"])
@@ -153,7 +209,7 @@ def test_giving_up_closes_the_game_again(helper, game):
 
 def test_every_answer_has_its_words(helper):
     """Each code the server or the helper can give has a text in the window."""
-    app = (UI / "app.js").read_text(encoding="utf-8")
+    app = (UI / "index.html").read_text(encoding="utf-8")
     known = set(re.findall(r"^  (\w+): \"", app.split("const TEXT = {")[1].split("\n};")[0], re.M))
     source = (DEV / "launcher_new" / "helper.py").read_text(encoding="utf-8")
     codes = set(re.findall(r'Refused\("(\w+)"', source)) | {"crashed", "no_steam", "unreachable"}
@@ -249,6 +305,87 @@ def test_the_loading_pictures_are_encoded_right():
         assert (five[0], five[1]) == (max(alpha), min(alpha))
 
 
+def test_every_picture_is_there_and_shown():
+    """One set for the launcher's window and the game's loading screens."""
+    art = load_module("boot_art_places", DEV / "game" / "menu" / "start_pause_poc.py")
+    there = {p.stem for p in (DEV / "launcher" / "pictures").glob("*.jpg")}
+    page = (UI / "index.html").read_text(encoding="utf-8").split("const PICTURES = ")[1].split("];\n")[0]
+    assert there == set(re.findall(r'\["(\w+)"', page)) == {n for names in art.PLACES.values() for n in names}
+    assert art.MENU_PICTURE in there and all(art.picture_for(place).is_file() for place in art.PLACES)
+
+
+def test_the_loading_screens_differ_by_place(tmp_path, monkeypatch):
+    pytest.importorskip("PIL.Image")
+    boot = load_module("boot_art_baker", DEV / "game" / "install_boot_art.py")
+    monkeypatch.setattr(boot, "BOOT_ART", tmp_path)
+    boot.bake_boot_art()
+    screens = [(boot.art_of(place) / "loadscreen.dds").read_bytes() for place in ("map", "town", "battle")]
+    assert len(set(screens)) == 3 and all(len(s) == 128 + 2048 * 1024 // 2 for s in screens)
+    assert all((boot.art_of(p) / n).is_file() for p in ("map", "town", "battle") for n in boot.OVERRIDE_NAMES | {"main.bmp"})
+
+
+def test_the_pictures_reach_every_folder_a_game_reads(tmp_path, monkeypatch):
+    """A client with real copies: the battle's folder once stopped the whole thing, silently."""
+    boot = load_module("boot_art_installer", DEV / "game" / "install_boot_art.py")
+    workshop = tmp_path / "workshop"
+    workshop.mkdir()
+    (workshop / "loadscreen.dds").write_bytes(b"theirs")
+    for name, path in (("LIT", "game"), ("WARBAND", "."), ("P10", "server/towns"), ("BOOT_ART", "art")):
+        monkeypatch.setattr(boot, name, tmp_path / path)
+    monkeypatch.setattr(boot, "WORKSHOP_TEX", workshop)
+    mods = {"game/runtime/Modules/LitdumSrcA": "map", "server/campaign/runtime/Modules/LitdumSrcA": "map",
+            "game/runtime/Modules/LitdumBattle": "battle", "server/battle/runtime/Modules/LitdumBattle": "battle",
+            "server/towns/runtime/Modules/LocationMP": "town"}
+    for mod in mods:
+        (tmp_path / mod / "Textures").mkdir(parents=True)
+        (tmp_path / mod / "module.ini").write_text("x")
+        os.link(workshop / "loadscreen.dds", tmp_path / mod / "Textures" / "loadscreen.dds")
+    for place in set(mods.values()):
+        boot.art_of(place).mkdir(parents=True, exist_ok=True)
+        (boot.art_of(place) / "loadscreen.dds").write_bytes(place.encode())
+    for mod, place in boot.game_modules():
+        boot.overlay_textures(mod, boot.art_of(place))
+    assert {m: (tmp_path / m / "Textures/loadscreen.dds").read_bytes().decode() for m in mods} == mods
+    assert (workshop / "loadscreen.dds").read_bytes() == b"theirs"
+
+
+def test_the_loading_bar_is_coloured_in_our_copies_only(tmp_path, monkeypatch):
+    import struct
+    boot = load_module("boot_art_installer", DEV / "game" / "install_boot_art.py")
+
+    def text(s):
+        return struct.pack("<I", len(s)) + s
+
+    def mesh(colour):
+        corners = b"".join(struct.pack("<2I5f", n, colour, 0, 0, 1, .9, n / 4) for n in range(4))
+        return (b"before" + text(b"progressbar_handle") + bytes(4) + text(b"ui_over") + struct.pack("<I", 4) + bytes(48)
+                + bytes(8) + struct.pack("<I", 4) + corners + b"after")
+
+    game = tmp_path / "CommonRes" / "core_ui_meshes.brf"
+    game.parent.mkdir()
+    game.write_bytes(mesh(0xFFFF6541))
+    ours = [tmp_path / "server" / p / "runtime" / "CommonRes" / game.name for p in ("campaign", "battle", "towns")]
+    for path in ours:
+        path.parent.mkdir(parents=True)
+        os.link(game, path)
+    monkeypatch.setattr(boot, "WARBAND", tmp_path)
+    for _ in range(2):
+        boot.colour_loading_bar()
+        assert all(p.read_bytes() == mesh(boot.BAR_COLOUR) for p in ours)
+    assert game.read_bytes() == mesh(0xFFFF6541)
+    with pytest.raises(ValueError):
+        boot.coloured_bar(mesh(1).replace(struct.pack("<I", 4) + bytes(48), struct.pack("<I", 5) + bytes(48)))
+
+
+def test_the_window_asks_how_the_server_is(server, helper, monkeypatch):
+    monkeypatch.setattr(sa, "main_address", lambda: ("127.0.0.1", server.link_port))
+    assert ask(helper, "status") == {"online": True, "players": None}          # not known yet: nothing is believed
+    sa.trust_server("127.0.0.1", server.link_port, wor_tls.certificate_fingerprint(server.secrets))
+    assert ask(helper, "status") == {"online": True, "players": 0}
+    monkeypatch.setattr(sa, "main_address", lambda: ("127.0.0.1", 9))
+    assert ask(helper, "status") == {"online": False, "players": None}
+
+
 def test_a_click_that_came_to_nothing_is_seen(tmp_path):
     clicker = load_module("menu_clicker_screens", DEV / "game" / "menu" / "start_pause_poc.py")
     ready, log = tmp_path / "menu_ready.txt", tmp_path / "poc_status.txt"
@@ -258,3 +395,18 @@ def test_a_click_that_came_to_nothing_is_seen(tmp_path):
     with log.open("a") as f:
         f.write("22:40:25 SCREEN push 3 loading\n")
     assert not clicker._still_in_menu(ready) and clicker._left_menu(os.getpid(), ready, 0.2)
+
+
+def test_the_window_speaks_english_too():
+    """Every Turkish text of the page has its English in words.js, and no English is left over."""
+    page = (UI / "index.html").read_text(encoding="utf-8")
+    keys = [json.loads('"%s"' % k) for k in re.findall(r'"((?:[^"\\]|\\.)*)":\s', (UI / "words.js").read_text(encoding="utf-8"))]
+    assert len(keys) == len(set(keys)) > 120
+    html, script = page.split("<body>")[1].split('<script src="words.js">')[0], page.split('"use strict";')[1]
+    shown = {x.strip() for x in re.findall(r">([^<>]+)<", re.sub(r"<!--.*?-->", "", html, flags=re.S))}
+    shown |= set(re.findall(r'(?:title|placeholder|aria-label)="([^"]+)"', html))
+    said = set(re.findall(r'"([^"\n]*)"', re.sub(r"^ *//.*|      +//.*", "", script, flags=re.M)))
+    turkish = {x for x in shown | said if re.search("[çğıöşüÇĞİÖŞÜâ…]", x)} - {"Türkçe", "Français", "Español", "Čeština"}
+    assert turkish <= set(keys), turkish - set(keys)
+    assert set(keys) <= shown | said, set(keys) - shown - said
+    assert "OYNA" not in page and "FLAGS" not in page

@@ -226,12 +226,22 @@ def apply_scripts(scripts):
             # (result 0) and skip the casualty simulation.
             block = list(scripts[i][-1])
             head, rest = block[:2], block[2:]
-            block = head + [
-                (party_get_template_id, ":rp_t0", ":var0"),
-                (party_get_template_id, ":rp_t1", ":var1"),
+            # The engine also calls this for a party that has just left the
+            # map: ask only living ones, the rest of the script ends the fight.
+            block = head + [(assign, ":rp_marker", 0)]
+            for party in (":var0", ":var1"):
+                block += [
+                    (try_begin),
+                    (ge, party, 0),
+                    (party_is_active, party),
+                    (party_get_template_id, ":rp_template", party),
+                    (eq, ":rp_template", "pt_rp_battle_marker"),
+                    (assign, ":rp_marker", 1),
+                    (try_end),
+                ]
+            block += [
                 (try_begin),
-                (this_or_next | eq, ":rp_t0", "pt_rp_battle_marker"),
-                (eq, ":rp_t1", "pt_rp_battle_marker"),
+                (eq, ":rp_marker", 1),
                 (set_trigger_result, 0),
                 (else_try),
             ] + rest + [(try_end)]

@@ -1770,6 +1770,7 @@ local function on_frame(idx, this, dt)
     status("WOR exit after box")
     os.exit(0)
   end
+  N_.hold_options()
   native_cmd_poll()
   profile_guard(idx)
   if box_close_at and idx == 0 and os.time() >= box_close_at then
@@ -1814,6 +1815,9 @@ local function install_native()
   -- Keep the module (FFI callbacks, trampolines) alive for the process.
   _G.__wor_native = N
   net_tick_code = N.NET_TICK_CODE
+  local okc, cut, cerr = pcall(N.cut_options)
+  status("options left to the server: " .. tostring(okc and cut or cerr or cut))
+  N.hold_options()
   local h, err = N.hook_net_error(on_net_error)
   status(string.format("native hook=%s err=%s base=0x%x", tostring(h and h.name), tostring(err), N.base))
   N_ = N

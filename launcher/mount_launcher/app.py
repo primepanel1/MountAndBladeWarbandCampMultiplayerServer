@@ -23,8 +23,6 @@ from mount_launcher.config import (
 from mount_launcher.services import (
     AmbientMusic,
     PausePoCLaunchWorker,
-    Phase5DualWorker,
-    Phase7DualWorker,
 )
 from mount_launcher.services.pause_poc import restore_shared_boot_art
 from mount_launcher.services.language import apply_language, language_label
@@ -106,8 +104,6 @@ class MedievalLauncher(QMainWindow):
         self.btn_music.set_on(self.music.is_enabled())
         apply_language(str(self.cfg.get("game_language") or "en"))
         self._warband_worker = None
-        self._phase5_worker: Phase5DualWorker | None = None
-        self._phase7_worker: Phase7DualWorker | None = None
         self._sync_save_profile(quiet=True)
 
     def _sync_save_profile(self, quiet: bool = False) -> None:
@@ -256,10 +252,6 @@ class MedievalLauncher(QMainWindow):
     def _launch_warband(self) -> None:
         if self._warband_worker and self._warband_worker.isRunning():
             return
-        if self._phase5_worker and self._phase5_worker.isRunning():
-            return
-        if self._phase7_worker and self._phase7_worker.isRunning():
-            return
         sheet = getattr(self.profile_hub, "character_sheet", None)
         if sheet is not None and not sheet.save_for_launch():
             return
@@ -282,42 +274,6 @@ class MedievalLauncher(QMainWindow):
         self._warband_worker.failed.connect(self._on_warband_failed)
         self._warband_worker.finished.connect(self._on_warband_worker_finished)
         self._warband_worker.start()
-
-    def _start_phase7_campaign(self, confirm: bool) -> None:
-        if self._phase7_worker and self._phase7_worker.isRunning():
-            return
-        if self._phase5_worker and self._phase5_worker.isRunning():
-            return
-        if self._warband_worker and self._warband_worker.isRunning():
-            return
-        if confirm:
-            ask = QMessageBox.question(
-                self,
-                "A7 + B7 test",
-                "İki kampanya açılır (A ve B).\n\n"
-                "Haritaya çık, birbirine yaklaş, Attack / Accept.\n"
-                "Native Battle başlar; bitince ölen askerler ordudan düşer, kampanya geri gelir.\n\n"
-                "Açilsin mı?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.Yes,
-            )
-            if ask != QMessageBox.Yes:
-                return
-        sheet = getattr(self.profile_hub, "character_sheet", None)
-        if sheet is not None and not sheet.save_for_launch():
-            return
-        self._set_phase7_buttons_enabled(False)
-        if hasattr(self, "status_label"):
-            self.status_label.setText("İki kampanya açılıyor…")
-        if self.music.is_enabled():
-            self.music.stop()
-        apply_language(str(self.cfg.get("game_language") or "en"))
-        self._phase7_worker = Phase7DualWorker(self.cfg, self)
-        self._phase7_worker.progress.connect(self._on_phase7_progress)
-        self._phase7_worker.succeeded.connect(self._on_phase7_launched)
-        self._phase7_worker.failed.connect(self._on_phase7_failed)
-        self._phase7_worker.finished.connect(self._on_phase7_finished)
-        self._phase7_worker.start()
 
     def _prepare_launch_window(self) -> None:
         """Profil 4:3 boyutu yükleme ekranına bulaşmasın — ana menü 1080×680."""
@@ -383,76 +339,6 @@ class MedievalLauncher(QMainWindow):
         self._exit_profile()
         if self.cfg.get("music_enabled", True):
             self.music.start()
-
-    def _set_phase5_buttons_enabled(self, on: bool) -> None:
-        if hasattr(self, "_overlay") and hasattr(self._overlay, "btn_phase5"):
-            self._overlay.btn_phase5.setEnabled(on)
-        if hasattr(self, "profile_hub") and hasattr(self.profile_hub, "btn_phase5"):
-            self.profile_hub.btn_phase5.setEnabled(on)
-
-    def _launch_phase5_dual(self) -> None:
-        if self._phase5_worker and self._phase5_worker.isRunning():
-            return
-        if self._warband_worker and self._warband_worker.isRunning():
-            return
-        self._set_phase5_buttons_enabled(False)
-        if hasattr(self, "status_label"):
-            self.status_label.setText("A5 + B5 testi başlatılıyor…")
-        if self.music.is_enabled():
-            self.music.stop()
-        self._phase5_worker = Phase5DualWorker(self.cfg, self)
-        self._phase5_worker.progress.connect(self._on_phase5_progress)
-        self._phase5_worker.succeeded.connect(self._on_phase5_launched)
-        self._phase5_worker.failed.connect(self._on_phase5_failed)
-        self._phase5_worker.finished.connect(self._on_phase5_finished)
-        self._phase5_worker.start()
-
-    def _on_phase5_progress(self, message: str) -> None:
-        if hasattr(self, "status_label"):
-            self.status_label.setText(message)
-
-    def _on_phase5_launched(self, message: str) -> None:
-        if hasattr(self, "status_label"):
-            self.status_label.setText(message)
-
-    def _on_phase5_failed(self, message: str) -> None:
-        QMessageBox.warning(self, "A5 + B5 testi", message)
-        if hasattr(self, "status_label"):
-            self.status_label.setText("Paylaşılan dünya testi başlatılamadı")
-        if self.cfg.get("music_enabled", True):
-            self.music.start()
-
-    def _on_phase5_finished(self) -> None:
-        self._set_phase5_buttons_enabled(True)
-        self._phase5_worker = None
-
-    def _set_phase7_buttons_enabled(self, on: bool) -> None:
-        if hasattr(self, "_overlay") and hasattr(self._overlay, "btn_phase7"):
-            self._overlay.btn_phase7.setEnabled(on)
-        if hasattr(self, "profile_hub") and hasattr(self.profile_hub, "btn_phase7"):
-            self.profile_hub.btn_phase7.setEnabled(on)
-
-    def _launch_phase7_dual(self) -> None:
-        self._start_phase7_campaign(confirm=True)
-
-    def _on_phase7_progress(self, message: str) -> None:
-        if hasattr(self, "status_label"):
-            self.status_label.setText(message)
-
-    def _on_phase7_launched(self, message: str) -> None:
-        if hasattr(self, "status_label"):
-            self.status_label.setText(message)
-
-    def _on_phase7_failed(self, message: str) -> None:
-        QMessageBox.warning(self, "A7 + B7 testi", message)
-        if hasattr(self, "status_label"):
-            self.status_label.setText("Phase 7 başlatılamadı")
-        if self.cfg.get("music_enabled", True):
-            self.music.start()
-
-    def _on_phase7_finished(self) -> None:
-        self._set_phase7_buttons_enabled(True)
-        self._phase7_worker = None
 
     def _launch_game(self):
         face = PROFILE_DIR / PROFILE_SCREENS["face"]

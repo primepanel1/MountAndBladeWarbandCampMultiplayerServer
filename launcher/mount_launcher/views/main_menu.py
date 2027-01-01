@@ -79,18 +79,6 @@ class MainMenuOverlay(QWidget):
         pl.addWidget(self.btn_play)
         pl.addSpacing(14)
 
-        test_row = QHBoxLayout()
-        test_row.setSpacing(16)
-        self.btn_phase5 = GhostLinkButton("A5+B5 test")
-        self.btn_phase5.clicked.connect(launcher._launch_phase5_dual)
-        test_row.addWidget(self.btn_phase5)
-        self.btn_phase7 = GhostLinkButton("A7+B7 test")
-        self.btn_phase7.clicked.connect(launcher._launch_phase7_dual)
-        test_row.addWidget(self.btn_phase7)
-        test_row.addStretch()
-        pl.addLayout(test_row)
-        pl.addSpacing(8)
-
         link_row = QHBoxLayout()
         link_row.setSpacing(20)
         self.btn_settings = GhostLinkButton("Ayarlar")

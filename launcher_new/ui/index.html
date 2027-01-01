@@ -4,116 +4,644 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>War Of Realms</title>
-<link rel="stylesheet" href="style.css">
+<style>
+:root {
+  --ink: #201C18; --ink-soft: #342E28;
+  --parchment: #EFE6D0; --parchment-light: #F7F1E3; --parchment-dark: #D9C8A9;
+  --olive-bronze: #8C7A5B; --olive-dark: #665A44; --taupe: #A79B86;
+  --sage: #71765C; --terracotta: #9E4A37; --border-soft: #C2B299;
+  --title: Cinzel, Georgia, serif; --hand: "Pinyon Script", cursive; --text: Manrope, "Segoe UI", sans-serif;
+}
+@font-face { font-family: Cinzel; src: url(fonts/Cinzel.ttf); font-weight: 400 900; }
+@font-face { font-family: Manrope; src: url(fonts/Manrope.ttf); font-weight: 200 800; }
+@font-face { font-family: "Pinyon Script"; src: url(fonts/PinyonScript.ttf); }
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { background: var(--parchment); color: var(--ink); font: 500 14px/1.5 var(--text); overflow: hidden; user-select: none; }
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--olive-dark); outline-offset: 2px; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+#window { display: flex; height: 100vh; overflow: hidden; }
+
+/* ---- the picture ---- */
+.art { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--ink-soft); }
+.art i, .tone { position: absolute; inset: 0; }
+.art i { background-size: cover; opacity: 0; transition: opacity 1.8s; filter: sepia(.18) saturate(.82) brightness(.97) contrast(.98); }
+.art i.on { opacity: 1; }
+.tone { background: linear-gradient(transparent 52%, rgba(32,28,24,.30) 80%), rgba(239,230,208,.08); }
+.sign { position: absolute; left: 48px; right: 48px; bottom: 48px; color: var(--parchment); pointer-events: none; }
+.sign button { pointer-events: auto; }
+.hand { font: 400 40px/1 var(--hand); text-shadow: 0 1px 4px rgba(32,28,24,.6); padding-left: 4px; }
+.name { font: 600 54px/1.15 var(--title); letter-spacing: .05em; white-space: nowrap; text-shadow: 0 2px 8px rgba(32,28,24,.6); }
+.cards { display: flex; gap: 12px; margin-top: 22px; align-items: stretch; }
+.news { flex: 1 1 0; min-width: 0; max-width: 230px; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 6px 12px; text-align: left; background: rgba(239,230,208,.92); border: 1px solid var(--olive-bronze); border-radius: 4px; color: var(--ink); }
+button.news:hover { background: var(--parchment-light); }
+.news svg { width: 22px; flex: none; color: var(--olive-bronze); }
+.news b { display: block; font-size: 12px; line-height: 1.25; font-weight: 700; } .news small { display: block; font-size: 10.5px; line-height: 1.3; color: var(--taupe); margin-top: 2px; }
+
+/* ---- the panel ---- */
+.side { position: relative; flex: 0 0 38%; min-width: 0; display: flex; flex-direction: column; padding: 32px 56px 24px; border-left: 1px solid var(--olive-bronze); background: var(--parchment); }
+.side::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .05;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3'/%3E%3CfeColorMatrix values='0 0 0 0 .125 0 0 0 0 .11 0 0 0 0 .094 0 0 0 1.4 -.3'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.side > * { position: relative; }
+/* The painting belongs to login and registration; every other screen is parchment from edge to edge. */
+.plain-page .art { display: none; } .plain-page .side { flex: 1; border: 0; }
+.plain-page main > section { width: 100%; max-width: 560px; margin: 0 auto; } .plain-page #s-home, .plain-page #s-character { max-width: 1040px; } .plain-page #s-servers { max-width: 860px; }
+header { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+#who { flex: 1; min-width: 0; font-size: 12px; color: var(--olive-dark); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; } #who b { color: var(--ink); }
+nav { margin-left: auto; display: flex; gap: 8px; }
+.dot { width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--parchment-light); border: 1px solid var(--olive-bronze); color: var(--ink-soft); overflow: hidden; }
+.dot:hover { background: var(--parchment-dark); } .dot svg { width: 18px; }
+#lang, #lang:hover { background: var(--terracotta); color: var(--parchment-light); font-size: 11px; font-weight: 700; } #lang:hover { border-color: var(--ink); }
+
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 18px 0 12px; }
+main > section { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: come .3s ease-out; }
+@keyframes come { from { opacity: 0; transform: translateY(6px); } }
+h1 { font: 600 28px/1.2 var(--title); letter-spacing: .12em; text-align: center; white-space: nowrap; }
+#s-login h1, #s-start h1 { font-size: clamp(22px, 2.15vw, 28px); }
+h2 { font-size: 11px; font-weight: 700; letter-spacing: .14em; color: var(--olive-bronze); display: flex; justify-content: space-between; margin: 12px 0 4px; }
+h2 em { font-style: normal; letter-spacing: 0; color: var(--ink-soft); }
+.rule { height: 1px; flex: none; background: var(--border-soft); margin: 12px 0; }
+
+.tabs { display: flex; gap: 26px; margin: 14px 0 16px; border-bottom: 1px solid var(--border-soft); }
+.tabs button { padding: 6px 0 8px; margin-bottom: -1px; color: var(--taupe); font-weight: 600; border-bottom: 2px solid transparent; }
+.tabs button:hover { color: var(--olive-dark); } .tabs [aria-selected=true] { color: var(--ink); border-color: var(--olive-bronze); }
+.tabs.slim { margin: 0; border: 0; gap: 18px; }
+
+form { display: flex; flex-direction: column; gap: 14px; }
+label { display: block; font-size: 11px; font-weight: 700; letter-spacing: .14em; color: var(--olive-bronze); }
+input:not([type=checkbox], [type=range]), select { display: block; width: 100%; height: 54px; margin-top: 5px; padding: 0 14px; font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--ink); background: var(--parchment-dark); border: 0; border-bottom: 1px solid var(--olive-bronze); border-radius: 4px 4px 0 0; user-select: text; transition: background .2s, border-color .2s; }
+input:not([type=checkbox], [type=range]):focus, select:focus { outline: 0; background: var(--parchment-light); border-color: var(--olive-dark); }
+input.bad { border-color: var(--terracotta) !important; } input::placeholder { color: var(--olive-bronze); } option { background: var(--parchment-light); }
+.two { display: flex; gap: 12px; } .two label { flex: 1; min-width: 0; } form:not(.first) .new { display: none; } .first .new { animation: come .3s ease-out; }
+.check { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--ink); cursor: pointer; }
+input[type=checkbox] { appearance: none; width: 18px; height: 18px; flex: none; margin: 0; border: 1px solid var(--olive-bronze); border-radius: 2px; cursor: pointer; transition: background-color .2s; }
+input[type=checkbox]:checked { background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23EFE6D0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") center/contain; }
+input[type=range] { appearance: none; flex: 1; min-width: 0; height: 2px; background: var(--border-soft); } input[type=range]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--ink); cursor: pointer; }
+
+.big { min-height: 48px; padding: 0 22px; background: var(--ink); color: var(--parchment); border-radius: 4px; font-weight: 700; letter-spacing: .04em; }
+.big:hover:not(:disabled) { background: var(--ink-soft); } .big:disabled { background: var(--taupe); }
+#enter { width: 100%; min-height: 56px; font-size: 15px; }
+.plain, .note { background: none; color: var(--ink); border: 1px solid var(--olive-bronze); } .plain:hover:not(:disabled), .note:hover { background: var(--parchment-light); }
+.note { min-height: 40px; border-radius: 4px; }
+.link { color: var(--olive-dark); font-weight: 600; padding: 6px 0; } .link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.links { display: flex; gap: 18px; }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: auto; padding-top: 14px; }
+.error { color: var(--terracotta); font-size: 13px; font-weight: 600; line-height: 1.4; user-select: text; animation: shake .38s ease; }
+@keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+.words { color: var(--ink-soft); } .hint { color: var(--olive-dark); font-size: 12px; margin-top: 10px; }
+
+.server { margin-top: 16px; padding: 14px 20px; background: var(--parchment-dark); border: 1px solid var(--border-soft); border-radius: 4px; }
+.server .rule { margin: 9px 0; } .server p { color: var(--ink-soft); font-size: 13px; } .server p:first-child { color: var(--ink); font-weight: 700; display: flex; align-items: center; gap: 10px; }
+.server p:first-child::before, .srv i { content: ""; width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--taupe); } .server.up p:first-child::before, .srv.up i { background: var(--sage); }
+
+#login:has(#where:not([hidden])) + .server { display: none; }      /* no room for both */
+
+/* ---- the player ---- */
+.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 30px; } .top .hero { min-width: 0; }
+.hero h1 { text-align: left; letter-spacing: .05em; overflow: hidden; text-overflow: ellipsis; } .hero p { color: var(--olive-dark); min-height: 21px; }
+ul, ol { list-style: none; padding: 0; }
+#facts { display: flex; flex: 0 1 460px; border: 1px solid var(--border-soft); border-radius: 4px; background: var(--parchment-dark); } #facts:empty { display: none; }
+#facts li { flex: 1; padding: 8px 14px; } #facts li + li { border-left: 1px solid var(--border-soft); } #facts b { display: block; font-size: 19px; line-height: 1.25; font-weight: 700; } #facts span { font-size: 11px; color: var(--olive-dark); }
+.page, #list { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--taupe) transparent; padding-right: 6px; }
+.page.sheet { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 0 40px; align-content: start; } .page.sheet > :nth-child(3) ul, .page .cols { columns: 2; column-gap: 40px; } .page.sheet h2 { margin-top: 2px; }
+.page > .words { grid-column: 1 / -1; padding-top: 60px; text-align: center; max-width: 560px; margin: 0 auto; }
+.page li, .points li { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; break-inside: avoid; border-bottom: 1px solid var(--border-soft); } .page li span, .points li span { flex: 1; min-width: 0; } .page li em { font-style: normal; font-size: 11px; color: var(--olive-bronze); } .page li b, .points li b { font-weight: 700; }
+
+/* ---- the servers ---- */
+.head, .srv { display: grid; grid-template-columns: 1fr 110px 110px; gap: 8px; align-items: center; text-align: right; padding: 0 14px 0 36px; } .head { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; color: var(--olive-bronze); padding-bottom: 6px; padding-right: 20px; } .head :first-child, .srv div { text-align: left; }
+#list { display: flex; flex-direction: column; gap: 8px; }
+.srv { position: relative; flex: none; min-height: 60px; padding-top: 7px; padding-bottom: 7px; background: var(--parchment-dark); border: 1px solid var(--border-soft); border-radius: 4px; font-size: 13px; } .srv:hover:not(:disabled) { border-color: var(--olive-bronze); } .srv[aria-checked=true] { background: var(--parchment-light); border-color: var(--ink); }
+.srv b { display: block; font-size: 14px; font-weight: 700; } .srv small { display: block; font-size: 11px; line-height: 1.3; color: var(--olive-dark); } .srv:disabled { background: none; } .srv:disabled b, .srv:disabled span { color: var(--taupe); } .srv i { position: absolute; left: 15px; top: 50%; margin-top: -4px; }
+
+/* ---- the rest ---- */
+.code { text-align: center; font: 700 20px Consolas, monospace; letter-spacing: .08em; padding: 16px 6px; margin: 18px 0; background: var(--parchment-dark); border: 1px solid var(--border-soft); border-radius: 4px; user-select: text; }
+#steps { margin: 26px 0 20px; } #steps li { position: relative; padding: 9px 0 9px 30px; color: var(--taupe); font-weight: 600; } #steps li::before { content: ""; position: absolute; left: 4px; top: 15px; width: 9px; height: 9px; rotate: 45deg; border: 1px solid var(--taupe); }
+#steps .now { color: var(--ink); } #steps .now::before { border-color: var(--ink); animation: spin 1.6s linear infinite; } @keyframes spin { to { rotate: 405deg; } } #steps .done { color: var(--ink-soft); } #steps .done::before { background: var(--olive-bronze); border-color: var(--olive-bronze); } #steps .bad { color: var(--terracotta); } #steps .bad::before { background: var(--terracotta); border-color: var(--terracotta); }
+.points { display: grid; grid-template-columns: 1fr 2fr; gap: 34px; margin-top: 6px; } .points .cols { columns: 2; column-gap: 34px; } .points li b { width: 26px; text-align: center; }
+.points li button { width: 22px; height: 22px; padding: 0; line-height: 1; border: 1px solid var(--olive-bronze); border-radius: 3px; } .points li button:hover:not(:disabled) { background: var(--parchment-dark); } .points li button:disabled { opacity: .3; } .locked .points li button { visibility: hidden; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: 14px; } .line > span { min-width: 0; overflow-wrap: anywhere; } .line .big { flex: none; } .line output { min-width: 26px; text-align: right; color: var(--olive-dark); }
+
+footer { display: flex; justify-content: space-between; gap: 16px; font-size: 12px; color: var(--taupe); }
+
+@media (max-width: 1099px) {
+  body { overflow: auto; } #window { flex-direction: column; height: auto; min-height: 100vh; overflow: visible; }
+  .art { flex: 0 0 420px; } .side, .plain-page .side { flex: 1 0 auto; border-left: 0; border-top: 1px solid var(--olive-bronze); }
+  .sign { left: 28px; right: 28px; bottom: 28px; } .name { font-size: clamp(28px, 6.4vw, 54px); } .page, #list { flex: none; max-height: 420px; }
+}
+@media (max-width: 720px) { .top { flex-direction: column; align-items: stretch; gap: 12px; } #facts { flex: none; } .page.sheet { grid-template-columns: 1fr 1fr; gap: 0 24px; } .page.sheet > :nth-child(3) { grid-column: 1 / -1; } .head, .srv { grid-template-columns: 1fr 62px 58px; } .side { padding: 24px 24px 18px; } .points { grid-template-columns: 1fr; } .points .cols { columns: 1; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+</style>
 </head>
 <body>
 <div id="window">
-  <div id="back" aria-hidden="true"><i></i><i></i></div>
-  <div id="shade" aria-hidden="true"></div>
-  <canvas id="dust" aria-hidden="true"></canvas>
+  <!-- left, only at login and registration: the painting (launcher/pictures, another one first at every start) -->
+  <div class="art">
+    <i></i><i></i>
+    <div class="tone" data-tauri-drag-region></div>
+    <div class="sign">
+      <p class="hand">Mount &amp; Blade</p>
+      <p class="name">WAR OF REALMS</p>
+      <div class="cards"></div>
+    </div>
+  </div>
 
-  <header data-tauri-drag-region>
-    <span class="brand">Mount And Blade : War Of Realms</span>
-    <span id="who" hidden></span>
-    <nav>
-      <button class="dot" id="music" title="Müzik"></button>
-      <button class="dot" id="lang" title="Oyun dili"></button>
-      <button class="dot" id="min" title="Küçült"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
-      <button class="dot" id="close" title="Kapat"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </nav>
-  </header>
+  <!-- right: the panel -->
+  <div class="side">
+    <header data-tauri-drag-region>
+      <span id="who" hidden></span>
+      <nav>
+        <button class="dot" id="music" title="Müzik"></button>
+        <button class="dot" id="lang"></button>
+        <button class="dot" id="min" title="Küçült"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        <button class="dot" id="close" title="Kapat"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      </nav>
+    </header>
 
-  <main>
-    <!-- main menu -->
-    <section class="panel" id="s-home" hidden>
-      <img class="logo" src="img/logo.png" alt="Mount &amp; Blade War Of Realms">
-      <p class="server" id="server"><i></i><span></span></p>
-      <div class="rule"></div>
-      <button class="big gold" id="play">OYUNA BAŞLA</button>
-      <button class="note" id="update" hidden></button>
-      <p class="links"><button data-go="character">Karakter</button><b>·</b><button data-go="settings">Ayarlar</button><b>·</b><button id="quit">Çıkış</button></p>
-    </section>
-
-    <!-- login -->
-    <section class="panel" id="s-login" hidden>
-      <img class="logo small" src="img/logo.png" alt="Mount &amp; Blade War Of Realms">
-      <div class="tabs" role="tablist">
-        <button role="tab" id="t-old" aria-selected="true">Giriş yap</button>
-        <button role="tab" id="t-new" aria-selected="false">İlk kez giriyorum</button>
-      </div>
-      <form id="login" novalidate>
-        <label>SUNUCU ADRESİ<input name="server" autocomplete="off" spellcheck="false" placeholder="Örn. sunucu.alanadi.com"></label>
-        <div class="two">
-          <label>AD<input name="name" autocomplete="off" spellcheck="false" maxlength="24"></label>
-          <label class="new">DAVET KODU<input name="invite" autocomplete="off" spellcheck="false"></label>
+    <main>
+      <!-- login -->
+      <section id="s-login" hidden>
+        <h1>WAR OF REALMS</h1>
+        <div class="tabs" role="tablist">
+          <button role="tab" id="t-old" aria-selected="true">Giriş yap</button>
+          <button role="tab" id="t-new" aria-selected="false">İlk kez giriyorum</button>
         </div>
-        <div class="two">
-          <label>ŞİFRE<input name="password" type="password" autocomplete="current-password"></label>
-          <label class="new">ŞİFRE TEKRAR<input name="again" type="password" autocomplete="new-password"></label>
+        <form id="login" novalidate>
+          <div class="two">
+            <label>AD<input name="name" autocomplete="off" spellcheck="false" maxlength="24"></label>
+            <label class="new">DAVET KODU<input name="invite" autocomplete="off" spellcheck="false"></label>
+          </div>
+          <div class="two">
+            <label>ŞİFRE<input name="password" type="password" autocomplete="current-password"></label>
+            <label class="new">ŞİFRE TEKRAR<input name="again" type="password" autocomplete="new-password"></label>
+          </div>
+          <label id="where" hidden>ANA SUNUCU ADRESİ<input name="server" autocomplete="off" spellcheck="false" placeholder="Örn. sunucu.alanadi.com"></label>
+          <label class="check"><input type="checkbox" name="remember" checked><span>Beni hatırla</span></label>
+          <p class="error" id="login-error" role="alert" hidden></p>
+          <button type="button" class="note" id="login-update" hidden>Yeni sürümü indir</button>
+          <button class="big" id="enter">Giriş yap</button>
+        </form>
+        <div class="server" id="server"><p id="server-state"></p><div class="rule"></div><p id="server-players"></p></div>
+      </section>
+
+      <!-- the player: what the server keeps of him -->
+      <section id="s-home" hidden>
+        <div class="top"><div class="hero"><h1 id="hero-name"></h1><p id="hero-sub"></p></div><ul id="facts"></ul></div>
+        <div class="tabs" id="book"><button data-b="sheet" aria-selected="true">Karakter</button><button data-b="army">Ordu</button><button data-b="bag">Envanter</button></div>
+        <div class="page" id="page"></div>
+        <div class="foot"><p class="links"><button class="link" data-go="settings">Ayarlar</button><button class="link" id="leave">Oturumu kapat</button></p>
+          <button class="big" id="choose" data-go="servers">Sunucu seç</button></div>
+      </section>
+
+      <!-- the servers -->
+      <section id="s-servers" hidden>
+        <h1>SUNUCULAR</h1>
+        <div class="rule"></div>
+        <div class="head"><span>SUNUCU</span><span>OYUNCU</span><span>GECİKME</span></div>
+        <div id="list" role="radiogroup" aria-label="Sunucular"></div>
+        <div class="foot"><p class="links"><button class="link" data-go="home">← Geri</button><button class="link" id="again">Yenile</button></p><button class="big" id="play" disabled>Bağlan</button></div>
+      </section>
+
+      <!-- a server this PC does not know, or one that changed -->
+      <section id="s-trust" hidden>
+        <h1 id="trust-title"></h1>
+        <div class="rule"></div>
+        <p class="words" id="trust-text"></p>
+        <p class="code" id="trust-code"></p>
+        <label class="check"><input type="checkbox" id="trust-ok"><span>Kod aynı, bu sunucuya güveniyorum</span></label>
+        <div class="foot"><button class="link" id="trust-no">← Vazgeç</button><button class="big" id="trust-yes" disabled>Bağlan</button></div>
+      </section>
+
+      <!-- the game starts -->
+      <section id="s-start" hidden>
+        <h1>WAR OF REALMS</h1>
+        <div class="rule"></div>
+        <ol id="steps"></ol>
+        <p class="error" id="start-error" role="alert" hidden></p>
+        <div class="foot"><button class="link" id="start-back">← Vazgeç</button><button class="big" id="start-again" hidden>Tekrar dene</button></div>
+      </section>
+
+      <!-- character -->
+      <section id="s-character" hidden>
+        <h1>KARAKTER</h1>
+        <div class="rule"></div>
+        <div class="points">
+          <div>
+            <h2>ÖZELLİKLER <em id="p-attr"></em></h2><ul id="attrs"></ul>
+            <h2>SİLAHLAR <em id="p-prof"></em></h2><ul id="profs"></ul>
+          </div>
+          <div>
+            <h2>YETENEKLER <em id="p-skill"></em></h2><ul id="skills" class="cols"></ul>
+          </div>
         </div>
-        <label class="check"><input type="checkbox" name="remember" checked><span>Beni hatırla</span></label>
-        <p class="error" id="login-error" role="alert" hidden></p>
-        <div class="go"><button type="button" class="note" id="login-update" hidden>Yeni sürümü indir</button><button class="big gold" id="enter">Bağlan</button></div>
-      </form>
-    </section>
+        <p class="hint" id="char-hint"></p>
+        <div class="foot"><button class="link" data-go="servers">← Geri</button>
+          <div class="tabs slim" id="gender"><button data-g="0">Erkek</button><button data-g="1">Kadın</button></div>
+          <button class="big" id="char-save">Kaydet ve başla</button></div>
+      </section>
 
-    <!-- a server this PC does not know, or one that changed -->
-    <section class="panel" id="s-trust" hidden>
-      <h1 id="trust-title"></h1>
-      <div class="rule"></div>
-      <p class="text" id="trust-text"></p>
-      <p class="code" id="trust-code"></p>
-      <label class="check"><input type="checkbox" id="trust-ok"><span>Kod aynı, bu sunucuya güveniyorum</span></label>
-      <div class="foot"><button class="link" id="trust-no">← Vazgeç</button><button class="big gold" id="trust-yes" disabled>Bağlan</button></div>
-    </section>
+      <!-- settings -->
+      <section id="s-settings" hidden>
+        <h1>AYARLAR</h1>
+        <div class="rule"></div>
+        <form id="settings">
+          <h2>HESAP</h2>
+          <div class="line"><span id="account"></span><button type="button" class="big plain" id="logout">Oturumu kapat</button></div>
+          <label>DİL<select name="lang"></select></label>
+          <h2>SES</h2>
+          <label class="check"><input type="checkbox" name="music"><span>Launcher müziği</span></label>
+          <div class="line"><input type="range" name="volume" min="0" max="100" aria-label="Müzik sesi"><output></output></div>
+        </form>
+        <div class="foot"><button class="link" data-go="home">← Geri</button><button class="big" id="save">Kaydet</button></div>
+      </section>
+    </main>
 
-    <!-- the game starts -->
-    <section class="panel" id="s-start" hidden>
-      <img class="logo small" src="img/logo.png" alt="Mount &amp; Blade War Of Realms">
-      <div class="rule"></div>
-      <ol id="steps"></ol>
-      <p class="error" id="start-error" role="alert" hidden></p>
-      <div class="foot"><button class="link" id="start-back">← Vazgeç</button><button class="big gold" id="start-again" hidden>Tekrar dene</button></div>
-    </section>
-
-    <!-- character -->
-    <section class="panel wide" id="s-character" hidden>
-      <h1>KARAKTER</h1>
-      <div class="rule"></div>
-      <div class="sheet">
-        <div>
-          <h2>ÖZELLİKLER <em id="p-attr"></em></h2><ul id="attrs"></ul>
-          <h2>SİLAHLAR <em id="p-prof"></em></h2><ul id="profs"></ul>
-        </div>
-        <div>
-          <h2>YETENEKLER <em id="p-skill"></em></h2><ul id="skills" class="cols"></ul>
-        </div>
-      </div>
-      <p class="hint" id="char-hint"></p>
-      <div class="foot"><button class="link" data-go="home">← Geri</button>
-        <div class="tabs slim" id="gender"><button data-g="0">Erkek</button><button data-g="1">Kadın</button></div>
-        <button class="big gold" id="char-save">Kaydet</button></div>
-    </section>
-
-    <!-- settings -->
-    <section class="panel mid" id="s-settings" hidden>
-      <h1>FERMANLAR</h1>
-      <div class="rule"></div>
-      <form id="settings">
-        <h2>HESAP</h2>
-        <div class="row"><span id="account"></span><button type="button" class="big" id="logout">Oturumu kapat</button></div>
-        <h2>OYUN</h2>
-        <label>OYUN DİLİ<select name="lang"></select></label>
-        <h2>SES</h2>
-        <div class="row"><label class="check"><input type="checkbox" name="music"><span>Launcher müziği</span></label><input type="range" name="volume" min="0" max="100" aria-label="Müzik sesi"><output></output></div>
-      </form>
-      <div class="foot"><button class="link" data-go="home">← Geri</button><button class="big gold" id="save">Kaydet</button></div>
-    </section>
-  </main>
-
-  <footer><div class="rule"></div><p id="status">Hazır</p><small id="version"></small></footer>
+    <footer><span id="status">Hazır</span><span id="version"></span></footer>
+  </div>
 </div>
+<script src="words.js"></script>
 <script src="demo.js"></script>
-<script src="app.js"></script>
+<script>
+"use strict";
+// The window. Everything that touches files, the server or the game goes
+// through call(): the Rust side in the real launcher, demo.js in a browser.
+const $ = (q, from = document) => from.querySelector(q), $$ = (q, from = document) => [...from.querySelectorAll(q)];
+const tauri = window.__TAURI__;
+const OWN = ["music", "minimize", "close"];          // done by the window itself, the rest by helper.py
+const call = (name, args = {}) => !tauri ? window.demo.call(name, args)
+  : OWN.includes(name) ? tauri.core.invoke(name) : tauri.core.invoke("ask", { name, args });
+const el = (tag, text = "", cls = "") => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+
+// ---- language: the Turkish text is the key, words.js has the English one ----
+const english = () => (state.lang || navigator.language.slice(0, 2)) !== "tr";
+const t = (text, ...fill) => ((english() && ENGLISH[text]) || text).replace(/\{(\d)\}/g, (_, i) => fill[i]);
+// Words that stay on the screen remember their key, so they can change language there.
+const put = (node, text, ...fill) => { node.said = [text || "", ...fill]; node.textContent = t(...node.said); };
+const fixed = [];
+{
+  const walk = document.createTreeWalker($("#window"), NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) if (walk.currentNode.data.trim() in ENGLISH) fixed.push([walk.currentNode, "data", walk.currentNode.data.trim()]);
+  for (const n of $$("#window *")) for (const a of ["title", "placeholder", "ariaLabel"]) if (n[a] in ENGLISH) fixed.push([n, a, n[a]]);
+}
+let spoken = "";
+function speak() {
+  const now = english() ? "en" : "tr";
+  if (now === spoken) return;
+  spoken = document.documentElement.lang = now;
+  for (const [node, what, text] of fixed) node[what] = t(text);
+  for (const n of $$("#window *")) if (n.said) put(n, ...n.said);
+}
+
+const TEXT = {
+  wrong: "Ad veya şifre yanlış.",
+  wait: "Çok fazla yanlış deneme oldu. On dakika sonra yine dene.",
+  banned: "Bu hesap sunucudan yasaklandı.",
+  bad_invite: "Davet kodu geçersiz veya kullanılmış. Sunucu sahibinden yeni kod iste.",
+  bad_name: "Ad 3 ile 24 karakter arasında olmalı. Harf, rakam, boşluk, nokta, tire ve alt çizgi kullanabilirsin.",
+  weak_password: "Şifre en az 8 karakter olmalı.",
+  name_taken: "Bu ad alınmış.",
+  name_here: "Bu sunucuda aynı adı kullanan başka bir hesap var. Sunucu sahibine sor.",
+  ticket: "Sunucu ana sunucunun gönderdiği girişi kabul etmedi. Tekrar dene; yine olursa sunucu sahibine haber ver.",
+  no_server: "Bu sunucu artık listede yok. Listeyi yenile.",
+  full: "Sunucuda boş oyuncu yeri yok.",
+  session: "Oturumun bitti. Yeniden giriş yap.",
+  old_client: "Oyunun sürümü sunucununkinden eski. Yeni kurulum dosyasını indirip çalıştır.",
+  old_server: "Sunucunun sürümü seninkinden eski. Sunucu sahibi sunucuyu güncellemeli.",
+  unreachable: "Sunucuya ulaşılamadı. Kapalı olabilir; biraz sonra tekrar dene.",
+  bad_address: "Sunucu adresi yanlış yazılmış. Örnek: sunucu.alanadi.com",
+  twice: "Bu klasörün launcher'ı zaten açık. Önce onu kapat.",
+  helper: "Launcher'ın yardımcı programı çalışmıyor. Launcher'ı kapatıp aç; düzelmezse oyunu yeniden kur.",
+  running: "Oyun zaten açık.",
+  points: "Dağıtılan puanlar fazla.",
+  no_steam: "Steam kapalı. Steam'i açıp giriş yap, sonra tekrar dene.",
+  crashed: "Oyun açılırken kapandı. Tekrar dene; yine olursa logs klasörünü sunucu sahibine gönder.",
+};
+const why = e => TEXT[e && e.code] || (e && e.text) || "Beklenmeyen bir hata oldu.";
+let LANGS = { en: "English", tr: "Türkçe", de: "Deutsch", fr: "Français", es: "Español", pl: "Polski", cz: "Čeština", hu: "Magyar", cnt: "中文 (繁體)", cns: "中文 (简体)" };
+const SPEAKER = '<svg viewBox="0 0 24 24"><path d="M4 10v4h3l4 4V6L7 10z"/>';
+const ICONS = { scroll: '<path d="M7 4h11v13a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-1h9v1a3 3 0 0 0 3 3M7 4a2 2 0 0 0-2 2v10M10 8h5M10 12h5"/>', banner: '<path d="M6 3v18M6 4h12l-3 4 3 4H6"/>' };
+let state = {}, busy = 0;
+
+// The box under the login. Filled by watchServer() with what the main server says.
+let serverInfo = { online: null, players: null };
+// The two cards on the painting.
+const news = () => [
+  { icon: "scroll", title: t("Güncelleme {0} Yayında", state.update || state.version), text: t("Güncelleme şimdi hazır"), go: () => call("open_update") },
+  { icon: "banner", title: t("Hafta Sonu Etkinliği"), text: t("Hafta sonunu kutla") },
+];
+
+// ---- screens ----
+function show(name) {
+  for (const s of $$("main > section")) s.hidden = s.id !== "s-" + name;
+  const first = $("#s-" + name + " input:not([type=checkbox])");
+  if (name === "login" && first) (first.value ? $("[name=name]").value ? $("[name=password]") : $("[name=name]") : first).focus();
+  $("#window").classList.toggle("plain-page", name !== "login");
+  if (name === "login") watchServer();
+  if (name === "home") drawHome();
+  if (name === "servers") findServers();
+  if (name === "settings") fillSettings();
+  if (name === "character") drawCharacter();
+}
+const say = text => put($("#status"), text);
+function error(box, text) { box.hidden = true; put(box, text); if (text) { void box.offsetWidth; box.hidden = false; } }     // shakes every time
+function chrome() {
+  speak();
+  $("#music").innerHTML = SPEAKER + (state.music ? '<path d="M14.5 9a4 4 0 010 6M17 6.5a8 8 0 010 11"/></svg>' : '<path d="M15 10l5 5M20 10l-5 5"/></svg>');
+  $("#lang").textContent = state.lang.toUpperCase();
+  $("#lang").title = t("Dil: {0}", LANGS[state.lang] || state.lang);
+  $("#who").hidden = !state.account;
+  const [before, after] = t("{0} olarak girdin", "\n").split("\n");
+  $("#who").replaceChildren(before, el("b", state.account || ""), after);
+  put($("#version"), "Sürüm {0}", state.version);
+  for (const old of $$(".news")) old.remove();
+  $(".cards").append(...news().map(n => {
+    const card = el(n.go ? "button" : "div", "", "news"), words = el("span");
+    card.innerHTML = '<svg viewBox="0 0 24 24">' + ICONS[n.icon] + "</svg>"; words.append(el("b", n.title), el("small", n.text)); card.append(words);
+    if (n.go) card.onclick = n.go;
+    return card;
+  }));
+}
+
+// ---- the player ----
+const num = n => Number(n).toLocaleString(english() ? "en-GB" : "tr-TR");
+let book = "sheet";
+function drawHome() {
+  const p = state.profile, fresh = !p;
+  $("#hero-name").textContent = state.account;
+  $("#hero-sub").textContent = fresh ? "" : t("Seviye {0} · {1}", p.level, state.here);
+  $("#facts").replaceChildren(...(fresh ? [] : [["Altın", num(p.gold)], ["Asker", p.army.reduce((n, t) => n + t.n, 0)], ["Esir", p.prisoners]])
+    .map(([k, v]) => { const li = el("li"); li.append(el("b", v), el("span", t(k))); return li; }));
+  $("#book").hidden = fresh;
+  for (const b of $$("#book button")) b.setAttribute("aria-selected", b.dataset.b === book);
+  const list = (rows, cls) => { const ul = el("ul", "", cls); ul.append(...rows.map(([k, v, more]) => { const li = el("li"); li.append(el("span", k), el("em", more || ""), el("b", v)); return li; })); return ul; };
+  const part = (title, ul) => { const d = el("div"); d.append(el("h2", t(title)), ul); return d; };
+  const pages = {
+    sheet: () => [part("ÖZELLİKLER", list(Object.entries(ATTR).map(([k, n]) => [t(n), p.attrs[k]]))), part("SİLAHLAR", list(Object.entries(PROF).map(([k, n]) => [t(n), p.profs[k]]))),
+      part("YETENEKLER", list(Object.entries(SKILL).filter(([k]) => p.skills[k]).map(([k, [n]]) => [t(n), p.skills[k]])))],
+    army: () => [list(p.army.map(x => [x.name, x.n, x.wounded ? t("{0} yaralı", x.wounded) : ""]), "cols")],
+    bag: () => [list(p.items.map(x => [x.name, x.n > 1 ? "×" + x.n : "", x.worn ? t("üzerinde") : ""]), "cols")],
+  };
+  $("#page").className = "page " + book;
+  $("#page").replaceChildren(...(fresh ? [el("p", state.waiting ? t("Bilgilerin alınıyor…") : state.noData ? t("Son oynadığın sunucuya ulaşılamadı, bilgilerin şu an gösterilemiyor.")
+    : (state.here ? t("{0} sunucusunda henüz karakterin yok.", state.here) : t("Henüz bir karakterin yok.")) + " " + t("Bir sunucu seç, karakterini orada oluşturursun. Her sunucuda ayrı bir karakterin olur."), "words")] : pages[book]()));
+}
+for (const b of $$("#book button")) b.onclick = () => { book = b.dataset.b; drawHome(); };
+
+// ---- the servers ----
+let servers = [], chosen = "";
+const ready = s => s.up && !s.misfit;
+function drawServers() {
+  $("#list").replaceChildren(...servers.map(s => {
+    const b = el("button", "", "srv " + (s.up ? "up" : "down")), name = el("div");
+    b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", s.id === chosen); b.disabled = !ready(s);
+    name.append(el("b", s.name), el("small", t(!s.up ? "Kapalı veya ulaşılamıyor" : s.misfit ? TEXT[s.misfit] : s.last ? "Son oynadığın sunucu" : "")));
+    b.append(el("i"), name, el("span", s.up ? s.players + " / " + s.max : "–"), el("span", s.up ? s.ms + " ms" : "–"));
+    b.onclick = () => { chosen = s.id; drawServers(); }; b.ondblclick = enter;
+    return b;
+  }));
+  if (!servers.length) $("#list").append(el("p", t("Sunucu listesi alınamadı."), "words"));
+  $("#play").disabled = !servers.some(s => s.id === chosen && ready(s));
+}
+async function findServers() {
+  const turn = ++busy;
+  say("Sunuculara bakılıyor…");
+  try { servers = await call("servers"); } catch (e) { servers = []; say(why(e)); }
+  if (turn !== busy) return;
+  if (servers.length) say("Hazır");
+  if (!servers.some(s => s.id === chosen && ready(s))) chosen = (servers.find(s => s.last && ready(s)) || servers.find(ready) || {}).id || "";
+  drawServers();
+}
+
+$("#again").onclick = findServers;
+// A new player makes his character first; everybody else goes straight to the map.
+async function enter() {
+  const go = $("#play");
+  if (go.disabled) return;
+  go.disabled = true; say("Sunucuya giriliyor…");
+  try {
+    Object.assign(state, await call("enter", { server: chosen })); hero = null; say("Hazır");
+    state.newHero ? show("character") : play();
+  } catch (e) {
+    if (e.code === "session") return lost(e);
+    drawServers(); say(why(e));
+  }
+}
+function lost(e) { state.account = ""; chrome(); show("login"); loginError(e); }
+
+// ---- login ----
+let pending = null;
+function loginError(e) { error($("#login-error"), e ? why(e) : ""); if (e && ["unreachable", "bad_address"].includes(e.code)) $("#where").hidden = false; $("#login-update").hidden = !e || e.code !== "old_client"; }
+function first(on) {
+  $("#login").classList.toggle("first", on);
+  $("#t-old").setAttribute("aria-selected", !on); $("#t-new").setAttribute("aria-selected", on);
+  put($("#enter"), on ? "Hesap Oluştur" : "Giriş yap");
+  for (const i of $$("#login .bad")) i.classList.remove("bad");
+  loginError();
+}
+function drawServer() {
+  const { online, players } = serverInfo;
+  $("#server").classList.toggle("up", !!online);
+  put($("#server-state"), online === null ? "Sunucuya bakılıyor…" : online ? "Sunucu Çevrimiçi" : "Sunucu Çevrimdışı");
+  put($("#server-players"), "Oyuncu: {0}", online && players !== null ? num(players) : "–");
+}
+async function watchServer() {
+  drawServer();
+  try { serverInfo = (await call("status")) || serverInfo; } catch { serverInfo = { online: false, players: null }; }
+  drawServer();
+}
+setInterval(() => { if (!$("#s-login").hidden && !document.hidden) watchServer(); }, 30000);
+async function login(data) {
+  const go = $("#enter");
+  go.disabled = true; say("Giriş yapılıyor…"); loginError();
+  try {
+    state = await call("login", { data });
+    for (const n of ["password", "again", "invite"]) $("#login").elements[n].value = "";
+    pending = null; chrome(); say("Hazır"); show("home");
+  } catch (e) {
+    say("Giriş yapılmadı");
+    if (e.code === "unknown" || e.code === "changed") {
+      pending = data; $("#trust-code").textContent = e.seen;
+      put($("#trust-title"), e.code === "unknown" ? "YENİ SUNUCU" : "DİKKAT");
+      put($("#trust-text"), e.code === "unknown"
+        ? "Bu sunucuya bu bilgisayardan ilk kez bağlanıyorsun. Şifren henüz gönderilmedi. Sunucunun kodu aşağıda. Davet kodunun son üç grubuyla aynıysa devam et, farklıysa bağlanma."
+        : "Bu adresteki sunucunun kimliği tanıdığımızdan farklı. Araya giren biri olabilir. Şifren gönderilmedi. Sunucu sahibine sor: sunucuyu yeniden kurduysa ve sana söylediği kod aşağıdakiyle aynıysa devam et.");
+      $("#trust-ok").checked = false; $("#trust-yes").disabled = true;
+      show("trust");
+    } else { show("login"); loginError(e); }
+  } finally { go.disabled = false; }
+}
+$("#t-old").onclick = () => first(false);
+$("#t-new").onclick = () => first(true);
+$("#login").onsubmit = ev => {
+  ev.preventDefault();
+  const f = ev.target.elements, isNew = ev.target.classList.contains("first");
+  const data = { ...($("#where").hidden ? {} : { server: f.server.value.trim() }), name: f.name.value.trim(), password: f.password.value, invite: isNew ? f.invite.value.trim() : "", remember: f.remember.checked };
+  const wrong = !data.name || !data.password ? "Ad ve şifre gerekli."
+    : isNew && data.password !== f.again.value ? "İki şifre aynı değil." : isNew && !data.invite ? "Davet kodunu yaz." : "";
+  for (const n of ["name", "password", "again", "invite"]) f[n].classList.toggle("bad", !f[n].value.trim() && (isNew || n === "name" || n === "password"));
+  wrong ? error($("#login-error"), wrong) : login(data);
+};
+$("#login").oninput = ev => ev.target.classList.remove("bad");
+$("#trust-ok").onchange = ev => { $("#trust-yes").disabled = !ev.target.checked; };
+$("#trust-no").onclick = () => { pending = null; show("login"); };
+$("#trust-yes").onclick = () => login({ ...pending, trust: true });
+
+// ---- play ----
+const STEPS = ["Sunucuya bağlanıyor", "Oyun dosyaları hazırlanıyor", "Warband açılıyor", "Haritaya giriliyor"];
+let run = 0, opened = false, onStep = () => {};
+function step(n, bad) {       // the words come last: put() keeps their key
+  $("#steps").replaceChildren(...STEPS.map((_, i) => el("li", "", i < n ? "done" : i > n ? "" : bad ? "bad" : "now")));
+  $$("#steps li").forEach((li, i) => put(li, STEPS[i]));
+}
+async function play() {
+  const mine = ++run;
+  let at = 0;
+  opened = false; quietMusic();
+  onStep = n => { if (mine === run) { at = n; step(n); } };
+  show("start"); step(0); error($("#start-error")); $("#start-again").hidden = true; put($("#start-back"), "← Vazgeç"); say("Oyun açılıyor…");
+  try {
+    await call("play");
+    opened = true;
+    if (mine === run) { step(STEPS.length); say("Oyun açık. İyi oyunlar!"); put($("#start-back"), "← Sunucular"); }
+  } catch (e) {
+    if (mine !== run) return;
+    playMusic();
+    if (e.code === "session") return lost(e);
+    step(at, true); error($("#start-error"), why(e)); $("#start-again").hidden = false; put($("#start-back"), "← Sunucular"); say("Oyun açılmadı");
+  }
+}
+$("#play").onclick = enter; $("#start-again").onclick = play;
+$("#start-back").onclick = () => { if (!opened) { run++; call("cancel"); say("Hazır"); playMusic(); } show("servers"); };
+function over() { opened = false; run++; say("Oyun kapandı"); show("home"); playMusic(); look(); }
+if (tauri) tauri.event.listen("helper", ({ payload: m }) => { if (m.event === "step") onStep(m.n); if (m.event === "over") over(); });
+
+// ---- music ----
+let song = null;
+async function playMusic() {
+  if (!state.music || opened) return quietMusic();
+  if (!song) {
+    const bytes = await call("music").catch(() => null);
+    if (!bytes || !bytes.byteLength || song) return;
+    song = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }))); song.loop = true;
+  }
+  song.volume = state.volume / 100; song.play().catch(() => {});
+}
+function quietMusic() { if (song) song.pause(); }
+
+// ---- character (the rules of game/menu/character.py) ----
+const ATTR = { str: "Güç", agi: "Çeviklik", int: "Zekâ", cha: "Karizma" };
+const PROF = { one_handed: "Tek el silah", two_handed: "Çift el silah", polearms: "Mızrak", archery: "Yay", crossbows: "Arbalet", throwing: "Fırlatma" };
+const SKILL = { ironflesh: ["Demir Vücut", "str"], power_strike: ["Güçlü Vuruş", "str"], power_throw: ["Güçlü Atış", "str"], power_draw: ["Güçlü Çekiş", "str"],
+  weapon_master: ["Silah Ustalığı", "agi"], shield: ["Kalkan", "agi"], athletics: ["Atletizm", "agi"], riding: ["Binicilik", "agi"], horse_archery: ["Atlı Okçuluk", "agi"], looting: ["Yağma", "agi"],
+  trainer: ["Eğitmen", "int"], tracking: ["İz Sürme", "int"], tactics: ["Taktik", "int"], pathfinding: ["Yol Bulma", "int"], spotting: ["Gözcülük", "int"], inventory_management: ["Envanter", "int"],
+  wound_treatment: ["Yara Bakımı", "int"], surgery: ["Cerrahlık", "int"], first_aid: ["İlk Yardım", "int"], engineer: ["Mühendis", "int"], persuasion: ["İkna", "int"],
+  prisoner_management: ["Esir Yönetimi", "cha"], leadership: ["Liderlik", "cha"], trade: ["Ticaret", "cha"] };
+let hero = null;
+function drawCharacter() {
+  hero ||= structuredClone(state.character);
+  const sum = (o, base) => Object.values(o).reduce((a, v) => a + v - base, 0);
+  const left = { attr: 4 - sum(hero.attrs, 4), skill: 4 - sum(hero.skills, 0), prof: 10 - sum(hero.profs, 15) };
+  const cap = a => Math.floor(hero.attrs[a] / 3);
+  const line = (name, box, key, base, more, less) => {
+    const li = el("li"), btn = (sign, by, ok) => {
+      const b = el("button", sign); b.type = "button"; b.disabled = !ok; b.setAttribute("aria-label", t(by > 0 ? "{0} artır" : "{0} azalt", name));
+      b.onclick = () => { box[key] += by; drawCharacter(); }; return b;
+    };
+    li.append(el("span", name), btn("−", -1, box[key] > base && less), el("b", box[key]), btn("+", 1, more)); return li;
+  };
+  const keeps = a => Object.entries(SKILL).every(([s, d]) => d[1] !== a || hero.skills[s] <= Math.floor((hero.attrs[a] - 1) / 3));
+  $("#attrs").replaceChildren(...Object.entries(ATTR).map(([k, n]) => line(t(n), hero.attrs, k, 4, left.attr > 0, keeps(k))));
+  $("#profs").replaceChildren(...Object.entries(PROF).map(([k, n]) => line(t(n), hero.profs, k, 15, left.prof > 0, true)));
+  $("#skills").replaceChildren(...Object.entries(SKILL).map(([k, [n, a]]) => line(t(n), hero.skills, k, 0, left.skill > 0 && hero.skills[k] < cap(a), true)));
+  for (const k in left) $("#p-" + k).textContent = state.newHero ? t("{0} puan", left[k]) : "";
+  $("#s-character").classList.toggle("locked", !state.newHero);
+  put($("#char-hint"), state.newHero ? "Yetenek en fazla, bağlı olduğu özelliğin üçte biri olabilir. Haritaya ilk girişinden sonra karakterin oyunda gelişir."
+    : "Karakterin sunucuda kayıtlı. Puanlarını oyunun içinde dağıtırsın.");
+  $("#char-save").hidden = !state.newHero; $("#gender").hidden = !state.newHero;
+  for (const b of $$("#gender button")) { b.setAttribute("aria-selected", +b.dataset.g === hero.gender); b.onclick = () => { hero.gender = +b.dataset.g; drawCharacter(); }; }
+}
+$("#char-save").onclick = async () => {
+  try { await call("save_character", { character: hero }); state.character = structuredClone(hero); say("Karakter kaydedildi"); play(); } catch (e) { say(why(e)); }
+};
+
+// ---- settings ----
+function fillSettings() {
+  const f = $("#settings").elements;
+  f.music.checked = state.music; f.volume.value = state.volume; f.volume.nextElementSibling.value = state.volume;
+  f.lang.replaceChildren(...Object.entries(LANGS).map(([k, n]) => new Option(n, k, false, k === state.lang)));
+  put($("#account"), "{0} · ana sunucu: {1}", state.account, state.server);
+}
+const keep = async change => {
+  const other = change.lang && change.lang !== state.lang;
+  Object.assign(state, change); chrome(); playMusic();
+  if (other) {                       // what is on the screen, without asking anything again
+    if (!$("#s-home").hidden) drawHome();
+    if (!$("#s-servers").hidden) drawServers();
+    if (!$("#s-character").hidden) drawCharacter();
+    $("#settings").elements.lang.value = state.lang;
+  }
+  await call("save_settings", { settings: { lang: state.lang, music: state.music, volume: state.volume } });
+  if (other && state.account && !opened) look();       // soldiers and items have their names from the game
+};
+$("#settings").onsubmit = ev => { ev.preventDefault(); $("#save").click(); };
+$("[name=volume]").oninput = ev => { ev.target.nextElementSibling.value = ev.target.value; };
+$("#save").onclick = async () => {
+  const f = $("#settings").elements;
+  try { await keep({ lang: f.lang.value, music: f.music.checked, volume: +f.volume.value }); say("Ayarlar kaydedildi"); show("home"); } catch (e) { say(why(e)); }
+};
+$("#logout").onclick = $("#leave").onclick = async () => { state = await call("logout"); hero = null; chrome(); say("Oturum kapandı"); show("login"); };
+$("#music").onclick = () => keep({ music: !state.music }).catch(e => say(why(e)));
+$("#lang").onclick = () => keep({ lang: state.lang === "tr" ? "en" : "tr" }).catch(e => say(why(e)));      // the other languages are in the settings
+$("#login-update").onclick = () => call("open_update");
+$("#min").onclick = () => call("minimize");
+$("#close").onclick = () => call("close");
+for (const b of $$("[data-go]")) b.addEventListener("click", () => { hero = null; show(b.dataset.go); });
+
+// ---- looks ----
+// Each painting and the part of it (0 left, 100 right) that stays when the sides are cut off.
+const PICTURES = [["wallpaper_sade_tabla", 42], ["sehir", 78], ["savas_meydani", 25], ["koy", 40], ["yarali_sovalye", 45], ["kale", 12], ["pazar_yeri", 60], ["tarlada_koyluler", 62],
+  ["kral_taht", 62], ["liman_balikcilar", 70], ["han", 60], ["denizciler", 30], ["koy_festivali", 50], ["dugun", 50]];
+const layers = $$(".art i"); let picture = 0;
+// In a new order at every start, and never beginning with one of the last few beginnings.
+{
+  for (let i = PICTURES.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [PICTURES[i], PICTURES[j]] = [PICTURES[j], PICTURES[i]]; }
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem("pictures")) || []; } catch { /* then any picture will do */ }
+  const fresh = PICTURES.findIndex(([name]) => !seen.includes(name));
+  PICTURES.unshift(...PICTURES.splice(Math.max(fresh, 0), 1));
+  try { localStorage.setItem("pictures", JSON.stringify([PICTURES[0][0], ...seen].slice(0, 7))); } catch { /* not kept */ }
+}
+function nextPicture() {
+  const on = layers[picture % 2], off = layers[(picture + 1) % 2], [name, x] = PICTURES[picture % PICTURES.length];
+  on.style.background = "url(img/" + name + ".jpg) " + x + "% 50% / cover"; on.classList.add("on"); off.classList.remove("on"); picture++;
+}
+nextPicture(); setInterval(nextPicture, 45000);
+
+async function start() {
+  try { state = await call("start"); } catch (e) { speak(); show("login"); $("#enter").disabled = true; return loginError(e); }
+  if (state.languages) LANGS = state.languages; hero = null; chrome(); say("Hazır");
+  const f = $("#login").elements; f.name.value = state.account || state.lastName; f.server.value = state.server; first(false);
+  show(state.account ? "home" : "login"); playMusic();
+  call("update").then(v => { state.update = v || state.update; chrome(); }).catch(() => {});
+  if (state.account) look();
+}
+// The window is up; whether the remembered login still counts, and what the player has, comes after.
+async function look() {
+  state.waiting = !state.profile; if (!$("#s-home").hidden) drawHome();
+  try {
+    const got = await call("session");
+    if (got) Object.assign(state, got);
+  } catch (e) {
+    if (e.code !== "unreachable" && !opened && $("#s-start").hidden) return lost(e);
+    state.noData = true;
+  } finally { state.waiting = false; }
+  if (!$("#s-home").hidden) drawHome();
+}
+start();
+</script>
 </body>
 </html>

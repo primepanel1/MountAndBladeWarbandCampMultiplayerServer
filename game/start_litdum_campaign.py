@@ -145,7 +145,7 @@ def launch_litdum_campaign():
         print("Compile first: py -3 build_litdum_src.py")
         return None
     try:
-        from install_boot_art import install_all as install_boot_art, restore_escape_buttons
+        from install_boot_art import dress_escape_menu, install_all as install_boot_art, restore_escape_buttons
 
         install_boot_art()
     except Exception:
@@ -156,6 +156,7 @@ def launch_litdum_campaign():
     if restore_escape_buttons:
         try:
             restore_escape_buttons(OUT)
+            dress_escape_menu(OUT)
         except Exception:
             pass
     dest = P7_RT / "Modules" / MOD
@@ -165,6 +166,7 @@ def launch_litdum_campaign():
     if restore_escape_buttons:
         try:
             restore_escape_buttons(dest)
+            dress_escape_menu(dest)
         except Exception:
             pass
     try:

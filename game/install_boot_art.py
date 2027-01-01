@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +17,6 @@ LIT = Path(__file__).resolve().parent
 WARBAND = LIT.parent
 P10 = WARBAND / "server/towns"
 POC = WARBAND / "game/menu"
-PRIME = WARBAND / "launcher"
 from install_paths import workshop_dir  # noqa: E402
 
 WORKSHOP_TEX = workshop_dir() / "Textures"
@@ -30,6 +30,7 @@ OVERRIDE_NAMES = {
     "escape_menu.dds",
 }
 MARKER = ".boot_art_overlay"
+BAR_COLOUR = 0xFF264A80        # the loading bar's filling: dark blue; the game's own is 0xFFFF6541
 
 
 def _poc_on_path() -> None:
@@ -38,51 +39,36 @@ def _poc_on_path() -> None:
         sys.path.insert(0, root)
 
 
+def art_of(place: str) -> Path:
+    """Where the pictures of "map", "town" or "battle" are put."""
+    return BOOT_ART if place == "map" else BOOT_ART / place
+
+
 def bake_boot_art() -> Path:
-    """Build loadscreen + logo DDS under runtime/boot_art."""
+    """Build loadscreen + logo DDS under runtime/boot_art, another picture every time."""
     _poc_on_path()
-    from start_pause_poc import (
-        _cover_resize,
-        _esc_bg_sources,
-        build_boot_logo_dds,
-        write_dxt1_dds,
-        write_dxt1_transparent,
-    )
+    from start_pause_poc import MENU_PICTURE, PLACES, _cover_resize, build_boot_logo_dds, picture, picture_for, write_dxt1_dds
     from PIL import Image
 
-    BOOT_ART.mkdir(parents=True, exist_ok=True)
-    src = next((p for p in _esc_bg_sources() if p.is_file()), None)
-    if src is None:
-        raise FileNotFoundError("no launcher background art in launcher")
-    im = Image.open(src)
-    wide = _cover_resize(im, 2048, 1024)
-    write_dxt1_dds(BOOT_ART / "loadscreen.dds", wide)
-    for name in ("loadscreen2.dds", "load_screen_2.dds", "main_menu_nord.dds"):
-        shutil.copyfile(BOOT_ART / "loadscreen.dds", BOOT_ART / name)
-    # Engine ESC parchment texture (1024x512) — our launcher art, not Litdum tomb scene.
-    esc = _cover_resize(im, 1024, 512)
-    write_dxt1_dds(BOOT_ART / "escape_menu.dds", esc)
     logo = build_boot_logo_dds()
-    if logo is not None and logo.is_file():
-        shutil.copy2(logo, BOOT_ART / "warrider_logo.dds")
-    # Module list splash (main.bmp)
-    logo_png = PRIME / "launcher_logo.png"
-    bg = src
-    canvas = Image.new("RGB", (340, 275), (12, 10, 8))
-    base = _cover_resize(Image.open(bg), 340, 275).convert("RGB")
-    canvas.paste(base, (0, 0))
-    if logo_png.is_file():
-        mark = Image.open(logo_png).convert("RGBA")
-        bbox = mark.getbbox()
-        if bbox:
-            mark = mark.crop(bbox)
-        mw = 220
-        scale = mw / float(mark.width)
-        mh = max(1, int(round(mark.height * scale)))
-        mark = mark.resize((mw, mh), Image.Resampling.LANCZOS)
-        canvas.paste(mark, ((340 - mw) // 2, (275 - mh) // 2), mark)
-    canvas.save(BOOT_ART / "main.bmp", format="BMP")
-    print("boot art baked:", BOOT_ART, "from", src.name)
+    for place in PLACES:
+        art, src = art_of(place), picture_for(place)
+        if src is None:
+            raise FileNotFoundError("no pictures in launcher/pictures")
+        art.mkdir(parents=True, exist_ok=True)
+        # Not cut to 2:1: the game draws it over the whole screen, 16:9 again.
+        im = Image.open(src).convert("RGB")
+        write_dxt1_dds(art / "loadscreen.dds", im.resize((2048, 1024), Image.Resampling.LANCZOS))
+        for name in ("loadscreen2.dds", "load_screen_2.dds", "main_menu_nord.dds"):
+            shutil.copyfile(art / "loadscreen.dds", art / name)
+        # Engine ESC parchment texture (1024x512).
+        dark = picture(MENU_PICTURE)
+        menu = Image.open(dark if dark.is_file() else src).convert("RGB")
+        write_dxt1_dds(art / "escape_menu.dds", menu.resize((1024, 512), Image.Resampling.LANCZOS))
+        if logo is not None and logo.is_file():
+            shutil.copy2(logo, art / "warrider_logo.dds")
+        _cover_resize(im, 340, 275).convert("RGB").save(art / "main.bmp", format="BMP")     # module list splash
+        print("boot art baked:", place, "from", src.name)
     return BOOT_ART
 
 
@@ -128,17 +114,15 @@ def overlay_textures(mod: Path, art: Path) -> None:
             stray.unlink()
         except OSError:
             pass
-    if (not _is_junction(tex)) and tex.is_dir() and (tex / MARKER).is_file():
+    # A folder of its own: an overlay from an earlier start, or a real copy (client_a, client_b ...).
+    if (not _is_junction(tex)) and tex.is_dir():
         for name in OVERRIDE_NAMES:
-            src = art / name
-            if src.is_file():
-                shutil.copy2(src, tex / name)
+            if (art / name).is_file():
+                _replace_file(art / name, tex / name)
         print("Textures overlay refresh", mod.name)
         return
     if _is_junction(tex):
         _remove_junction(tex)
-    elif tex.exists():
-        raise RuntimeError("Textures exists but is not junction/overlay: %s" % tex)
     tex.mkdir(parents=True, exist_ok=True)
     linked = 0
     for src in workshop.iterdir():
@@ -185,38 +169,60 @@ def _replace_file(src: Path, dst: Path) -> None:
     shutil.copy2(src, dst)
 
 
-def install_battle_art_in_bundles() -> None:
-    """Bundle LitdumBattle folders are real copies: swap the art files in place."""
-    from install_paths import installed
+def game_modules() -> list:
+    """(module folder, place): each one a game reads its loading screen from. A
+    client that is a real copy has the same module twice, and the game reads
+    the one under server/."""
+    homes = ((LIT / "runtime", ("LitdumSrc", "LitdumSrcA"), "map"),
+             (WARBAND / "server/campaign" / "runtime", ("LitdumSrc", "LitdumSrcA"), "map"),
+             (LIT / "runtime", ("LitdumBattle",), "battle"),
+             (WARBAND / "server/battle" / "runtime", ("LitdumBattle",), "battle"),
+             (P10 / "runtime", ("LocationMP",), "town"))
+    found = {}
+    for runtime, names, place in homes:
+        for name in names:
+            mod = runtime / "Modules" / name
+            if (mod / "module.ini").is_file():
+                found.setdefault(os.path.normcase(os.path.realpath(mod)), (mod, place))      # linked: once
+            else:
+                print("skip missing", mod)
+    return list(found.values())
 
-    if installed():
-        return
-    jobs = []
-    for bundle in ("server", "client_a", "client_b"):
-        lit = WARBAND.parent / bundle / "game"
-        art = lit / "runtime" / "boot_art"
-        if not (art / "loadscreen.dds").is_file():
-            art = BOOT_ART
-        # Client bundles run the battle from a separate Phase8 copy (no junction).
-        for mod in (
-            lit / "runtime" / "Modules" / "LitdumBattle",
-            WARBAND.parent / bundle / "server/battle" / "runtime" / "Modules" / "LitdumBattle",
-        ):
-            if _is_junction(mod):
-                continue
-            jobs.append((bundle, mod, art))
-    for bundle, mod, art in jobs:
-        if not (mod / "module.ini").is_file():
-            print("skip missing", mod)
+
+def coloured_bar(data: bytes, colour: int = BAR_COLOUR) -> bytes:
+    """core_ui_meshes.brf with the loading bar's filling in this colour. Its
+    texture is grey: the colour is a number at each of the mesh's 4 corners."""
+    name = b"progressbar_handle"
+    at = data.index(struct.pack("<I", len(name)) + name) + 4 + len(name) + 4         # name, flags
+    at += 4 + struct.unpack_from("<I", data, at)[0]                                    # material
+    corners = struct.unpack_from("<I", data, at)[0]
+    at += 4 + 12 * corners + 4                                                         # positions, no bones
+    if corners != 4 or struct.unpack_from("<2I", data, at - 4) != (0, 0):
+        raise ValueError("progressbar_handle is not the mesh we know")
+    at += 4                                                                            # no frames
+    if struct.unpack_from("<I", data, at)[0] != 4:
+        raise ValueError("progressbar_handle is not the mesh we know")
+    places = [at + 4 + n * 28 + 4 for n in range(4)]                # a corner: position, colour, normal, uv
+    if len({data[p:p + 4] for p in places}) != 1:
+        raise ValueError("progressbar_handle has more than one colour")
+    out = bytearray(data)
+    for p in places:
+        struct.pack_into("<I", out, p, colour)
+    return bytes(out)
+
+
+def colour_loading_bar() -> None:
+    """In our own copies of CommonRes only, never in the game's."""
+    for path in (common / "core_ui_meshes.brf" for common in _own_common()):
+        if not path.is_file():
             continue
-        n = 0
-        for name in sorted(OVERRIDE_NAMES):
-            if (art / name).is_file() and (mod / "Textures").is_dir():
-                _replace_file(art / name, mod / "Textures" / name)
-                n += 1
-        if (art / "main.bmp").is_file():
-            _replace_file(art / "main.bmp", mod / "main.bmp")
-        print("battle art", bundle, mod.parent.parent.parent.name, "files=", n, "from", art.parent.parent.parent.name)
+        old = path.read_bytes()
+        new = coloured_bar(old)
+        if new != old:
+            fresh = path.with_suffix(".new")      # not written through: it may share the game's file
+            fresh.write_bytes(new)
+            os.replace(fresh, path)
+            print("loading bar coloured:", path)
 
 
 def install_main_bmp(mod: Path, art: Path) -> None:
@@ -303,32 +309,69 @@ def restore_escape_buttons(mod: Path) -> None:
     print("restored escape buttons", mod.name)
 
 
-def install_all() -> None:
+def _own_common() -> list:
+    """Our own copies of CommonRes; a link to the game's folder is left alone."""
+    found = []
+    for part in ("campaign", "battle", "towns"):
+        path = Path(os.path.realpath(WARBAND / "server" / part / "runtime" / "CommonRes"))
+        if path.is_dir() and path.parent.name == "runtime" and path not in found:
+            found.append(path)
+    return found
+
+
+def dress_escape_menu(mod: Path) -> None:
+    """Board, pictures and buttons of the Esc menu on the map (esc_menu.py)."""
+    import esc_menu
+
+    common = Path(os.path.realpath(mod.parent.parent / "CommonRes"))
+    if common not in _own_common():
+        return
+    try:
+        esc_menu.install(mod, common)
+    except OSError as exc:                      # another game has a file open: the next start does it
+        print("WARN Esc menu: %r" % exc)
+    esc_menu.set_variables(mod)
+
+
+def install_engine_texts(mod: Path) -> None:
+    """WSE2's words for its own screens ("STR NOT FOUND" in Options without them):
+    they come with the engine, but the game looks for them in the module."""
+    texts = mod / "languages"
+    if _is_junction(texts):                     # the Workshop's folder
+        return
+    for src in (WARBAND / "engine" / "wse2_dist" / "languages").glob("*/wse2.csv"):
+        dst = texts / src.parent.name / src.name
+        if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
+def dress_modules() -> Path:
+    """Everything that stays inside our own folders."""
     art = bake_boot_art()
-    mods = [
-        LIT / "runtime" / "Modules" / "LitdumSrc",
-        LIT / "runtime" / "Modules" / "LitdumSrcA",
-        # Battle client module: its Textures junction pointed at the Workshop
-        # Litdum art (foggy "DIPLOMACY & LITDUM" load screen in battles).
-        LIT / "runtime" / "Modules" / "LitdumBattle",
-        P10 / "runtime" / "Modules" / "LocationMP",
-    ]
-    for mod in mods:
-        if not (mod / "module.ini").is_file():
-            print("skip missing", mod)
-            continue
-        overlay_textures(mod, art)
-        install_main_bmp(mod, art)
-        if mod.name == "LitdumBattle":
-            continue
-        # Campaign + LocationMP: usable Return/Options/Quit on ESC.
-        restore_escape_buttons(mod)
+    for mod, place in game_modules():
+        overlay_textures(mod, art_of(place))
+        install_main_bmp(mod, art_of(place))
+        install_engine_texts(mod)
+        if place != "battle":
+            # Campaign + LocationMP: usable Return/Options/Quit on ESC.
+            restore_escape_buttons(mod)
+        if place == "map":
+            dress_escape_menu(mod)
+    try:
+        colour_loading_bar()
+    except (OSError, ValueError) as exc:        # another game has it open: the next start does it
+        print("WARN loading bar: %r" % exc)
+    return art
+
+
+def install_all() -> None:
+    art = dress_modules()
     # Session-wide early boot splash (Warband / Phase7 shared Textures).
     _poc_on_path()
     from start_pause_poc import apply_shared_boot_art
 
     apply_shared_boot_art(art / "loadscreen.dds")
-    install_battle_art_in_bundles()
 
 
 if __name__ == "__main__":

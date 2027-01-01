@@ -85,7 +85,7 @@ def prepare_runtime():
         sys.stderr.write("Missing Workshop Litdum: %s\n" % WORKSHOP)
         return 1
     if not (MS / "module_scripts.py").is_file():
-        sys.stderr.write("Decompile first: py -3 decompile_litdum.py\n")
+        sys.stderr.write("The module source is missing. First: py -3 tools/setup_dev.py\n")
         return 1
     OUT.mkdir(parents=True, exist_ok=True)
     for name in COPY_FILES:

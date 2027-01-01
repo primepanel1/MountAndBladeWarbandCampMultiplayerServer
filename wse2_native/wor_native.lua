@@ -411,6 +411,64 @@ end
 -- cagrimizi tetiklerse LuaJIT "bad callback" ile cokuyor; game.* cagrilari
 -- ekran degistirip kancalarimizi tetikleyebildigi icin hedefli kapatma
 -- yetmiyor.  Yorumlayici yeterince hizli (canli olculdu).
+-- ============ Options the server decides ============
+-- The Options screen is the engine's own code. What belongs to a game of one
+-- (damage, AI, battle size, campaign AI), the cheats and the Edit Mode are
+-- left out: a jump goes over the code that makes a row or a tab, and over the
+-- code that reads that row every frame. Both ends of every jump are checked
+-- first; with another build of the game nothing is changed.
+--   { from, its bytes, to, its bytes }
+M.OPTION_CUTS = {
+  { 0x465487, "f30f10878c000000", 0x466be2, "f30f10878c000000" },  -- Battle: make damage ... battle size
+  { 0x469312, "8b8f4c0100006800", 0x4696ee, "8b8f840100006800" },  -- Battle: read them
+  { 0x52cd40, "8d4424306a138d4c", 0x52cdf0, "8d8424b00000006a" },  -- the Campaign tab
+  { 0x52d158, "8d4424706a148d4c", 0x52d215, "8b5d08ff77048b03" },  -- the Edit Mode tab
+  { 0x52ef08, "0f8498000000", 0x52efa6, "8b4e108b01ff90dc" }  ,  -- the difficulty in percent
+}
+
+-- { address, type, value }: the same for everybody.
+M.OPTION_VALUES = {
+  { 0xa555f5, "uint8_t*", 0 },   -- cheats: off
+  { 0xa5562c, "uint8_t*", 0 },   -- Edit Mode: off
+  { 0xa4adbc, "float*", 1.0 },   -- damage to the player: normal
+  { 0xa4adb8, "float*", 1.0 },   -- damage to friends: normal
+  { 0xa4adc4, "int32_t*", 0 },   -- combat AI: good
+  { 0xa4ad30, "int32_t*", 2 },   -- combat speed: normal
+  { 0xa4aef8, "float*", 1.0 },   -- battle size: the largest
+  { 0xa4af14, "int32_t*", 2 },   -- campaign AI: what the world has always run with
+}
+
+local function bytes_at(va, n)
+  local p, have = M.ptr(va), {}
+  for i = 0, n - 1 do have[#have + 1] = string.format("%02x", p[i]) end
+  return table.concat(have)
+end
+
+function M.cut_options()
+  for _, c in ipairs(M.OPTION_CUTS) do
+    for i = 1, 3, 2 do
+      local have = bytes_at(c[i], #c[i + 1] / 2)
+      if have ~= c[i + 1] then
+        return nil, string.format("options: 0x%x is %s, not %s", c[i], have, c[i + 1])
+      end
+    end
+  end
+  for _, c in ipairs(M.OPTION_CUTS) do
+    write_code(M.ptr(c[1]), jmp_bytes(M.addr(c[1]), M.addr(c[3])), 5)
+  end
+  M.options_cut = true
+  return true
+end
+
+-- Called every frame, so neither the settings file nor the console counts.
+function M.hold_options()
+  if M.options_cut then
+    for _, v in ipairs(M.OPTION_VALUES) do
+      M.ptr(v[1], v[2])[0] = v[3]
+    end
+  end
+end
+
 local function nojit(f) if jit and jit.off then jit.off(f, true) end return f end
 M.nojit = nojit
 if jit and jit.off then jit.off() end

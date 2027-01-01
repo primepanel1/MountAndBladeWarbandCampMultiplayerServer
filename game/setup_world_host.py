@@ -116,6 +116,14 @@ def main() -> int:
             return 1
     rt.mkdir(parents=True, exist_ok=True)
 
+    # 0. its window shows the same pictures and bar as the players' games
+    try:
+        from install_boot_art import dress_modules
+
+        dress_modules()
+    except Exception as exc:  # noqa: BLE001
+        log("WARN loading pictures: %r" % exc)
+
     # 1. root files
     n = 0
     for f in SRC_RT.iterdir():

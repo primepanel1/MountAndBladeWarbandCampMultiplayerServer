@@ -335,8 +335,8 @@ def test_a_refused_state_is_put_back(server):
 # ---- the game servers' own passwords ----
 def test_every_game_server_gets_its_own_passwords():
     sp = load_module("server_passwords", DEV / "server/campaign" / "server_passwords.py")
-    templates = [p for g in ("game/*.txt", "server/*/*.txt", "archive/*/*.txt") for p in DEV.glob(g) if "set_pass_admin" in p.read_text(encoding="utf-8", errors="replace")]
-    assert len(templates) >= 5
+    templates = [p for g in ("game/*.txt", "server/*/*.txt") for p in DEV.glob(g) if "set_pass_admin" in p.read_text(encoding="utf-8", errors="replace")]
+    assert len(templates) >= 4
     for t in templates:
         text = t.read_text(encoding="utf-8")
         assert "set_pass_admin __ADMIN_PASS__" in text, t

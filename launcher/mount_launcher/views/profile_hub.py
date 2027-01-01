@@ -134,18 +134,6 @@ class ProfileHubView(QWidget):
         self.btn_battle.clicked.connect(launcher._launch_warband)
         fb.addWidget(self.btn_battle, 0)
 
-        self.btn_phase5 = GhostLinkButton("A5+B5", parent=self.footer_bar)
-        self.btn_phase5.setFixedWidth(64)
-        self.btn_phase5.setFixedHeight(28)
-        self.btn_phase5.clicked.connect(launcher._launch_phase5_dual)
-        fb.addWidget(self.btn_phase5, 0)
-
-        self.btn_phase7 = GhostLinkButton("A7+B7", parent=self.footer_bar)
-        self.btn_phase7.setFixedWidth(64)
-        self.btn_phase7.setFixedHeight(28)
-        self.btn_phase7.clicked.connect(launcher._launch_phase7_dual)
-        fb.addWidget(self.btn_phase7, 0)
-
         self.btn_hub_settings = GhostLinkButton("Ayarlar", parent=self.footer_bar)
         self.btn_hub_settings.setFixedWidth(76)
         self.btn_hub_settings.setFixedHeight(28)

@@ -1,5 +1,5 @@
 diff --git a/module_game_menus.py b/module_game_menus.py
-index c585106..d0f4c55 100644
+index c585106..6fa98a4 100644
 --- a/module_game_menus.py
 +++ b/module_game_menus.py
 @@ -5,13 +5,18 @@
@@ -59,35 +59,134 @@ index c585106..d0f4c55 100644
      [
        ("town_1",
        [
-@@ -2349,12 +2364,12 @@ game_menus = [
-       ("dplmc_nobility_relations",
-       [
-         (str_store_string, s26, "@preferences"),
--        (str_store_string, s27, "@{!}Diplomacy 4.litdum {s26}"),
-+        (str_store_string, s27, "@{!}War of Realms {s26}"),
-       ],
-       "{!}{s27}.",
-       [
-         (str_store_string, s26, "@preferences"),
--        (str_store_string, s27, "@{!}Diplomacy 4.litdum {s26}"),
-+        (str_store_string, s27, "@{!}War of Realms {s26}"),
-         (start_presentation, "prsnt_litdum_preferences"),
-       ]
-       ),
-@@ -2449,6 +2464,41 @@ game_menus = [
+@@ -148,64 +163,6 @@ game_menus = [
        ]
        ),
  
+-      ("tutorial_cheat",
+-      [
+-        (eq, 1, 0),
+-      ],
+-      "CHEAT!",
+-      [
+-        (change_screen_return),
+-        (assign, "$cheat_mode", 1),
+-        (set_show_messages, 0),
+-        (add_xp_to_troop, 15000, "trp_player"),
+-        (troop_raise_skill, "trp_player", skl_leadership, 7),
+-        (troop_raise_skill, "trp_player", skl_prisoner_management, 5),
+-        (troop_raise_skill, "trp_player", skl_inventory_management, 10),
+-        (party_add_members, "p_main_party", "trp_swadian_knight", 10),
+-        (party_add_members, "p_main_party", "trp_vaegir_knight", 10),
+-        (party_add_members, "p_main_party", "trp_vaegir_archer", 10),
+-        (party_add_members, "p_main_party", "trp_swadian_sharpshooter", 10),
+-        (troop_add_item, "trp_player", "itm_padded_armor", imod_plain),
+-        (troop_add_item, "trp_player", "itm_full_helm", imod_plain),
+-        (troop_add_item, "trp_player", "itm_hafted_blade_a", imod_plain),
+-        (troop_add_item, "trp_player", "itm_morningstar", imod_plain),
+-        (troop_add_item, "trp_player", "itm_tutorial_spear", imod_plain),
+-        (troop_add_item, "trp_player", "itm_tutorial_staff", imod_plain),
+-        (troop_add_item, "trp_player", "itm_tutorial_staff_no_attack", imod_plain),
+-        (troop_add_item, "trp_player", "itm_arena_lance", imod_plain),
+-        (troop_add_item, "trp_player", "itm_practice_staff", imod_plain),
+-        (troop_add_item, "trp_player", "itm_practice_lance", imod_plain),
+-        (troop_add_item, "trp_player", "itm_practice_javelin", imod_plain),
+-        (troop_add_item, "trp_player", "itm_scythe", imod_plain),
+-        (troop_add_item, "trp_player", "itm_pitch_fork", imod_plain),
+-        (troop_add_item, "trp_player", "itm_military_fork", imod_plain),
+-        (troop_add_item, "trp_player", "itm_battle_fork", imod_plain),
+-        (troop_add_item, "trp_player", "itm_boar_spear", imod_plain),
+-        (troop_add_item, "trp_player", "itm_glaive", imod_plain),
+-        (troop_add_item, "trp_player", "itm_staff", imod_plain),
+-        (troop_add_item, "trp_player", "itm_quarter_staff", imod_plain),
+-        (troop_add_item, "trp_player", "itm_iron_staff", imod_plain),
+-        (troop_add_item, "trp_player", "itm_shortened_spear", imod_plain),
+-        (troop_add_item, "trp_player", "itm_spear", imod_plain),
+-        (troop_add_item, "trp_player", "itm_war_spear", imod_plain),
+-        (troop_add_item, "trp_player", "itm_military_scythe", imod_plain),
+-        (troop_add_item, "trp_player", "itm_light_lance", imod_plain),
+-        (troop_add_item, "trp_player", "itm_lance", imod_plain),
+-        (troop_add_item, "trp_player", "itm_heavy_lance", imod_plain),
+-        (troop_add_item, "trp_player", "itm_pike", imod_plain),
+-        (troop_add_item, "trp_player", "itm_ashwood_pike", imod_plain),
+-        (troop_add_item, "trp_player", "itm_awlpike", imod_plain),
+-        (troop_add_item, "trp_player", "itm_throwing_spears", imod_plain),
+-        (troop_add_item, "trp_player", "itm_javelin", imod_plain),
+-        (troop_add_item, "trp_player", "itm_jarid", imod_plain),
+-        (set_show_messages, 1),
+-        (try_for_range, ":var0", "scn_town_1_center", "scn_castle_1_exterior"),
+-          (scene_set_slot, ":var0", 0, 1),
+-        (end_try),
+-        (call_script, "script_get_player_party_morale_values"),
+-        (party_set_morale, "p_main_party", reg0),
+-      ]
+-      ),
+     ],
+   ),
+ 
+@@ -2323,39 +2280,12 @@ game_menus = [
+       (end_try),
+     ],
+     [
+-      ("camp_action_1",
+-      [
+-        (eq, "$cheat_mode", 1),
+-      ],
+-      "Cheat:_Walk_around.",
+-      [
+-        (party_get_current_terrain, ":var0", "p_main_party"),
+-        (try_begin),
+-          (this_or_next|eq, ":var0", 8),
+-          (eq, ":var0", 0),
+-          (party_get_slot, ":var1", "p_main_party", 454),
+-          (gt, ":var1", 0),
+-          (party_slot_eq, ":var1", 451, 200),
+-          (set_jump_mission, "mt_camp_on_water"),
+-          (jump_to_scene, "scn_sea_7"),
+-        (else_try),
+-          (set_jump_mission, "mt_ai_training"),
+-          (call_script, "script_setup_random_scene"),
+-        (end_try),
+-        (change_screen_mission),
+-      ]
+-      ),
+-
+-      ("dplmc_nobility_relations",
+-      [
+-        (str_store_string, s26, "@preferences"),
+-        (str_store_string, s27, "@{!}Diplomacy 4.litdum {s26}"),
+-      ],
+-      "{!}{s27}.",
++      ("camp_control_settings", # the preferences screen is gone: the server decides those
++      [],
++      "Control_settings.",
+       [
+-        (str_store_string, s26, "@preferences"),
+-        (str_store_string, s27, "@{!}Diplomacy 4.litdum {s26}"),
+-        (start_presentation, "prsnt_litdum_preferences"),
++        (assign, "$g_presentation_next_presentation", 0),
++        (start_presentation, "prsnt_pbod_redefine_keys"),
+       ]
+       ),
+ 
+@@ -2439,13 +2369,28 @@ game_menus = [
+       ]
+       ),
+ 
+-      ("camp_cheat",
 +      ("camp_attack_player",
-+      [
+       [
+-        (ge, "$cheat_mode", 1),
 +        (gt, "$g_rp_other_party", 0),
 +        (party_is_active, "$g_rp_other_party"),
 +        (store_distance_to_party_from_party, ":rp_atk_d", "p_main_party", "$g_rp_other_party"),
 +        (lt, ":rp_atk_d", 8),
 +        (neg|party_slot_eq, "$g_rp_other_party", 1012, 3), # slot_party_rp_ally: an ally
-+      ],
+       ],
+-      "CHEAT_MENU!",
 +      "Attack Player",
-+      [
+       [
+-        (jump_to_menu, "mnu_camp_cheat"),
 +        (assign, "$g_rp_duel_action", 1),
 +        (assign, "$g_rp_need_duel_upload", 1),
 +        (assign, "$g_rp_fight_ui", 0),
@@ -100,23 +199,52 @@ index c585106..d0f4c55 100644
 +        (display_log_message, "str_rp_log_fight_sent", 0xFF66FFCC),
 +        # Stay on map so both clients keep polling (wait menu freezes triggers).
 +        (change_screen_return),
-+      ]
-+      ),
-+
-+      ("camp_remote_player",
-+      [
-+        (eq, rp_enabled, 1),
-+      ],
-+      "Remote Player (prototype)...",
-+      [
-+        (jump_to_menu, "mnu_remote_player_debug"),
-+      ]
-+      ),
-+
-       ("resume_travelling",
+       ]
+       ),
+ 
+@@ -2586,41 +2531,6 @@ game_menus = [
+       ]
+       ),
+ 
+-      ("cheat_faction_orders_set_all",
+-      [
+-        (ge, "$cheat_mode", 1),
+-      ],
+-      "Cheat:_Set_Debug_messages_to_All.",
+-      [
+-        (assign, "$cheat_mode", 1),
+-        (jump_to_menu, "mnu_camp_cheat"),
+-      ]
+-      ),
+-
+-      ("cheat_faction_orders_set_icon",
+-      [
+-        (ge, "$cheat_mode", 1),
+-        (neq, "$cheat_mode", 3),
+-      ],
+-      "Cheat:_Set_Debug_messages_to_Econ_Only.",
+-      [
+-        (assign, "$cheat_mode", 3),
+-        (jump_to_menu, "mnu_camp_cheat"),
+-      ]
+-      ),
+-
+-      ("cheat_faction_orders_set_debug",
+-      [
+-        (ge, "$cheat_mode", 1),
+-        (neq, "$cheat_mode", 4),
+-      ],
+-      "Cheat:_Set_Debug_messages_to_Political_Only.",
+-      [
+-        (assign, "$cheat_mode", 4),
+-        (jump_to_menu, "mnu_camp_cheat"),
+-      ]
+-      ),
+-
+       ("back_to_camp_menu",
        [],
-       "Resume_travelling.",
-@@ -6244,71 +6294,51 @@ game_menus = [
+       "Back_to_camp_menu.",
+@@ -6244,71 +6154,51 @@ game_menus = [
      ],
    ),
  
@@ -207,7 +335,7 @@ index c585106..d0f4c55 100644
      ],
    ),
  
-@@ -11306,8 +11336,8 @@ game_menus = [
+@@ -11306,8 +11196,8 @@ game_menus = [
        (end_try),
        (try_begin),
          (party_slot_ge, "$current_town", 156, 1),
@@ -217,7 +345,7 @@ index c585106..d0f4c55 100644
          (str_store_string, s13, "@{s13} A tournament will be held here soon."),
        (end_try),
        (assign, "$castle_undefended", 0),
-@@ -11393,6 +11423,7 @@ game_menus = [
+@@ -11393,6 +11283,7 @@ game_menus = [
          (party_slot_eq, "$current_town", 449, 0),
          (neg|is_currently_night),
          (party_slot_ge, "$current_town", 156, 1),
@@ -225,7 +353,7 @@ index c585106..d0f4c55 100644
        ],
        "Join_the_tournament.",
        [
-@@ -13126,7 +13157,9 @@ game_menus = [
+@@ -13126,7 +13017,9 @@ game_menus = [
      "{s1}You are at tier {reg0} of the tournament, with {reg1} participants remaining. In the next round, there will be {reg2} teams with {reg3} {reg4?fighters:fighter} each.",
      "none",
      [
@@ -236,7 +364,7 @@ index c585106..d0f4c55 100644
        (call_script, "script_sort_tournament_participant_troops"),
        (call_script, "script_get_num_tournament_participants"),
        (assign, ":var0", reg0),
-@@ -15047,6 +15080,14 @@ game_menus = [
+@@ -15047,6 +14940,14 @@ game_menus = [
        ]
        ),
  
@@ -251,7 +379,7 @@ index c585106..d0f4c55 100644
        ("go_to_track",
        [
          (eq, "$cheat_mode", 1),
-@@ -21122,7 +21163,8 @@ game_menus = [
+@@ -21122,7 +21023,8 @@ game_menus = [
          (neg|troop_slot_eq, "trp_arena_training_fighter_4", 495, 1),
          (troop_set_slot, "trp_arena_training_fighter_4", 495, 1),
        (end_try),
@@ -261,7 +389,7 @@ index c585106..d0f4c55 100644
        (troop_set_slot, "trp_arena_training_fighter_4", 5, 0),
        (try_begin),
          (ge, "$g_tournament_cur_tier", 6),
-@@ -21631,4 +21673,9 @@ game_menus = [
+@@ -21631,4 +21533,9 @@ game_menus = [
      ],
    ),
  

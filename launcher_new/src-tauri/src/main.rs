@@ -76,8 +76,21 @@ fn start_helper(app: &AppHandle) -> Option<()> {
         *helper.pipe.lock().unwrap() = None;
         helper.waiting.lock().unwrap().clear();
         helper.playing.store(false, Ordering::SeqCst);
+        hide(&app, false);
     });
     Some(())
+}
+
+/// Out of the way while the player is on the map, back when the game is over.
+fn hide(app: &AppHandle, away: bool) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    if away {
+        let _ = w.hide();
+    } else if !w.is_visible().unwrap_or(false) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
 }
 
 fn hear(app: &AppHandle, message: Value) {
@@ -89,7 +102,11 @@ fn hear(app: &AppHandle, message: Value) {
         return;
     }
     match message["event"].as_str() {
-        Some("playing") => helper.playing.store(message["on"] == true, Ordering::SeqCst),
+        Some("playing") => {
+            let on = message["on"] == true;
+            helper.playing.store(on, Ordering::SeqCst);
+            hide(app, on);
+        }
         Some("twice") => helper.twice.store(true, Ordering::SeqCst),
         Some("over") => {
             if let Some(w) = app.get_webview_window("main") {
@@ -149,10 +166,23 @@ extern "system" {
 /// For when there is no window to say it in.
 fn no_window(why: &tauri::Error) {
     let text = format!(
-        "Launcher penceresi açılamadı. Windows'ta \"Microsoft Edge WebView2\" kurulu olmalı.\n\n{why}"
+        "Launcher penceresi açılamadı. Windows'ta \"Microsoft Edge WebView2\" kurulu olmalı.\n\n\
+         The launcher's window could not be opened. \"Microsoft Edge WebView2\" has to be installed.\n\n{why}"
     );
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     unsafe { MessageBoxW(0, wide(&text).as_ptr(), wide("War Of Realms").as_ptr(), 0x10) };
+}
+
+/// On a small screen (or one with everything enlarged) the same window, smaller.
+fn fit(w: &WebviewWindow, width: f64, height: f64) {
+    let Ok(Some(screen)) = w.current_monitor() else { return };
+    let size = screen.size().to_logical::<f64>(screen.scale_factor());
+    let part = (size.width / width).min((size.height - 48.0) / height);       // 48: the taskbar
+    if part < 1.0 {
+        let _ = w.set_size(tauri::LogicalSize::new(width * part, height * part));
+        let _ = w.set_zoom(part);
+        let _ = w.center();
+    }
 }
 
 fn main() {
@@ -163,9 +193,13 @@ fn main() {
             // The helper first: the page's first question must find it.
             start_helper(app.handle());
             let window = &app.config().app.windows[0];
-            if let Err(e) = tauri::WebviewWindowBuilder::from_config(app.handle(), window).and_then(|w| w.build()) {
-                no_window(&e);
-                std::process::exit(1);       // an error returned from here would only be a silent crash
+            let built = tauri::WebviewWindowBuilder::from_config(app.handle(), window).and_then(|w| w.build());
+            match built {
+                Ok(w) => fit(&w, window.width, window.height),
+                Err(e) => {
+                    no_window(&e);
+                    std::process::exit(1);       // an error returned from here would only be a silent crash
+                }
             }
             Ok(())
         })

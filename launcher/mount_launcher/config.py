@@ -33,7 +33,7 @@ MUSIC_FILE = "hall.mp3"
 LOGO_FILE = "Mount_&_Blade_Warband_logo.png"
 APP_ICON_FILE = "launcher_logo.png"
 APP_TITLE = "Mount And Blade : War Of Realms"
-DEFAULT_BACKGROUNDS = ["bacground-1.jpeg", "bacground-2.jpeg", "bacground-3.jpeg"]
+DEFAULT_BACKGROUNDS = ["pictures/wallpaper_sade_tabla.jpg", "pictures/kale.jpg", "pictures/sehir.jpg"]
 
 
 def find_logo_path() -> Path | None:
@@ -51,12 +51,7 @@ def find_logo_path() -> Path | None:
 
 
 def discover_backgrounds() -> list[str]:
-    found = sorted(
-        {p.name for p in BASE_DIR.glob("bacground-*.jpeg")}
-        | {p.name for p in BASE_DIR.glob("bacground-*.jpg")}
-        | {p.name for p in BASE_DIR.glob("background-*.jpeg")}
-        | {p.name for p in BASE_DIR.glob("background-*.jpg")}
-    )
+    found = sorted("pictures/" + p.name for p in (BASE_DIR / "pictures").glob("*.jpg"))
     return found if found else list(DEFAULT_BACKGROUNDS)
 
 
@@ -85,7 +80,7 @@ def load_config() -> dict:
         "save_module": DEFAULT_WARBAND_MOD,
         "save_slot": "sg00",
         "use_wse": False,
-        "last_background": "bacground-3.jpeg",
+        "last_background": DEFAULT_BACKGROUNDS[0],
         "music_enabled": True,
         "music_volume": 38,
         "game_language": "en",

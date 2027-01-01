@@ -29,6 +29,7 @@ FILES = (
     (LIT + "/start_battle_bridge.py", LIT + "/start_battle_bridge.py"),
     (LIT + "/start_net_link.py", LIT + "/start_net_link.py"),
     (LIT + "/server_access.py", LIT + "/server_access.py"),
+    (LIT + "/player_sheet.py", LIT + "/player_sheet.py"),
     (LIT + "/login_dialog.py", LIT + "/login_dialog.py"),
     (LIT + "/launcher_server.py", LIT + "/launcher_server.py"),
     (LIT + "/start_location_bridge.py", LIT + "/start_location_bridge.py"),
@@ -52,13 +53,13 @@ FILES = (
     ("server/campaign/server_passwords.py", "server/campaign/server_passwords.py"),
     ("server/campaign/external_controller/wor_tls.py", "server/campaign/external_controller/wor_tls.py"),
     ("server/campaign/external_controller/wor_version.py", "server/campaign/external_controller/wor_version.py"),
-    *((LIT + "/" + n, LIT + "/" + n) for n in ("install_paths.py", "wor_embed.py", "install_boot_art.py",
+    *((LIT + "/" + n, LIT + "/" + n) for n in ("install_paths.py", "wor_embed.py", "install_boot_art.py", "esc_menu.py", "menu/esc_panel.png",
                                                "setup_litdum_battle.py", "start_litdum.py")),
     *(("server/towns/" + n,) * 2 for n in ("setup_location_mp.py", "setup_location_camp.py")),
     ("server/campaign/external_controller/pg_server.py", "server/campaign/external_controller/pg_server.py"),
     ("server/campaign/external_controller/store.py", "server/campaign/external_controller/store.py"),
     ("server/campaign/external_controller/audit.py", "server/campaign/external_controller/audit.py"),
-    *(("server/campaign/external_controller/" + n,) * 2 for n in ("trade.py", "social.py", "towns.py", "siege.py", "kingdom.py", "arena.py", "reach.py")),
+    *(("server/campaign/external_controller/" + n,) * 2 for n in ("realm.py", "trade.py", "social.py", "towns.py", "siege.py", "kingdom.py", "arena.py", "reach.py")),
     ("server/campaign/external_controller/accounts.py", "server/campaign/external_controller/accounts.py"),
     (LIT + "/start_battle_stack_sync.py", LIT + "/start_battle_stack_sync.py"),
     (LIT + "/join_battle.py", LIT + "/join_battle.py"),
@@ -103,7 +104,8 @@ MODULE_HOMES = (LIT + "/runtime/Modules", "server/campaign/runtime/Modules")
 # the stock DLL. The stock DLL is kept once as lua51.dll.wse2_orig.
 NATIVE_DLL = "wse2_native/out/lua51.dll"
 NATIVE_RUNTIMES = ("server/campaign/runtime",  # campaign
-                   "server/battle/runtime")  # battle client
+                   "server/battle/runtime",  # battle client
+                   "server/towns/runtime")  # towns
 NATIVE_LUA = "wse2_native/wor_native.lua"
 
 
@@ -127,7 +129,7 @@ OWN = {"game/menu/character.json"}
 
 def sources() -> list:
     """Every source file of the game, the servers and the launcher."""
-    names = subprocess.run(["git", "ls-files", "-z", "game", "server", "launcher", "archive"], cwd=DEV,
+    names = subprocess.run(["git", "ls-files", "-z", "game", "server", "launcher"], cwd=DEV,
                            capture_output=True, check=True).stdout.decode("utf-8").split("\0")
     return [n for n in names if n and n not in OWN]
 
@@ -157,6 +159,11 @@ def main() -> int:
         for name in tracked:
             if (broot / name).is_file():
                 total += copy(DEV / name, broot / name, dry)
+        if bundle in CLIENTS:
+            if not dry:
+                (broot / "launcher" / "pictures").mkdir(parents=True, exist_ok=True)
+            for pic in (DEV / "launcher" / "pictures").glob("*.jpg"):
+                total += copy(pic, broot / "launcher" / "pictures" / pic.name, dry)
         for entry in (DEV / "bundle_entry" / bundle.split("_")[0]).glob("*.*"):
             total += copy(entry, broot / entry.name, dry)
         for src_py in (DEV / LIT / "litdum_src").glob("module_*.py"):
@@ -213,8 +220,8 @@ def main() -> int:
                 if not keep.is_file() and not dry:
                     shutil.copy2(str(dll), str(keep))
                 total += copy(DEV / NATIVE_DLL, dll, dry)
-            for mod in UI_MODULES:
-                for home in sorted(set(UI_MODULE_HOMES)):
+            for mod in (*UI_MODULES, "LocationMP"):
+                for home in (*sorted(set(UI_MODULE_HOMES)), "server/towns/runtime/Modules"):
                     lua_dir = broot / home / mod / "lua"
                     if lua_dir.is_dir():
                         total += copy(DEV / NATIVE_LUA, lua_dir / "wor_native.lua", dry)

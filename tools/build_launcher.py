@@ -3,6 +3,7 @@
 
 Needs Rust (https://rustup.rs) and the Visual Studio C++ Build Tools. It goes
 into the setup file; `wor.py deploy` also copies it to the client folders.
+--pictures only puts the pictures next to the page, to look at it in a browser.
 """
 from __future__ import annotations
 
@@ -22,7 +23,21 @@ sys.path.insert(0, str(DEV / "server/campaign" / "external_controller"))
 from wor_version import VERSION  # noqa: E402
 
 
+def pictures() -> None:
+    """The window shows the same pictures as the game's loading screens: one set
+    in the repository, a copy next to the page."""
+    target = CRATE.parent / "ui" / "img"
+    target.mkdir(exist_ok=True)
+    wanted = {p.name: p for p in (DEV / "launcher" / "pictures").glob("*.jpg")}
+    for old in target.iterdir():
+        if old.name not in wanted:
+            old.unlink()
+    for name, src in wanted.items():
+        shutil.copy2(src, target / name)
+
+
 def build() -> Path:
+    pictures()
     cargo = shutil.which("cargo") or shutil.which("cargo", path=str(Path.home() / ".cargo" / "bin"))
     if not cargo:
         sys.exit("Rust is not installed (https://rustup.rs): the launcher cannot be built")
@@ -51,4 +66,4 @@ def copy_to(client: Path) -> list:
 
 
 if __name__ == "__main__":
-    print(build())
+    print(pictures() or "pictures copied" if "--pictures" in sys.argv else build())

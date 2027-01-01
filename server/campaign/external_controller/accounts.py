@@ -11,6 +11,13 @@
     accounts.bat remove NAME             delete the account; the character stays
     accounts.bat audit                   what the server refused or found odd
 
+Several servers, one account (realm.py). One of them is the main server: players
+log in there and pick a server from its list.
+    accounts.bat card                    on a server that joins: its card, a secret
+    accounts.bat add-server CARD ADDRESS NAME
+                                         on the main server: put it on the list
+    accounts.bat servers                 the list; remove-server ADDRESS
+
 Works while the server runs; a kick or ban takes about two seconds.
 """
 from __future__ import annotations
@@ -25,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import realm  # noqa: E402
 import wor_tls  # noqa: E402
 from protocol import PLAYER_SLOTS, letter  # noqa: E402
 from pg_server import DatabaseError  # noqa: E402
@@ -41,7 +49,7 @@ def when(t) -> str:
 def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
     if command == "list":
         rows = ["character %s  %-24s last login %s%s" % (
-            letter(a["slot"]).upper(), a["name"], when(a["last_login"]),
+            letter(a["slot"]).upper() if a["slot"] is not None else "-", a["name"], when(a["last_login"]),
             "  BANNED: %s" % (a["banned"] or "-") if a["banned"] is not None else "") for a in db.accounts()]
         return "\n".join(rows + ["%d unused invite code(s)" % db.open_invites()])
     if command == "invite":
@@ -50,6 +58,19 @@ def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
     if command == "code":
         wor_tls.ensure_certificate(SECRETS_DIR)
         return wor_tls.server_code(wor_tls.certificate_fingerprint(SECRETS_DIR))
+    if command == "card":
+        wor_tls.ensure_certificate(SECRETS_DIR)
+        return realm.Realm(SECRETS_DIR).card(wor_tls.certificate_fingerprint(SECRETS_DIR))
+    if command in ("servers", "add-server", "remove-server"):
+        servers = realm.Realm(SECRETS_DIR)
+        if command == "add-server":
+            try:
+                servers.add(name, *(reason.split(" ", 1) + [""])[:2])
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from None
+        elif command == "remove-server" and not servers.remove(name):
+            raise SystemExit("no server at %r" % name)
+        return "\n".join("%-28s %s" % (s["address"] or "(this one)", s["name"]) for s in servers.listed())
     if command == "backup":
         file = Path(name) if name else BACKUPS / time.strftime("wor-%Y%m%d-%H%M%S.dump")
         db.backup(file.resolve())
@@ -82,7 +103,7 @@ def run(db: Store, command: str, name: str = "", reason: str = "") -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("list", "invite", "code", "kick", "ban", "unban", "password", "remove", "audit",
-                                        "backup", "restore"))
+                                        "backup", "restore", "card", "servers", "add-server", "remove-server"))
     ap.add_argument("name", nargs="?", default="")
     ap.add_argument("reason", nargs="*")
     args = ap.parse_args()

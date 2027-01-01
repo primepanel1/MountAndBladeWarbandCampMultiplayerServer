@@ -69,6 +69,7 @@ def old_database(path, db):
         old.executescript(OLD_SCHEMA)
         for table, rows in db.rows().items():
             for row in rows:
+                row.pop("member", None)         # newer than that
                 old.execute("INSERT INTO %s VALUES(%s)" % (table, ",".join("?" * len(row))), list(row.values()))
     old.close()
 

@@ -82,13 +82,14 @@ def own_languages(modules: Path, workshop: Path) -> None:
 
 def native_layer(setup) -> None:
     """The player's games run with our build of LuaJIT and its hooks."""
-    for runtime in (setup.P7 / "runtime", setup.P8 / "runtime"):
+    towns = ROOT / "server" / "towns" / "runtime"
+    for runtime in (setup.P7 / "runtime", setup.P8 / "runtime", towns):
         dll = runtime / "lua51.dll"
         if not dll.with_name("lua51.dll.wse2_orig").is_file():
             shutil.copy2(dll, dll.with_name("lua51.dll.wse2_orig"))
         shutil.copy2(ROOT / "wse2_native" / "out" / "lua51.dll", dll)
-    for mod in ("LitdumSrcA", "LitdumBattle"):
-        lua = LIT / "runtime" / "Modules" / mod / "lua"
+    for home, mod in ((LIT / "runtime", "LitdumSrcA"), (LIT / "runtime", "LitdumBattle"), (towns, "LocationMP")):
+        lua = home / "Modules" / mod / "lua"
         lua.mkdir(exist_ok=True)
         shutil.copy2(ROOT / "wse2_native" / "wor_native.lua", lua)
 

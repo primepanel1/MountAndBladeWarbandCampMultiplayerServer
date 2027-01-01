@@ -1,8 +1,8 @@
 diff --git a/module_simple_triggers.py b/module_simple_triggers.py
-index 43caf42..33cec55 100644
+index 43caf42..a73a2ae 100644
 --- a/module_simple_triggers.py
 +++ b/module_simple_triggers.py
-@@ -14,6 +14,14 @@ from header_troops import *
+@@ -14,6 +14,13 @@ from header_troops import *
  from header_music import *
  
  from module_constants import *
@@ -11,13 +11,12 @@ index 43caf42..33cec55 100644
 +from module_litdum_map_rules import (
 +    litdum_always_day_simple_triggers,
 +    litdum_pending_place_simple_triggers,
-+    litdum_map_coords_simple_triggers,
 +    litdum_speed_calibrate_simple_triggers,
 +)
  
  ####################################################################################################################
  # Simple triggers are the alternative to old style triggers. They do not preserve state, and thus simpler to maintain.
-@@ -146,6 +154,10 @@ simple_triggers = [
+@@ -146,6 +153,10 @@ simple_triggers = [
          (ge, "$g_camp_mode", 1),
          (assign, "$g_camp_mode", 0),
          (assign, "$g_infinite_camping", 0),
@@ -28,7 +27,7 @@ index 43caf42..33cec55 100644
          (party_get_current_terrain, ":var7", "p_main_party"),
          (try_begin),
            (this_or_next|eq, ":var7", 8),
-@@ -2710,13 +2722,16 @@ simple_triggers = [
+@@ -2710,13 +2721,16 @@ simple_triggers = [
  
    (72,
    [
@@ -51,7 +50,7 @@ index 43caf42..33cec55 100644
      (try_for_range, ":var0", "p_town_1", "p_salt_mine"),
        (call_script, "script_update_volunteer_troops_in_village", ":var0"),
        (call_script, "script_update_npc_volunteer_troops_in_village", ":var0"),
-@@ -2725,6 +2740,7 @@ simple_triggers = [
+@@ -2725,6 +2739,7 @@ simple_triggers = [
  
    (24,
    [
@@ -59,7 +58,7 @@ index 43caf42..33cec55 100644
      (call_script, "script_update_other_taverngoers"),
    ]),
  
-@@ -2771,6 +2787,7 @@ simple_triggers = [
+@@ -2771,6 +2786,7 @@ simple_triggers = [
    [
      (assign, ":var0", 0),
      (try_for_range, ":var1", "p_town_1", "p_castle_1"),
@@ -67,7 +66,7 @@ index 43caf42..33cec55 100644
        (party_get_slot, ":var2", ":var1", 156),
        (try_begin),
          (eq, ":var2", 1),
-@@ -2867,10 +2884,12 @@ simple_triggers = [
+@@ -2867,10 +2883,12 @@ simple_triggers = [
        (faction_slot_eq, ":var12", 4, 6),
        (faction_get_slot, ":var13", ":var12", 5),
        (is_between, ":var13", "p_town_1", "p_castle_1"),
@@ -80,7 +79,7 @@ index 43caf42..33cec55 100644
        (lt, ":var0", 3),
        (store_random_in_range, ":var7", 0, 100),
        (lt, ":var7", 30),
-@@ -5804,4 +5823,14 @@ simple_triggers = [
+@@ -5804,4 +5822,13 @@ simple_triggers = [
      (call_script, "script_quest_check_active_tournaments"),
    ]),
  
@@ -91,7 +90,6 @@ index 43caf42..33cec55 100644
 +simple_triggers.extend(remote_player_simple_triggers)
 +simple_triggers.extend(litdum_pending_place_simple_triggers)
 +simple_triggers.extend(litdum_always_day_simple_triggers)
-+simple_triggers.extend(litdum_map_coords_simple_triggers)
 +simple_triggers.extend(litdum_speed_calibrate_simple_triggers)
 +
 +import module_rp_quiet

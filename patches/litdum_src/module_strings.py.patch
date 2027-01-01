@@ -1,5 +1,5 @@
 diff --git a/module_strings.py b/module_strings.py
-index 8361f13..2784a04 100644
+index 8361f13..2e6ad5f 100644
 --- a/module_strings.py
 +++ b/module_strings.py
 @@ -3477,7 +3477,7 @@ strings = [
@@ -11,7 +11,7 @@ index 8361f13..2784a04 100644
    ("0x0d", "{!}="),
    ("0x0c", "{!}-"),
    ("0x27", "{!};"),
-@@ -4183,4 +4183,62 @@ strings = [
+@@ -4183,4 +4183,61 @@ strings = [
    ("dplmc_chamberlain_face_key", "{!}0000000dfc0c238838e571c8d469c91b00000000001e39230000000000000000"),
    ("dplmc_constable_face_key", "{!}0000000b4b1015054b1b4d591cba28d300000000001e472b0000000000000000"),
    ("dplmc_chancellor_face_key", "{!}00000009a20c21cf491bad28a28628d400000000001e371a0000000000000000"),
@@ -38,7 +38,6 @@ index 8361f13..2784a04 100644
 +  ("rp_name_local_b", "(Player) Player B"),
 +  ("rp_log_spawned_other", "[REMOTE PLAYER] Spawned the other player party on this map."),
 +  ("rp_log_other_seen", "[REMOTE PLAYER] Other Warband seen. Snap to server coords."),
-+  ("rp_log_test_buffs", "[REMOTE PLAYER] Test buffs: 2500 renown, extra troops, bandits ignore you."),
 +  ("rp_tag_player", "(Player)"),
 +  ("rp_name_player_s1", "(Player) {s1}"),
 +  ("rp_name_town_s1", "(Town) {s1}"),

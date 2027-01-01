@@ -756,5 +756,22 @@ if type(_G) == "table" then
   _G.location_mp_quit = location_mp_quit
 end
 
+-- The player's Options screen: what the server decides is not on it.
+if not is_dedicated() then
+  local ok, N = pcall(dofile, "wor_native.lua")
+  if ok and type(N) == "table" and N.available then
+    N.log = status
+    _G.__wor_native = N             -- the hook lives as long as the game
+    local okc, cut, err = pcall(N.cut_options)
+    status("options left to the server: " .. tostring(okc and cut or err or cut))
+    N.hold_options()
+    N.hook_screen_push(function()
+      N.hold_options()
+    end)
+  else
+    status("native off: " .. tostring(ok and type(N) == "table" and N.err or N))
+  end
+end
+
 status("lua ready location mp10 dedicated=" .. tostring(is_dedicated()) .. " team=" .. tostring(team_no()))
 load_active_profile()

@@ -1,5 +1,5 @@
 diff --git a/ID_scripts.py b/ID_scripts.py
-index 10ded3d..c6778f1 100644
+index 10ded3d..cc2d610 100644
 --- a/ID_scripts.py
 +++ b/ID_scripts.py
 @@ -87,903 +87,953 @@ script_check_achievement_last_man_standing = 85
@@ -1820,7 +1820,7 @@ index 10ded3d..c6778f1 100644
 +script_remote_player_steer_other_to_last = 1000
 +script_remote_player_set_catchup_speed = 1001
 +script_remote_player_catchup_other = 1002
-+script_remote_player_apply_test_buffs = 1003
++script_remote_player_apply_peace = 1003
 +script_remote_player_spawn_other = 1004
 +script_remote_player_dress_other = 1005
 +script_remote_player_find_other = 1006

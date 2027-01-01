@@ -4046,24 +4046,108 @@ local function ov_text(text, x, y, flags, size, color)
   return id
 end
 
-local function panel_lines()
-  local out = {}
-  local age = math.floor(now_ms() - link.last_in)
-  out[#out + 1] = "Server link: " .. (link.up and "connected" or "DOWN")
-    .. "   (last data " .. (age < 100000 and (age .. " ms") or "never") .. " ago)"
-  local top = nil
-  if N_ then
-    for _, i in ipairs(N_.screen_stack()) do
-      if N_.screen_name(i) ~= "presentation" then
-        top = i -- the screen under our own window
+-- The Esc menu's own look: another picture every time, and the board its
+-- buttons stand on. game/esc_menu.py makes both and writes esc_menu.txt.
+do -- a block: the whole file may have only 200 locals of its own
+local MESH_PICTURE = 567 -- mesh_main_menu_background: 1 x 1, whole texture
+local esc_last = nil
+
+local ESC_INK, ESC_RED = 0x201C18, 0x9E4A37
+local esc_words, esc_plate, esc_x = {}, { 0, 0 }, 0
+
+-- How much larger than the game's screen a picture must be to cover the window:
+-- the screen is the 16:9 middle of it, and the rest stays black.
+local function window_cover()
+  local cover = 1
+  pcall(function()
+    local ffi = N_.ffi
+    if not _G.wor_rect_known then
+      ffi.cdef [[
+        typedef struct { long l, t, r, b; } wor_rect;
+        void* GetActiveWindow(void);
+        int GetClientRect(void*, wor_rect*);
+      ]]
+      _G.wor_rect_known = true
+    end
+    local user, r = ffi.load("user32"), ffi.new("wor_rect")
+    if user.GetClientRect(user.GetActiveWindow(), r) ~= 0 and r.b > 0 and r.r > 0 then
+      local shape = tonumber(r.r) / tonumber(r.b) / (16 / 9)
+      cover = math.min(3, math.max(shape, 1 / shape))
+    end
+  end)
+  return cover * 1.002
+end
+
+local function ov_picture(material, x, y, w, h)
+  local id = game.create_mesh_overlay(0, MESH_PICTURE)
+  game.overlay_set_material(id, material)
+  game.overlay_set_position(id, ppos(x, y))
+  game.overlay_set_size(id, ppos(w, h))
+  return id
+end
+
+_G.wor_esc_menu = function()
+  local ok, err = pcall(function()
+    local f = io.open("esc_menu.txt", "r")
+    if not f then
+      return
+    end
+    local many, board = f:read("*n"), {}
+    for i = 1, 4 do
+      board[i] = f:read("*n")
+    end
+    esc_plate = { f:read("*n"), f:read("*n") }
+    f:read("*l")
+    esc_words, esc_x = {}, board[1] + board[3] / 2
+    for line in f:lines() do
+      local y, text = line:match("^(%S+) (.+)$")
+      esc_words[#esc_words + 1] = { y = tonumber(y), text = text }
+    end
+    f:close()
+    if not esc_last then
+      math.randomseed(os.time())    -- or every start of the game shows them in the same order
+    end
+    local n = math.random(many)
+    if n == esc_last then
+      n = n % many + 1
+    end
+    esc_last = n
+    local s = window_cover()
+    ov_picture("wor_esc_" .. n, 0.5 - s / 2, 0.375 - s * 0.375, s, s * 0.75)
+    ov_picture("wor_esc_board", board[1], board[2], board[3], board[4])
+    for _, word in ipairs(esc_words) do     -- over the game's own, which the board hides
+      word.id = ov_text(word.text, esc_x, word.y - 0.015, TF_CENTER_JUSTIFY, 1.25, ESC_INK)
+    end
+    status(string.format("ESC menu picture %d of %d, cover %.3f", n, many, s))
+  end)
+  if not ok then
+    status("ESC menu ERROR " .. tostring(err))
+  end
+end
+
+-- Every frame: the word under the mouse turns red.
+_G.wor_esc_frame = function()
+  local ok, err = pcall(function()
+    game.set_fixed_point_multiplier(1000)
+    game.mouse_get_position(50)
+    local x, y = lhs("position_get_x", 50) / 1000, lhs("position_get_y", 50) / 1000
+    for _, word in ipairs(esc_words) do
+      local on = math.abs(x - esc_x) < esc_plate[1] / 2 and math.abs(y - word.y) < esc_plate[2] / 2
+      if on ~= word.on then
+        word.on = on
+        game.overlay_set_color(word.id, on and ESC_RED or ESC_INK)
       end
     end
+  end)
+  if not ok and #esc_words > 0 then
+    esc_words = {}                  -- once, not every frame
+    status("ESC menu mouse ERROR " .. tostring(err))
   end
-  out[#out + 1] = "World: " .. (world_started and "running" or "loading")
-    .. "   screen: " .. tostring(top) .. " " .. tostring(N_ and top and N_.screen_name(top) or "")
-  out[#out + 1] = "Duel invite open: " .. ((gv("g_rp_fight_ui", 0) == 1) and "yes" or "no")
-    .. "   armed: " .. tostring(armed and true or false)
-  out[#out + 1] = ""
+end
+end
+
+local function panel_lines()
+  local out = { "Server: " .. (link.up and "connected" or "no connection"), "" }
   if panel.server_lines then
     for _, l in ipairs(panel.server_lines) do
       out[#out + 1] = l
@@ -4106,7 +4190,7 @@ local function panel_on_load()
   panel.shown_title = panel.title
   for i = 1, PANEL_ROWS do
     panel.ov["row" .. i] = ov_text("", 0.21, 0.585 - (i - 1) * 0.034, TF_LEFT_ALIGN, 0.9,
-      i <= 3 and 0xE8E8E8 or 0xC8C8C8)
+      i == 1 and 0xE8E8E8 or 0xC8C8C8)
   end
   panel.ov.close = game.create_game_button_overlay(0, "Close")
   game.overlay_set_position(panel.ov.close, ppos(0.5, 0.14))
@@ -7024,6 +7108,7 @@ local link_io_err_logged = false
 local HOST_SCREEN_MS = 1500
 local host_screen_idx, host_screen_since = nil, 0
 local function native_on_frame(idx)
+  N_.hold_options()
   native_cmd_poll()
   if idx ~= MAP_SCREEN then
     local ok, err = pcall(link_io_tick)
@@ -7114,6 +7199,9 @@ local function install_native()
     native_cmd_last = fc:read("*l")
     fc:close()
   end
+  local okc, cut, cerr = pcall(N.cut_options)
+  status("options left to the server: " .. tostring(okc and cut or cerr or cut))
+  N.hold_options()
   local hp, perr = N.hook_screen_push(native_on_push)
   local okf, nf = pcall(N.hook_frames, native_on_frame)
   status(string.format("native ui: base=0x%x push=%s err=%s frames=%s top=%s",
