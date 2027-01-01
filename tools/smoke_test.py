@@ -20,6 +20,7 @@
     py -3 tools/smoke_test.py --kingdom    a kingdom, its wars, gold and lords; no Steam needed (~20 min)
     py -3 tools/smoke_test.py --panel --town --duel   the town and the battle in the Pterodactyl panel
                                            (panel_setup.py first)
+    py -3 tools/smoke_test.py --quick --town --battle   straight there: no walking, no cheating, no duel after it
     py -3 tools/smoke_test.py --keep       leave everything running at the end
 
 It tests the bundles, so deploy first (py -3 deploy_dual_to_bundles.py).
@@ -1312,7 +1313,7 @@ def two_battles() -> None:
 
 
 def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool, talk: bool,
-         inn: bool, tasks: bool, walls: bool, crown: bool, oath: bool, games: bool) -> None:
+         inn: bool, tasks: bool, walls: bool, crown: bool, oath: bool, games: bool, quick: bool = False) -> None:
     say("starting the server")
     spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -1330,17 +1331,18 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
     # A new world starts with its bandits only; the rest comes with the hours.
     wait(lambda st: st["npc"]["others"]["parties"] > 50, 40, "bandits, farmers and caravans are on the map")
     say("watching for %d s" % watch)
-    time.sleep(watch)
+    time.sleep(0 if quick else watch)
     last = status()
-    for slot in SLOTS:
-        if not live(last, slot) or last[str(slot)]["st_count"] <= first[str(slot)]["st_count"]:
-            raise RuntimeError(NAMES[slot] + " stopped reporting")
-    # Lords of a new world wait in their castles for their first orders; the others never stand still.
-    if all(last["npc"][k]["rx"] <= first["npc"][k]["rx"] for k in ("lords", "others")):
-        raise RuntimeError("the map parties stopped moving")
-    everyone_sees_everyone()
-    walk_apart()
-    cheat()
+    if not quick:
+        for slot in SLOTS:
+            if not live(last, slot) or last[str(slot)]["st_count"] <= first[str(slot)]["st_count"]:
+                raise RuntimeError(NAMES[slot] + " stopped reporting")
+        # Lords of a new world wait in their castles for their first orders; the others never stand still.
+        if all(last["npc"][k]["rx"] <= first["npc"][k]["rx"] for k in ("lords", "others")):
+            raise RuntimeError("the map parties stopped moving")
+        everyone_sees_everyone()
+        walk_apart()
+        cheat()
     if inn:
         tavern()
     if tasks:
@@ -1366,7 +1368,7 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
     if battle and any("Battle lost" in (lua_dir(s) / "poc_status.txt").read_text(encoding="utf-8", errors="replace")
                       for s in (0, 1)):
         raise RuntimeError("the players lost the battle and are captives now: no duel possible, run it again")
-    if battle or fight:
+    if fight or battle and not quick:
         duel()
     if two:
         two_battles()
@@ -1398,6 +1400,7 @@ def main() -> int:
     global LOGS, SESSIONS, PANEL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--watch", type=float, default=30)
+    ap.add_argument("--quick", action="store_true")
     ap.add_argument("--battle", action="store_true")
     ap.add_argument("--duel", action="store_true")
     ap.add_argument("--lord", action="store_true")
@@ -1455,7 +1458,7 @@ def main() -> int:
     try:
         config.write_text(json.dumps(dict(json.loads(settings), panel=args.panel), indent=2), encoding="utf-8")
         play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social,
-             args.tavern, args.quests, args.siege, args.kingdom, args.service, args.tournament)
+             args.tavern, args.quests, args.siege, args.kingdom, args.service, args.tournament, args.quick)
     except KeyboardInterrupt:
         error = "stopped by hand"
     except Exception as exc:        # whatever it was: the games must be closed and the files put back
