@@ -6,7 +6,7 @@ link or the rules between them change, the third one for everything else.
 """
 from __future__ import annotations
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 RELEASES_URL = "https://github.com/primepanel1/MountAndBladeWarbandCampMultiplayerServer/releases/latest"
 
 
