@@ -39,6 +39,7 @@ launcher/bacground-2.jpeg
 launcher/background-4.jpeg
 launcher/mount_launcher/services/phase5_dual.py
 launcher/mount_launcher/services/phase7_dual.py
+launcher/mount_launcher/views/item_viewer.py
 launcher/tools/probe_brf.py
 launcher/tools/test_mesh_icons.py
 server/battle/PHASE8.txt

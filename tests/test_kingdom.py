@@ -604,6 +604,7 @@ def test_the_kings_banner_flies_over_the_kingdom(server):
     host, (a, b) = king(server, 0, 1)
     record = state() + "|-|-|?|-|-|-|0|0|w3;t0,%s13=270,30=5;t300,13=260|-"
     flags = lambda p: of(p, "KGT")[-1].split("|")[6]
+    wait_for(lambda: of(a, "KGT") and of(b, "KGT"), what="the kingdom in both games")
     assert flags(a) == ""                            # nobody has chosen one: the king's number counts
     server.hub.player_state[1] = record % "5=1,"     # his own does not count now
     server.hub.player_state[0] = record % ""

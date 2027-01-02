@@ -1599,7 +1599,7 @@ end
 local function give_up(code, why)
   net_event("giveup", code)
   status("NETERR code=" .. code .. " " .. why .. ", exit")
-  return leave_battle("Savas sunucusuna baglanilamadi.\nKampanyaya donuluyor...")
+  return leave_battle("The battle server cannot be reached.\nBack to the campaign...")
 end
 
 local function on_net_error(code)
@@ -1634,7 +1634,7 @@ local function on_net_error(code)
   elseif code == 11 or code == 12 then
     net_event("kicked", code)
     status("NETERR code=" .. code .. " kicked, exit")
-    return leave_battle("Savas sona erdi.\nKampanyaya donuluyor...")
+    return leave_battle("The battle is over.\nBack to the campaign...")
   end
   status("NETERR code=" .. code .. " -> engine box")
   return false
@@ -1815,10 +1815,10 @@ local function server_list_frame()
   if server_list_state == 0 then
     server_list_state = 1
     if read_join_now() then
-      wor_box("Sunucu listesi War of Realms'te kapali.\nSavas sunucusuna baglaniliyor: " .. read_addr(), 2)
+      wor_box("War of Realms has no server list.\nJoining the battle server: " .. read_addr(), 2)
       reconnect_now(0)
     else
-      wor_box("Sunucu listesi War of Realms'te kapali.\nSavaslara kampanya haritasindan katilinir.")
+      wor_box("War of Realms has no server list.\nBattles are joined from the campaign map.")
     end
     return true
   end
