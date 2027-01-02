@@ -250,7 +250,7 @@ function sg.close()
     local t = lhs("party_stack_get_troop_id", o.c, i) or -1
     if t > 0 and cf("troop_is_hero", t) then
       pcall(game.party_remove_members, o.c, t, 1)
-      pcall(game.party_add_members, 0, t, 1)
+      army_add(t, 1)
       back = back + 1
     end
   end

@@ -249,7 +249,7 @@ function pstate.apply_more(inv, heroes, rel)
     local added = 0
     for tid in pairs(want) do
       if not have[tid] then
-        pcall(game.party_add_members, 0, tid, 1)
+        army_add(tid, 1)
         added = added + 1
       end
       _G.wor_nt.join(tid)

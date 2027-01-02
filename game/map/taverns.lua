@@ -238,7 +238,7 @@ link_on("HIRED", function(data)
   troop, n = tonumber(troop), tonumber(n)
   if n > 0 then
     pcall(game.troop_remove_gold, 0, math.min(a.cost, lhs("store_troop_gold", 0) or 0))
-    pcall(game.party_add_members, 0, troop, n)
+    army_add(troop, n)
     pcall(game.display_message, "[WoR] " .. n .. (n == 1 and " mercenary has" or " mercenaries have") .. " joined you.", 0xFF66FFCC)
   else
     pcall(game.display_message, "[WoR] Another player hired them first. You paid nothing.", 0xFFFF6666)

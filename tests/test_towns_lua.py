@@ -227,6 +227,43 @@ def test_without_one_he_starts_with_a_name(tmp_path, monkeypatch, state):
     assert c.troop(7, 0) == 2500 and reported(c) == "2500"
 
 
+LIMIT = r"""
+-- The engine's rule: nobody more once the army is as big as its limit.
+local L = game.op
+order, army[50], army[55], army[48] = { 55, 50, 48 }, 20, 10, 30
+local function list()
+  local l = {}
+  for _, t in ipairs(order) do if (army[t] or 0) > 0 then l[#l + 1] = t end end
+  return l
+end
+L.party_get_num_companion_stacks = function(p) return p == 0 and #list() or 0 end
+L.party_stack_get_troop_id = function(_, i) return list()[i + 1] end
+L.party_stack_get_size = function(_, i) return army[list()[i + 1]] end
+L.party_stack_get_num_wounded = function() return 0 end
+function game.party_add_members(_, t, n)
+  local size = 1
+  for _, k in ipairs(list()) do size = size + army[k] end
+  if size < 30 + math.floor((troops[0] and troops[0][7] or 0) / 20) then
+    if not army[t] then order[#order + 1] = t end
+    army[t] = (army[t] or 0) + n
+  end
+end
+"""
+
+
+class Soldiers(Known):
+    ENGINE = ENGINE + LIMIT
+
+
+@pytest.mark.parametrize("renown", [0, 40, 2500])
+def test_a_big_army_is_whole_after_a_new_start(tmp_path, monkeypatch, renown):
+    """The game starts with its own 60 soldiers and a new character's limit."""
+    Known.STATE = "10|20|500|50:58:0/55:80:0/46:7:0|-|-|?|-|-|-|0|%d" % renown
+    c = Soldiers(tmp_path, monkeypatch)
+    assert {t: n for t, n in dict(c.g.army).items() if n} == {50: 58, 55: 80, 46: 7}
+    assert c.troop(7, 0) == renown
+
+
 RENOWN = """
 local L = game.op
 L.store_character_level = function(t) return ({ [0] = 10, [46] = 4, [55] = 25 })[t] or 1 end

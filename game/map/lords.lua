@@ -7,7 +7,7 @@
 
 -- for the files after this one:
 local NPC_PER_TICK, NPC_LOG, NPC_DEBUG, npc, npc_init, npc_party, lord_stack_list, lord_stacks_str,
-  lord_apply_stacks, stacks_key, npc_export, npc_place, S_TROOP_PARTY, S_TROOP_PRISONER_OF, lord_spawn,
+  army_add, lord_apply_stacks, stacks_key, npc_export, npc_place, S_TROOP_PARTY, S_TROOP_PRISONER_OF, lord_spawn,
   lord_reap
 
 do
@@ -97,6 +97,17 @@ function lord_stacks_str(p)
   return #parts > 0 and table.concat(parts, "/") or "-"
 end
 
+-- Soldiers for the player's own party, whatever its limit. The engine takes
+-- nobody once it is as big as game_get_party_companion_limit allows, and says
+-- nothing. A game that has just started has the limit of a new character: the
+-- army the server gave back was lost there. Renown (slot 7) raises the limit.
+function army_add(tid, n)
+  local renown = lhs("troop_get_slot", 0, 7) or 0
+  pcall(game.troop_set_slot, 0, 7, 1000000)
+  pcall(game.party_add_members, 0, tid, n)
+  pcall(game.troop_set_slot, 0, 7, renown)
+end
+
 -- Follower: make the lord's army equal to the owner's, as a difference
 -- (add / remove / wound / heal per troop) so the party itself, its leader
 -- and its AI stay untouched. Returns the number of changes.
@@ -120,7 +131,11 @@ function lord_apply_stacks(p, stacks)
   for _, tid in ipairs(order) do
     local w, h = want[tid] or { 0, 0 }, have[tid] or { 0, 0 }
     if w[1] > h[1] then
-      pcall(game.party_add_members, p, tid, w[1] - h[1])
+      if p == 0 then
+        army_add(tid, w[1] - h[1])
+      else
+        pcall(game.party_add_members, p, tid, w[1] - h[1])
+      end
       changes = changes + 1
     elseif w[1] < h[1] then
       pcall(game.party_remove_members, p, tid, h[1] - w[1])
