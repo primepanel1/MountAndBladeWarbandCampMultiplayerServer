@@ -1,8 +1,8 @@
 -- ---- Chat, trade and alliances with other players ----
 -- The server decides everything here (social.py, trade.py). The menus of the
 -- module (remote_player_encounter, remote_player_offer) only say what the
--- player chose; map_tick picks that up. The two windows are our own, drawn
--- like the panel above.
+-- player chose; map_tick picks that up. The windows are presentations made of
+-- the game's own parts: its backgrounds, its buttons, its item pictures.
 -- (A function of its own: Lua allows 200 local names in one.)
 _G.wor_social = {};
 (function()
@@ -13,9 +13,16 @@ social.asks = {}            -- questions from others that wait for the menu
 local SLOT_ALLY = 1012
 local ALLIED, HE_ASKED = 3, 2
 local KEY_ENTER, KEY_SHIFT, KEY_RSHIFT = 0x1c, 0x2a, 0x36
--- (Pure white would be -1 for the log on the map, which the engine draws black.)
-local WHITE, GOLD, GREEN, PINK, GREY = 0xF4F4F4, 0xF5E2B0, 0x88FF66, 0xFFA0E0, 0x9A9A9A
-local LOG_MAX, CHAT_ROWS = 60, 13
+-- Colours of the log on the map. (Pure white would be -1, which the engine draws black.)
+local WHITE, PINK, ROSE = 0xF4F4F4, 0xFFA0E0, 0xFFAAAA
+-- Ink on the game's paper and boards.
+local INK, INK_PRIVATE, INK_RED, INK_GREEN = 0x000000, 0x5A1A6A, 0x8A1408, 0x0A4A0A
+local LOG_MAX = 60
+-- Parts of the game's own windows (ID_meshes of LitdumSrc).
+local MESH_LOAD_WINDOW, MESH_NOTE_WINDOW, MESH_INV_SLOT = 64, 66, 585
+local MESH_PARTY_WINDOW, MESH_MEMBER, MESH_MEMBER_PRESSED = 645, 646, 647
+local TI_PRSNT_MOUSE = -63                           -- the pointer came or left
+local TF_SCROLLABLE = 0x20000                        -- tf_scrollable_style_2
 
 local function say(text, color)
   pcall(game.display_message, text, 0xFF000000 + (color or 0x66FFCC))
@@ -30,43 +37,49 @@ local function fields(data)
 end
 
 -- ---- windows ----
--- A window: { id, draw(w), run(w, t), click(w, overlay), closed(w) }.
--- Buttons made with w:button know what they do.
+-- A window: { id, mesh = its background, draw(w), run(w, t), changed(w, overlay,
+-- value), closed(w) }. w.on[overlay] = what a click does; w.over[overlay] = what
+-- happens when the pointer comes (true) or leaves (false).
 local function shown(w)
   return now_ms() - (w.last_run or -1e9) < 600
 end
 
+-- The stone button at the foot of the game's own windows.
 local function button(w, text, x, y, fn)
-  ov_rect(x - 0.075, y, 0.15, 0.04, 0x6B4A16, 0xFF)
-  local id = game.create_button_overlay(0, text, TF_CENTER_JUSTIFY)
-  game.overlay_set_position(id, ppos(x, y + 0.008))
-  game.overlay_set_size(id, ppos(1.1, 1.1))
-  game.overlay_set_color(id, GOLD)
-  game.overlay_set_hilight_color(id, WHITE)
-  w.on[id] = fn
-  return id
-end
-
--- Text that can be clicked.
-local function link_text(w, text, x, y, fn, size)
-  local id = game.create_button_overlay(0, text, TF_LEFT_ALIGN)
+  local id = game.create_game_button_overlay(0, text)
   game.overlay_set_position(id, ppos(x, y))
-  game.overlay_set_size(id, ppos(size, size))
-  game.overlay_set_color(id, 0xE8E8E8)
-  game.overlay_set_hilight_color(id, 0xFFD060)
   w.on[id] = fn
   return id
 end
 
--- The screen is 1 wide and 0.75 high.
-local function frame(x, y, width, height, title)
-  ov_rect(x, y, width, height, 0x000000, 0xD8)
-  ov_rect(x, y + height - 0.06, width, 0.06, 0x6B4A16, 0xF0)
-  ov_rect(x, y, width, 0.004, 0xC9A04A, 0xFF)
-  ov_rect(x, y + height - 0.004, width, 0.004, 0xC9A04A, 0xFF)
-  ov_rect(x, y, 0.003, height, 0xC9A04A, 0xFF)
-  ov_rect(x + width - 0.003, y, 0.003, height, 0xC9A04A, 0xFF)
-  ov_text(title, x + width / 2, y + height - 0.045, TF_CENTER_JUSTIFY, 1.2, GOLD)
+-- Written words that can be clicked, like the names in the game's notes.
+local function link_text(w, text, fn)
+  local id = game.create_button_overlay(0, text, TF_LEFT_ALIGN)
+  w.on[id] = fn
+  return id
+end
+
+-- A box whose content scrolls. What inside(box, fn) makes belongs to it,
+-- measured from its lower left corner.
+local function scroll_box(x, y, width, height)
+  local id = game.create_text_overlay(0, "", TF_SCROLLABLE)
+  game.overlay_set_position(id, ppos(x, y))
+  game.overlay_set_area_size(id, ppos(width, height))
+  return id
+end
+
+-- How high its content reaches. Only ever more while the window is open: the
+-- engine loses its place when it gets less.
+local function room(t, name, height)
+  t[name] = math.max(t[name] or 0, height)
+  return t[name]
+end
+
+local function inside(box, fn)
+  game.set_container_overlay(box)
+  local ok, err = pcall(fn)
+  game.set_container_overlay(-1)
+  assert(ok, err)
 end
 
 local function set_text(w, id, text)
@@ -74,6 +87,35 @@ local function set_text(w, id, text)
     w.texts[id] = text
     game.overlay_set_text(id, text)
   end
+end
+
+-- The engine does not break lines by itself. Width: in small letters.
+local function broad(s)
+  return #s + 0.4 * #s:gsub("[^%umw@]", "")
+end
+
+local function wrapped(text, width)
+  local out, line = {}, ""
+  for word in text:gmatch("%S+") do
+    if broad(word) > width and line ~= "" then
+      out[#out + 1], line = line, ""
+    end
+    while broad(word) > width do
+      local n = math.floor(width * #word / broad(word) * 0.9)
+      while n > 1 and (word:byte(n + 1) or 0) >= 0x80 and word:byte(n + 1) < 0xC0 do
+        n = n - 1          -- not through the middle of a letter
+      end
+      out[#out + 1] = word:sub(1, n)
+      word = word:sub(n + 1)
+    end
+    if broad(line) + broad(word) + 1 > width and line ~= "" then
+      out[#out + 1], line = line, "          " .. word
+    else
+      line = line == "" and word or line .. " " .. word
+    end
+  end
+  out[#out + 1] = line
+  return out
 end
 
 local function open_window(w)
@@ -84,9 +126,10 @@ local function open_window(w)
     w.idx = game.addPrsnt({
       id = w.id,
       flags = { PRSNTF_MANUAL_END_ONLY },
+      mesh = w.mesh,
       triggers = {
         [TI_PRSNT_LOAD] = guard(function()
-          w.on, w.texts, w.shut = {}, {}, false
+          w.on, w.over, w.texts, w.shut = {}, {}, {}, false
           w.last_run = now_ms()
           game.presentation_set_duration(999999)
           w:draw()
@@ -105,12 +148,18 @@ local function open_window(w)
         end),
         [TI_PRSNT_STATE] = guard(function()
           local obj = game.store_trigger_param_1(0)
-          if w.changed and w:changed(obj) then
+          if w.changed and w:changed(obj, game.store_trigger_param_2(0)) then
             return
           end
           local fn = w.on and w.on[obj]
           if fn then
             fn()
+          end
+        end),
+        [TI_PRSNT_MOUSE] = guard(function()
+          local fn = w.over and w.over[game.store_trigger_param_1(0)]
+          if fn then
+            fn(game.store_trigger_param_2(0) == 0)
           end
         end),
       },
@@ -123,7 +172,7 @@ local function open_window(w)
 end
 
 -- ---- chat ----
-local chat = { id = "wor_chat", to = nil, text = "" }
+local chat = { id = "wor_chat", mesh = MESH_NOTE_WINDOW, to = nil, text = "" }
 social.chat = chat
 
 function chat.note(text, color)
@@ -135,6 +184,13 @@ function chat.note(text, color)
   chat.dirty = true
 end
 
+-- On the map too, unless the window already shows it.
+function chat.log(text, color)
+  if not shown(chat) then
+    say(text, color)
+  end
+end
+
 function chat.send(to, text)
   text = tostring(text or ""):gsub("[%c]", " "):gsub("^%s+", ""):gsub("%s+$", "")
   if text ~= "" then
@@ -143,34 +199,23 @@ function chat.send(to, text)
   return text ~= ""
 end
 
+-- The left page of the game's notes: what was said. The right one: who reads it.
+local LINE, PAGE_W, PAGE_H = 0.028, 0.61, 0.448
+
 function chat:draw()
-  frame(0.16, 0.05, 0.68, 0.66, "Chat")
-  self.rows = {}
-  for i = 1, CHAT_ROWS do
-    self.rows[i] = ov_text("", 0.18, 0.61 - (i - 1) * 0.031, TF_LEFT_ALIGN, 0.85, 0xE8E8E8)
-  end
-  self.to_btn = link_text(self, "", 0.18, 0.185, function()
-    -- everybody, then one player after the other
-    local slots, at = {}, 0
-    for slot in pairs(oth.by) do
-      slots[#slots + 1] = slot
-    end
-    table.sort(slots)
-    for i, s in ipairs(slots) do
-      if s == self.to then
-        at = i
-      end
-    end
-    self.to = slots[at + 1]
-    self.dirty = true
-  end, 0.95)
-  ov_rect(0.18, 0.125, 0.50, 0.04, 0x4A3A1C, 0xFF)      -- the engine writes in white
+  ov_text("Chat", 0.345, 0.69, TF_CENTER_JUSTIFY, 1.3, INK)
+  ov_text("Who reads it", 0.835, 0.69, TF_CENTER_JUSTIFY, 1.1, INK)
+  self.rows, self.names, self.top, self.names_top, self.at_end = {}, {}, nil, nil, false
+  self.page = scroll_box(0.045, 0.222, PAGE_W, PAGE_H)
+  self.list = scroll_box(0.72, 0.11, 0.23, 0.56)
   self.box = game.create_simple_text_box_overlay(0)
-  game.overlay_set_position(self.box, ppos(0.185, 0.13))
+  game.overlay_set_position(self.box, ppos(0.05, 0.178))
+  game.overlay_set_size(self.box, ppos(0.61, 1))     -- its width on the screen, and the size of its letters
   game.overlay_set_text(self.box, self.text)
   pcall(game.overlay_obtain_focus, self.box)
-  button(self, "Send", 0.76, 0.12, function() self:submit() end)
-  ov_text("Enter: send    Esc: close    Click the name to choose who reads it", 0.5, 0.075, TF_CENTER_JUSTIFY, 0.7, GREY)
+  ov_text("Enter: send.  Esc: back to the map.", 0.055, 0.145, TF_LEFT_ALIGN, 0.8, INK)
+  button(self, "Send", 0.60, 0.015, function() self:submit() end)
+  button(self, "Return", 0.90, 0.015, function() self.shut = true end)
   self.dirty = true
 end
 
@@ -191,24 +236,6 @@ function chat:submit()
   end
 end
 
--- The engine does not break lines by itself.
-local function wrapped(text, width)
-  local out, line = {}, ""
-  for word in text:gmatch("%S+") do
-    while #word > width do
-      out[#out + 1] = (line ~= "" and line .. " " or "") .. word:sub(1, width)
-      word, line = word:sub(width + 1), ""
-    end
-    if #line + #word + 1 > width and line ~= "" then
-      out[#out + 1], line = line, "       " .. word
-    else
-      line = line == "" and word or line .. " " .. word
-    end
-  end
-  out[#out + 1] = line
-  return out
-end
-
 function chat:run(t)
   if cf("key_clicked", KEY_ENTER) then
     self.enter_at = t + 60      -- the box hands its text over with this key press
@@ -217,24 +244,70 @@ function chat:run(t)
     self.enter_at = nil
     self:submit()
   end
+  if t >= (self.names_at or 0) then
+    self.names_at = t + 1000
+    self:readers()             -- somebody came or left
+  end
   if not self.dirty then
     return
   end
   self.dirty = false
-  set_text(self, self.to_btn, "To: " .. (self.to and oth.name(self.to) or "everybody"))
   local lines = {}
   for _, l in ipairs(social.log) do
-    for _, part in ipairs(wrapped(l[1], 88)) do
+    for _, part in ipairs(wrapped(l[1], 100)) do
       lines[#lines + 1] = { part, l[2] }
     end
   end
-  for i = 1, CHAT_ROWS do
-    local l = lines[#lines - CHAT_ROWS + i] or { "", WHITE }
-    if #lines < CHAT_ROWS then
-      l = lines[i] or { "", WHITE }
+  inside(self.page, function()
+    for i = #self.rows + 1, #lines do
+      self.rows[i] = ov_text("", 0, 0, TF_LEFT_ALIGN, 0.9, INK)
     end
-    set_text(self, self.rows[i], l[1])
-    game.overlay_set_color(self.rows[i], l[2])
+  end)
+  local top = room(self, "top", math.max(PAGE_H, #lines * LINE))
+  for i, id in ipairs(self.rows) do
+    local l = lines[i]
+    set_text(self, id, l and l[1] or "")
+    game.overlay_set_position(id, ppos(0, top - math.min(i, #lines) * LINE))
+    game.overlay_set_color(id, l and l[2] or INK)
+  end
+  -- 0 is the end of the page. Who reads further up stays there.
+  if top > PAGE_H and (not self.at_end or (game.overlay_get_scroll_pos(0, self.page) or 0) < 30) then
+    self.at_end = true
+    game.overlay_set_scroll_pos(self.page, 0)
+  end
+  self:readers()
+end
+
+-- Everybody, or one player: the one in red reads it. He stays chosen when he
+-- leaves, so that a private word never goes to everybody.
+function chat:readers()
+  local slots = {}
+  for slot in pairs(oth.by) do
+    slots[#slots + 1] = slot
+  end
+  if self.to and not oth.by[self.to] then
+    slots[#slots + 1] = self.to
+  end
+  table.sort(slots)
+  inside(self.list, function()
+    for i = #self.names + 1, #slots + 1 do
+      self.names[i] = link_text(self, "", function()
+        self.to, self.dirty = self.readers_now[i], true
+        pcall(game.overlay_obtain_focus, self.box)
+      end)
+    end
+  end)
+  self.readers_now = {}
+  local top = room(self, "names_top", math.max(0.56, #self.names * 0.035))
+  for i, id in ipairs(self.names) do
+    local slot = slots[i - 1]
+    self.readers_now[i] = slot
+    if slot and slot == self.to and oth.by[slot] then
+      self.to_name = oth.name(slot)
+    end
+    set_text(self, id, i == 1 and "Everybody" or slot and (slot == self.to and self.to_name or oth.name(slot)) or "")
+    game.overlay_set_position(id, ppos(0.01, top - i * 0.035))
+    game.overlay_set_color(id, self.to == slot and (i == 1 or slot) and INK_RED or INK)
   end
 end
 
@@ -247,17 +320,17 @@ link_on("CHAT", function(data)
     return
   end
   if kind == "all" then
-    chat.note(name .. ": " .. text, WHITE)
-    say(name .. ": " .. text, WHITE)
+    chat.note(name .. ": " .. text, INK)
+    chat.log(name .. ": " .. text, WHITE)
   elseif kind == "pm" then
     chat.last_pm = tonumber(slot)
-    chat.note(name .. " to you: " .. text, PINK)
-    say(name .. " to you: " .. text, PINK)
+    chat.note(name .. " to you: " .. text, INK_PRIVATE)
+    chat.log(name .. " to you: " .. text, PINK)
   elseif kind == "sent" then
-    chat.note("You to " .. name .. ": " .. text, PINK)
+    chat.note("You to " .. name .. ": " .. text, INK_PRIVATE)
   else
-    chat.note(text, 0xFFAAAA)
-    say("[WoR] " .. text, 0xFFAAAA)
+    chat.note(text, INK_RED)
+    say("[WoR] " .. text, ROSE)
   end
 end)
 
@@ -332,20 +405,8 @@ function social.offer_tick()
 end
 
 -- ---- trade ----
-local MODS = { [0] = "", "Cracked ", "Rusty ", "Bent ", "Chipped ", "Battered ", "Poor ", "Crude ", "Old ", "Cheap ",
-  "Fine ", "Well Made ", "Sharp ", "Balanced ", "Tempered ", "Deadly ", "Exquisite ", "Masterwork ", "Heavy ",
-  "Strong ", "Powerful ", "Tattered ", "Ragged ", "Rough ", "Sturdy ", "Thick ", "Hardened ", "Reinforced ",
-  "Superb ", "Lordly ", "Lame ", "Swaybacked ", "Stubborn ", "Timid ", "Meek ", "Spirited ", "Champion ",
-  "Fresh ", "Day-old ", "Two Days-old ", "Smelling ", "Rotten ", "Large Bag of " }
-local ROWS = 11
-local tr = { id = "wor_trade" }
+local tr = { id = "wor_trade", mesh = MESH_PARTY_WINDOW }
 social.trade = tr
-
-local function item_name(it, imod, amount)
-  local ok = pcall(game.str_store_item_name, 1, it)
-  local name = ok and tostring(game.sreg[1]) or ("item " .. it)
-  return (MODS[imod] or "") .. name:gsub("_", " ") .. (amount > 0 and " (" .. amount .. ")" or "")
-end
 
 local function troop_name(tid, n)
   local ok = pcall(game.str_store_troop_name_by_count, 1, tid, n)
@@ -480,80 +541,156 @@ function tr.leave()
   tr.shut = true
 end
 
--- The rows of a column: { text, click }.
-function tr.rows_of(what)
-  local out = {}
+-- What a column shows: gold, items and men, each with what a click does.
+function tr.content(what)
+  local o = tr.mine
   if what == "own" then
-    if tr.tab == "men" then
-      for _, m in ipairs(tr.stock.men) do
-        local _, given = find(tr.mine.men, m[1])
-        local left = m[2] - (given and given[2] or 0)
-        if left > 0 then
-          out[#out + 1] = { troop_name(m[1], left), function() tr.give_men(m[1], tr.step()) end }
-        end
-      end
-    else
-      for _, i in ipairs(tr.stock.items) do
-        if not find(tr.mine.items, i[1]) then
-          out[#out + 1] = { item_name(i[2], i[3], i[4]), function() tr.give_item(i[1]) end }
-        end
+    o = { gold = tr.stock.gold - tr.mine.gold, items = {}, men = {} }
+    for _, i in ipairs(tr.stock.items) do
+      if not find(tr.mine.items, i[1]) then
+        o.items[#o.items + 1] = i
       end
     end
-    return out
+    for _, m in ipairs(tr.stock.men) do
+      local _, given = find(tr.mine.men, m[1])
+      local left = m[2] - (given and given[2] or 0)
+      if left > 0 then
+        o.men[#o.men + 1] = { m[1], left }
+      end
+    end
+  elseif what == "his" then
+    return offer_read((tr.view and tr.view.his or "0|-|-"):match("^([^|]*)|([^|]*)|(.*)$"))
   end
-  local o = tr.mine
-  if what == "his" then
-    o = offer_read((tr.view and tr.view.his or "0|-|-"):match("^([^|]*)|([^|]*)|(.*)$"))
-  end
-  out[1] = { o.gold .. " denars" }
-  for _, m in ipairs(o.men) do
-    out[#out + 1] = { troop_name(m[1], m[2]), what == "mine" and function() tr.give_men(m[1], -tr.step()) end or nil }
-  end
-  for _, i in ipairs(o.items) do
-    out[#out + 1] = { item_name(i[2], i[3], i[4]), what == "mine" and function() tr.give_item(i[1]) end or nil }
-  end
-  return out
+  return o, function(i) tr.give_item(i[1]) end, function(m) tr.give_men(m[1], what == "own" and tr.step() or -tr.step()) end
 end
 
 function tr.step()
   return (cf("key_is_down", KEY_SHIFT) or cf("key_is_down", KEY_RSHIFT)) and 10 or 1
 end
 
-function tr:draw()
-  frame(0.04, 0.03, 0.92, 0.69, "Trade with " .. tostring(self.name))
-  self.cols = {}
-  local places = { { "own", 0.06 }, { "mine", 0.37 }, { "his", 0.68 } }
-  for _, p in ipairs(places) do
-    local col = { what = p[1], page = 0, rows = {}, act = {} }
-    self.cols[p[1]] = col
-    col.head = ov_text("", p[2], 0.615, TF_LEFT_ALIGN, 1, GOLD)
-    for i = 1, ROWS do
-      col.rows[i] = link_text(self, "", p[2], 0.575 - (i - 1) * 0.031, function()
-        if col.act[i] then
-          col.act[i]()
+-- Item pictures in the game's own slots. An overlay keeps its item for ever, so
+-- those not needed now are hidden and taken again when the item comes back.
+local CELL, MEMBER = 0.064, 0.034
+
+local function show_items(w, col, items, click)
+  for _, cells in pairs(col.cells) do
+    cells.used = 0
+  end
+  local top = room(col, "top", math.max(col.height, math.ceil(#items / col.across) * CELL))
+  inside(col.item_box, function()
+    for n, i in ipairs(items) do
+      local cells = col.cells[i[2]] or { used = 0 }
+      col.cells[i[2]], cells.used = cells, cells.used + 1
+      local c = cells[cells.used]
+      if not c then
+        c = { slot = game.create_image_button_overlay(0, MESH_INV_SLOT, MESH_INV_SLOT), pic = game.create_mesh_overlay_with_item_id(0, i[2]),
+          count = ov_text("", 0, 0, 0x8, 0.7, INK) }
+        game.overlay_set_size(c.slot, ppos(CELL * 9.7, CELL * 9.7))
+        game.overlay_set_size(c.pic, ppos(CELL * 10, CELL * 10))
+        cells[cells.used] = c
+        local function over(here)
+          w.details = here
+          if here then
+            game.show_item_details_with_modifier(c.item[2], c.item[3], ppos(c.at[1], c.at[2]), 100)
+          else
+            game.close_item_details()
+          end
         end
-      end, 0.8)
+        w.over[c.slot], w.over[c.pic] = over, over
+        w.on[c.slot] = function()
+          if c.click then
+            c.click(c.item)
+          end
+        end
+        w.on[c.pic] = w.on[c.slot]
+      end
+      local x, y = (n - 1) % col.across * CELL, top - (math.floor((n - 1) / col.across) + 1) * CELL
+      c.item, c.click, c.at = i, click, { col.x + x + CELL / 2, col.y + y - (top - col.height) }
+      game.overlay_set_position(c.slot, ppos(x, y))
+      game.overlay_set_position(c.pic, ppos(x + CELL / 2, y + CELL / 2))
+      game.overlay_set_position(c.count, ppos(x + CELL * 0.92, y + 0.002))
+      set_text(w, c.count, i[4] > 0 and tostring(i[4]) or "")
+      for _, id in pairs({ c.slot, c.pic, c.count }) do
+        game.overlay_set_display(id, 1)
+      end
     end
-    col.more = link_text(self, "", p[2], 0.575 - ROWS * 0.031, function()
-      col.page = col.page + 1
-      self.dirty = true
-    end, 0.8)
+  end)
+  for _, cells in pairs(col.cells) do
+    for n = cells.used + 1, #cells do
+      for _, id in pairs({ cells[n].slot, cells[n].pic, cells[n].count }) do
+        game.overlay_set_display(id, 0)
+      end
+    end
   end
-  link_text(self, "Items", 0.21, 0.617, function()
-    self.tab, self.cols.own.page, self.dirty = "items", 0, true
-  end, 0.85)
-  link_text(self, "Soldiers", 0.275, 0.617, function()
-    self.tab, self.cols.own.page, self.dirty = "men", 0, true
-  end, 0.85)
-  ov_text("Your gold:", 0.06, 0.185, TF_LEFT_ALIGN, 0.85, 0xE8E8E8)
-  for i, n in ipairs({ -1000, -100, -10, 10, 100, 1000 }) do
-    link_text(self, (n > 0 and "+" or "") .. n, 0.15 + (i - 1) * 0.055, 0.185, function() tr.give_gold(n) end, 0.85)
+end
+
+-- Soldiers on the plates of the game's party window.
+local function show_men(w, col, men, click)
+  local top = room(col, "men_top", math.max(col.men_height, #men * MEMBER))
+  inside(col.men_box, function()
+    for n = 1, math.max(#men, #col.plates) do
+      local p = col.plates[n]
+      if not p then
+        p = { plate = game.create_image_button_overlay(0, MESH_MEMBER, MESH_MEMBER_PRESSED), name = ov_text("", 0, 0, TF_LEFT_ALIGN, 0.8, INK) }
+        game.overlay_set_size(p.plate, ppos(0.44, 0.44))
+        w.on[p.plate] = function()
+          if p.click then
+            p.click(p.man)
+          end
+        end
+        col.plates[n] = p
+      end
+      local m = men[n]
+      p.man, p.click = m, m and click
+      game.overlay_set_position(p.plate, ppos(0.031, top - n * MEMBER + 0.004))
+      game.overlay_set_position(p.name, ppos(0.03, top - n * MEMBER + 0.006))
+      set_text(w, p.name, m and troop_name(m[1], m[2]) or "")
+      game.overlay_set_display(p.plate, m and 1 or 0)
+      game.overlay_set_display(p.name, m and 1 or 0)
+    end
+  end)
+end
+
+-- The game's party window: what you have on the left, what he gives on the
+-- right, what you give in the middle.
+function tr:draw()
+  local function column(x, y, across, height, men_y, men_height)
+    return { x = x, y = y, across = across, height = height, men_height = men_height, cells = {}, plates = {},
+      item_box = scroll_box(x, y, across * CELL + 0.002, height), men_box = scroll_box(x, men_y, across * CELL + 0.002, men_height) }
   end
-  ov_text("Click to add or take back. Shift: 10 soldiers at once.", 0.52, 0.185, TF_LEFT_ALIGN, 0.75, GREY)
-  self.state = ov_text("", 0.5, 0.135, TF_CENTER_JUSTIFY, 0.95, WHITE)
-  self.agree_btn = button(self, "Agree", 0.38, 0.055, function() tr.agree() end)
-  button(self, "Cancel", 0.62, 0.055, function() tr.leave() end)
+  self.cols = {
+    own = column(0.033, 0.30, 4, 0.345, 0.108, 0.135),
+    mine = column(0.365, 0.345, 4, 0.255, 0.205, 0.135),
+    his = column(0.688, 0.30, 4, 0.345, 0.108, 0.135),
+  }
+  ov_text("Your goods", 0.17, 0.714, TF_CENTER_JUSTIFY, 0.9, INK)
+  ov_text("Your soldiers", 0.17, 0.259, TF_CENTER_JUSTIFY, 0.9, INK)
+  ov_text("You give", 0.5, 0.711, TF_CENTER_JUSTIFY, 1.1, INK)
+  ov_text(tostring(self.name) .. " gives", 0.83, 0.714, TF_CENTER_JUSTIFY, 0.9, INK)
+  ov_text("Soldiers", 0.83, 0.259, TF_CENTER_JUSTIFY, 0.9, INK)
+  self.cols.own.gold = ov_text("", 0.16, 0.655, TF_CENTER_JUSTIFY, 1, INK)
+  self.cols.his.gold = ov_text("", 0.815, 0.655, TF_CENTER_JUSTIFY, 1, INK)
+  ov_text("Denars", 0.47, 0.655, 0x8, 1, INK)
+  self.gold_box = game.create_number_box_overlay(0, 0, self.stock.gold + 1)
+  game.overlay_set_position(self.gold_box, ppos(0.49, 0.65))
+  self.gold_bar = game.create_slider_overlay(0, 0, self.stock.gold)
+  game.overlay_set_position(self.gold_bar, ppos(0.5, 0.625))
+  self.gold_shown = nil
+  self.state = { ov_text("", 0.5, 0.155, TF_CENTER_JUSTIFY, 1, INK), ov_text("", 0.5, 0.125, TF_CENTER_JUSTIFY, 1, INK) }
+  self.agree_btn = button(self, "Agree", 0.42, 0.025, function() tr.agree() end)
+  button(self, "Cancel", 0.58, 0.025, function() tr.leave() end)
   self.dirty = true
+end
+
+-- The box and the slide bar for the gold report their number.
+function tr:changed(obj, value)
+  if obj ~= self.gold_box and obj ~= self.gold_bar then
+    return false
+  end
+  if value ~= self.mine.gold then
+    tr.give_gold(value - self.mine.gold)
+  end
+  return true
 end
 
 function tr:run(t)
@@ -565,29 +702,41 @@ function tr:run(t)
     return
   end
   self.dirty = false
-  local heads = { own = "You have " .. (self.stock.gold - self.mine.gold), mine = "You give", his = tostring(self.name) .. " gives" }
+  tr.hide_details()
   for what, col in pairs(self.cols) do
-    set_text(self, col.head, heads[what])
-    local rows = tr.rows_of(what)
-    local pages = math.max(1, math.ceil(#rows / ROWS))
-    col.page = col.page % pages
-    for i = 1, ROWS do
-      local r = rows[col.page * ROWS + i]
-      set_text(self, col.rows[i], r and r[1] or "")
-      col.act[i] = r and r[2]
+    local o, item_click, men_click = tr.content(what)
+    show_items(self, col, o.items, item_click)
+    show_men(self, col, o.men, men_click)
+    if col.gold then
+      set_text(self, col.gold, o.gold .. " denars")
     end
-    -- Nobody may overlook something on another page.
-    set_text(self, col.more, pages > 1 and string.format("Page %d of %d - click for more", col.page + 1, pages) or "")
+  end
+  if self.gold_shown ~= self.mine.gold then
+    self.gold_shown = self.mine.gold
+    game.overlay_set_val(self.gold_box, self.mine.gold)
+    game.overlay_set_val(self.gold_bar, self.mine.gold)
   end
   local v = self.view or {}
-  local text = self.hint or (v.my_ok and "You agreed. Waiting for " .. tostring(self.name) .. "...")
-    or (v.his_ok and tostring(self.name) .. " agreed. Do you?") or "Any change takes both agreements back."
-  set_text(self, self.state, text)
-  game.overlay_set_color(self.state, self.hint and 0xFFAAAA or (v.my_ok or v.his_ok) and GREEN or WHITE)
+  local text = self.hint or (v.my_ok and "You agreed. Waiting for " .. tostring(self.name) .. ".")
+    or (v.his_ok and tostring(self.name) .. " agreed. Do you?")
+  local parts = text and wrapped(text, 44) or { "Click what you want to give.", "Shift: ten soldiers at once." }
+  for i, id in ipairs(self.state) do
+    set_text(self, id, parts[i] or "")
+    game.overlay_set_color(id, self.hint and INK_RED or (v.my_ok or v.his_ok) and INK_GREEN or INK)
+  end
   set_text(self, self.agree_btn, v.my_ok and "Take back" or "Agree")
 end
 
+-- The item under the pointer may be another one in a moment.
+function tr.hide_details()
+  if tr.details then
+    tr.details = false
+    game.close_item_details()
+  end
+end
+
 function tr:closed()
+  tr.hide_details()
   if self.tid then
     link_send_event("TRD", "end|" .. self.tid)
     self.tid = nil
@@ -603,7 +752,7 @@ link_on("TRD", function(data)
     say("[WoR] You asked " .. f[4] .. " to trade.")
   elseif what == "open" then                 -- id|player|name
     tr.tid, tr.other, tr.name = f[1], tonumber(f[2]), f[3]
-    tr.view, tr.hint, tr.send_at, tr.tab = nil, nil, nil, "items"
+    tr.view, tr.hint, tr.send_at = nil, nil, nil
     tr.mine, tr.want_open = { gold = 0, items = {}, men = {} }, true
   elseif what == "view" and f[1] == tr.tid then
     -- id|rev|I agreed|he agreed|my offer (3)|his offer (3)
@@ -636,17 +785,17 @@ link_on("TRD", function(data)
 end)
 
 -- ---- one line of text (the name of a kingdom) ----
-local ask = { id = "wor_ask", text = "" }
+-- As in the game's own "name your kingdom" window.
+local ask = { id = "wor_ask", mesh = MESH_LOAD_WINDOW, text = "" }
 
 function ask:draw()
-  frame(0.25, 0.28, 0.50, 0.24, self.title)
-  ov_rect(0.29, 0.385, 0.42, 0.04, 0x4A3A1C, 0xFF)
+  ov_text(self.title, 0.5, 0.5, TF_CENTER_JUSTIFY, 1.2, INK)
   self.box = game.create_simple_text_box_overlay(0)
-  game.overlay_set_position(self.box, ppos(0.295, 0.39))
+  game.overlay_set_position(self.box, ppos(0.4, 0.4))
   game.overlay_set_text(self.box, self.text)
   pcall(game.overlay_obtain_focus, self.box)
-  button(self, "Done", 0.41, 0.31, function() self:finish() end)
-  button(self, "Cancel", 0.59, 0.31, function() self.shut = true end)
+  button(self, "Done", 0.4, 0.15, function() self:finish() end)
+  button(self, "Cancel", 0.6, 0.15, function() self.shut = true end)
 end
 
 function ask:changed(obj)

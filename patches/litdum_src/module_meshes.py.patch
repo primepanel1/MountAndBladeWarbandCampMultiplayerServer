@@ -1,0 +1,13 @@
+diff --git a/module_meshes.py b/module_meshes.py
+index d1530ee..8aaef8f 100644
+--- a/module_meshes.py
++++ b/module_meshes.py
+@@ -668,4 +668,7 @@ meshes = [
+   ("flag_project_misses_end", 0, "0", 0, 0, 0, 0, 0, 0, 1, 1, 1),
+   ("quit_adv", 0, "quit_adv", 0, 0, 0, 0, 0, 0, 1, 1, 1),
+   ("quit_adv_b", 0, "quit_adv_b", 0, 0, 0, 0, 0, 0, 1, 1, 1),
++  ("party_window_b", 0, "party_window_b", 0, 0, 0, 0, 0, 0, 1, 1, 1),
++  ("party_member_button", 0, "party_member_button", 0, 0, 0, 0, 0, 0, 1, 1, 1),
++  ("party_member_button_pressed", 0, "party_member_button_pressed", 0, 0, 0, 0, 0, 0, 1, 1, 1),
+ ]
+\ No newline at end of file

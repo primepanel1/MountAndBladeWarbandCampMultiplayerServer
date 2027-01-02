@@ -1505,6 +1505,7 @@ remote_player_menus = [
    "You have encountered another player: {s1}.{s2}",
    "none",
    [
+     (set_background_mesh, "mesh_pic_soldier_world_map"),
      (str_store_party_name, s1, "$g_encountered_party"),
      (party_get_slot, "$g_rp_duel_target", "$g_encountered_party", slot_party_rp_player),
      (assign, "$g_rp_fight_ui", 0),
@@ -1698,6 +1699,7 @@ remote_player_menus = [
    "{s1} {s2}",
    "none",
    [
+     (set_background_mesh, "mesh_pic_messenger"),
      (assign, "$g_rp_name_of", "$g_rp_offer_player"),
      (call_script, "script_remote_player_store_name"),
      (try_begin),

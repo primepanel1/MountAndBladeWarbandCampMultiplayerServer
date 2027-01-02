@@ -1,10 +1,13 @@
 diff --git a/ID_meshes.py b/ID_meshes.py
-index 6078567..0cab640 100644
+index 6078567..0bc31d6 100644
 --- a/ID_meshes.py
 +++ b/ID_meshes.py
-@@ -643,3 +643,5 @@ mesh_flag_project_rb_miss = 641
+@@ -643,3 +643,8 @@ mesh_flag_project_rb_miss = 641
  mesh_flag_project_misses_end = 642
  mesh_quit_adv = 643
  mesh_quit_adv_b = 644
++mesh_party_window_b = 645
++mesh_party_member_button = 646
++mesh_party_member_button_pressed = 647
 +
 +
