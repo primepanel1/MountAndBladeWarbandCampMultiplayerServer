@@ -12,6 +12,7 @@
 !/installer/Setup.cs
 !/installer/requirements.txt
 !/installer/retired.txt
+!/installer/fonts/*
 !/requirements.txt
 !/requirements-dev.txt
 !/patches/litdum_src/*.patch

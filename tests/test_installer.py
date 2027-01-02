@@ -1,6 +1,8 @@
 """The installer: finding Steam, leaving its files alone, removing itself."""
+import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -186,3 +188,89 @@ def test_an_update_removes_what_earlier_versions_left(tmp_path):
     assert left == {"game", "game/own.txt", "server", "server/campaign", "server/campaign/secrets",
                     "server/campaign/secrets/admin.key"}
     assert not [n for n in names if (DEV / n).exists()]       # what we still ship is not on the list
+
+
+@pytest.fixture
+def setup_window(monkeypatch):
+    pytest.importorskip("PyQt5.QtWidgets")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    import setup_gui
+
+    monkeypatch.setattr(setup_gui.steam, "find", lambda: (None, None))
+    app = setup_gui.QApplication.instance() or setup_gui.QApplication([])
+    setup_gui.load_fonts()
+    window = setup_gui.Window()
+    window.timer.stop()
+    window.test_app = app           # lives as long as the window
+    return window
+
+
+def step_lines(role: str) -> list[str]:
+    """What install.py prints for its steps, in the order it does them."""
+    import install
+
+    source = inspect.getsource(install.install)
+    for name in ("unpack_wse2", "make_base", "native_item_ids", "make_runtimes", "compile_modules"):
+        source, n = re.subn(r"(?m)^ *setup\.%s\(.*$" % name, lambda _: inspect.getsource(getattr(setup_dev, name)), source)
+        assert n == 1, name
+    found = re.findall(r'step\("([^"]+)"|\\n=== ([^"]+)"', source)
+    lines = [a or b for a, b in found]
+    assert len(lines) == 13, lines
+    return [x for x in lines if role == "server" or x != "Setting up the world host"]
+
+
+class Output:
+    """install.py's process, as far as the window looks at it."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = [("%s\n" % x).encode() for x in lines]
+
+    def canReadLine(self):
+        return bool(self.lines)
+
+    def readLine(self):
+        return self.lines.pop(0)
+
+    def readAll(self):
+        return b""
+
+    def state(self):
+        return 0
+
+
+@pytest.mark.parametrize("role", ["player", "server"])
+def test_the_setup_window_follows_the_installation(setup_window, role):
+    w = setup_window
+    (w.player if role == "player" else w.server).setChecked(True)
+    w.start_steps()
+    seen = [w.at]
+    for line in step_lines(role):
+        w.process = Output(["", "=== " + line, "some other output"])
+        w.read()
+        seen.append(w.at)
+    assert seen == sorted(seen) and set(seen) == set(range(len(w.steps)))       # every step, none left out
+    w.finished(0, 0)
+    assert w.done and w.code_box.isHidden() is (role == "player") and w.back.isHidden()
+
+
+def test_a_broken_off_installation_says_why_and_can_be_repeated(setup_window):
+    w = setup_window
+    w.start_steps()
+    w.process = Output(["=== Applying our patches", "no space left"])
+    w.read()
+    w.finished(1, 0)
+    assert not w.done and w.at == 2 and "no space left" in w.log.toPlainText()
+    assert not any(x.isHidden() for x in (w.log, w.back, w.next, w.said))
+    w.start_steps()
+    assert w.at == 0 and w.list.count() == len(w.steps) and w.next.isHidden() and not w.log.toPlainText()
+
+
+def test_the_setup_window_has_its_fonts(setup_window):
+    import setup_gui
+
+    have = setup_gui.QFontDatabase().families()
+    assert setup_gui.TEXT in have and setup_gui.TITLE in have
+    files = {}
+    build_installer.add_source(files)
+    assert {"installer/fonts/" + n for n in ("Cinzel-600.ttf", "Manrope-500.ttf", "Manrope-700.ttf", "cinzel-OFL.txt",
+                                             "manrope-OFL.txt")} <= set(files)

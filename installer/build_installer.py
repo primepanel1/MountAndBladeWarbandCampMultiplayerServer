@@ -125,7 +125,10 @@ def main() -> int:
                     '[assembly: System.Reflection.AssemblyVersion("%s.0")]\n' % VERSION, encoding="ascii")
     subprocess.run([str(CSC), "/nologo", "/target:winexe", "/platform:x64", "/optimize", "/out:" + str(exe),
                     "/win32icon:" + str(DEV / "launcher" / "launcher.ico"),
-                    "/resource:%s,payload.zip" % (out / "payload.zip"), "/r:System.Windows.Forms.dll",
+                    "/resource:%s,payload.zip" % (out / "payload.zip"),
+                    "/resource:%s,title.ttf" % (DEV / "installer" / "fonts" / "Cinzel-600.ttf"),
+                    "/resource:%s,text.ttf" % (DEV / "installer" / "fonts" / "Manrope-500.ttf"),
+                    "/r:System.Windows.Forms.dll",
                     "/r:System.Drawing.dll", "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
                     str(DEV / "installer" / "Setup.cs"), str(info)], check=True)
     info.unlink()
