@@ -38,7 +38,7 @@ def start(server, *slots, hour=100):
 
 
 def of(p, kind):
-    return [e[2] for e in list(p.events) if e[1] == kind]
+    return p.heard(kind)
 
 
 def sieges(p):

@@ -26,12 +26,12 @@ def known(server, roll):
 
 def news(p):
     """The newest TAV: [taken, companions, played]"""
-    got = [e[2] for e in list(p.events) if e[1] == "TAV"]
+    got = p.heard("TAV")
     return got[-1].split("|")[1:] if got else None
 
 
 def hired(p):
-    return [e[2] for e in list(p.events) if e[1] == "HIRED"]
+    return p.heard("HIRED")
 
 
 def test_everybody_gets_the_same_town_table(server):
@@ -101,10 +101,10 @@ def test_a_companion_follows_one_player(server):
     host, (a, b) = start(server, 0, 1)
     a.event("COMP", "240/241")
     wait_for(lambda: news(b) and news(b)[1] == "240:0/241:0", what="the first claim")
-    before = len([e for e in b.events if e[1] == "TAV"])
+    before = len(b.heard("TAV"))
     b.event("COMP", "241/242")
     wait_for(lambda: news(a) and news(a)[1] == news(b)[1] == "240:0/241:0/242:1", what="only the free one")
-    assert len([e for e in b.events if e[1] == "TAV"]) > before
+    assert len(b.heard("TAV")) > before
     # as long as his game has not let go of the other's companion, nothing is saved
     b.event("PSAVE", state(241, 242))
     b.event("PSAVE", state(242, gold=70))
@@ -119,9 +119,9 @@ def test_a_refused_claim_is_answered_even_if_nothing_changed(server):
     host, (a, b) = start(server, 0, 1)
     a.event("COMP", "240")
     wait_for(lambda: news(b) and news(b)[1] == "240:0", what="the claim")
-    before = len([e for e in b.events if e[1] == "TAV"])
+    before = len(b.heard("TAV"))
     b.event("COMP", "240")
-    wait_for(lambda: len([e for e in b.events if e[1] == "TAV"]) > before, what="an answer")
+    wait_for(lambda: len(b.heard("TAV")) > before, what="an answer")
 
 
 def test_a_tournament_once_for_each_player(server):
@@ -182,7 +182,7 @@ def test_quests_come_back_with_the_character(server):
     a.event("PSAVE", state())
     wait_for(lambda: server.hub.player_state.get(0) and server.db.load_quests(0), what="both are stored")
     a.event("HELLO", "lua")
-    wait_for(lambda: [e[2] for e in a.events if e[1] == "QRESTORE"] == ["-", QUEST], what="the quests")
+    wait_for(lambda: a.heard("QRESTORE") == ["-", QUEST], what="the quests")
 
 
 def test_quests_without_a_character_are_not_given(server):
@@ -198,4 +198,4 @@ def test_a_freed_lord_is_only_passed_on_if_he_is_there(server):
     for wish in ("301,24", "300,25", "999,24", "300;24", "300,24"):
         a.event("FREE", wish)
     assert host.wait_event("FREE") == "300,24"
-    assert len([e for e in host.events if e[1] == "FREE"]) == 1
+    assert len(host.heard("FREE")) == 1

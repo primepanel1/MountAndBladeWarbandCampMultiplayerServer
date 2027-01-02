@@ -121,7 +121,7 @@ def test_nobody_attacks_what_he_has_not_met(server, monkeypatch):
     def attack(what):
         a.event("PVE", what)
         n = len(seen) + 1
-        seen.append(wait_for(lambda: [e[2] for e in a.events if e[1] == "PVR"][n - 1:], what="the answer")[0])
+        seen.append(wait_for(lambda: a.heard("PVR")[n - 1:], what="the answer")[0])
         return seen[-1].rsplit("|", 1)[1]
 
     assert attack("1|L|301") == "they are too far away"

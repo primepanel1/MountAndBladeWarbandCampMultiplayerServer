@@ -25,7 +25,7 @@ def men(state):
 
 
 def told(game, kind="TOLL"):
-    return [e[2] for e in game.p.events if e[1] == kind]
+    return game.p.heard(kind)
 
 
 # ---- the sum itself ----
@@ -126,7 +126,7 @@ def test_troops_he_sent(server):
     host.event("PVR", "%s|0|E|11:6/12:5|11:3|2|3|0||21:2|21:3|" % req)
     a.p.wait_event("PVR")
     assert men(server.hub.player_state[0]) == {11: [14, 6]}
-    assert [e[1] for e in a.p.events if e[1] in ("TOLL", "PVR")] == ["TOLL", "PVR"]
+    assert [k for _id, k in dict.fromkeys(e[:2] for e in a.p.events) if k in ("TOLL", "PVR")] == ["TOLL", "PVR"]
 
 
 # ---- a battle between players ----

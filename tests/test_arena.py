@@ -27,7 +27,7 @@ def town(server):
 
 
 def heard(p, kind="ARENA"):
-    return [e[2] for e in list(p.events) if e[1] == kind]
+    return p.heard(kind)
 
 
 def enter(p):

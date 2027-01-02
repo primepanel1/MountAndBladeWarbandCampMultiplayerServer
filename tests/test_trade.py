@@ -42,7 +42,7 @@ class Game:
         self.p.event("TRD", "|".join(str(f) for f in fields))
 
     def events(self, what):
-        return [e[2].split("|", 1)[1] for e in list(self.p.events) if e[1] == "TRD" and e[2].split("|")[0] == what]
+        return [d.split("|", 1)[1] for d in self.p.heard("TRD") if d.split("|")[0] == what]
 
     def wait(self, what, match=lambda d: True):
         return wait_for(lambda: next((d for d in reversed(self.events(what)) if match(d)), None),

@@ -14,7 +14,7 @@ STACKS = "11:20:0/12:5:2"
 
 
 def got(p, kind):
-    return [e[2] for e in list(p.events) if e[1] == kind]
+    return p.heard(kind)
 
 
 def linked(server, *slots):

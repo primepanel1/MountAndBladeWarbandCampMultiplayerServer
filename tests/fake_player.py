@@ -20,7 +20,10 @@ def wait_for(cond, timeout: float = 5.0, what: str = "condition"):
     """Poll cond() until it is true; fail with a readable message."""
     end = time.time() + timeout
     while time.time() < end:
-        got = cond()
+        try:
+            got = cond()
+        except IndexError:          # the newest of what has not arrived yet
+            got = None
         if got:
             return got
         time.sleep(0.02)
@@ -102,6 +105,11 @@ class FakePlayer:
 
     def got(self, tag: str) -> list[str]:
         return [ln for ln in list(self.lines) if ln.split("|", 1)[0] == tag]
+
+    def heard(self, kind: str) -> list[str]:
+        """Data of the events of this type. What the server sent again because
+        an answer was late counts once, as in the game (others.lua)."""
+        return [data for _id, what, data in {e[0]: e for e in list(self.events)}.values() if what == kind]
 
     def wait_line(self, tag: str, match=lambda ln: True, timeout: float = 5.0) -> str:
         return wait_for(lambda: next((ln for ln in reversed(self.got(tag)) if match(ln)), None),
