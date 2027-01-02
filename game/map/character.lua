@@ -114,9 +114,13 @@ function poc_apply_character()
       end
     end)
   end
-  if type(apply_starter_kit) == "function" then
-    apply_starter_kit(data)
-  end
+  -- Gold, men and things come from the server (player.lua). The launcher waits
+  -- for this file: the player is on the map.
+  try_op(function()
+    local f = io.open("kit_applied.txt", "w")
+    f:write("1\n")
+    f:close()
+  end)
 end
 
 status("lua ready (Litdum dual + location presence + LitdumBattle)")

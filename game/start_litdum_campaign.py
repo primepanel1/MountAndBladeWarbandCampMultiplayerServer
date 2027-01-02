@@ -2,7 +2,7 @@
 """Launch one WSE2 LitdumSrc client for launcher HARITAYA CIK (Phase 11).
 
 Starts Location Manager + location bridge, installs presence/request lua,
-starter kit, and seamless menus. Does not start Phase 7 A/B dual.
+and the starter kit. Does not start Phase 7 A/B dual.
 """
 from __future__ import annotations
 
@@ -65,11 +65,11 @@ def _install_lua(mod: Path) -> None:
         except OSError:
             pass
     try:
-        from install_location_presence import install_presence_lua
+        from install_shared_places import install_request_lua
 
-        install_presence_lua(mod / "lua", "PlayerA")
+        install_request_lua(mod / "lua", "PlayerA")
     except Exception as exc:
-        print("WARN location presence:", exc)
+        print("WARN shared places:", exc)
 
 
 def _ensure_junction(src: Path, dest: Path) -> None:
@@ -115,17 +115,6 @@ def _start_phase11_services() -> None:
     print("Location bridge started (Phase 11).")
 
 
-def _ensure_seamless(mod: Path) -> None:
-    try:
-        if str(P11) not in sys.path:
-            sys.path.insert(0, str(P11))
-        from patch_seamless_menus import patch_mod
-
-        patch_mod(mod)
-    except Exception as exc:
-        print("WARN seamless patch:", exc)
-
-
 def launch_litdum_campaign():
     _ensure_poc_path()
     from start_pause_poc import (
@@ -150,7 +139,6 @@ def launch_litdum_campaign():
         install_boot_art()
     except Exception:
         restore_escape_buttons = None  # type: ignore
-    _ensure_seamless(OUT)
     _install_lua(OUT)
     hide_engine_menu(OUT / "game_variables.txt")
     if restore_escape_buttons:
@@ -170,12 +158,11 @@ def launch_litdum_campaign():
         except Exception:
             pass
     try:
-        from install_location_presence import ensure_location_mp, patch_location_ticks
+        from install_shared_places import ensure_location_mp
 
         ensure_location_mp()
-        patch_location_ticks(OUT)
     except Exception as exc:
-        print("WARN location ticks:", exc)
+        print("WARN shared places:", exc)
     print("Starting Phase 11 services…")
     _start_phase11_services()
     print("Starting WSE2, module", MOD)

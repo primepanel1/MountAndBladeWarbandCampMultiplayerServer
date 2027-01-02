@@ -73,7 +73,10 @@ class Alliances:
     def __init__(self, hub, name_of: Callable[[int], str]) -> None:
         self.hub, self.name_of = hub, name_of
         self._lock = threading.RLock()
-        self.same_side: Callable[[int, int], bool] = lambda a, b: False      # one kingdom (kingdom.py)
+        # kingdom.py puts its rules here: one kingdom, kingdoms at war, hours of sworn peace left
+        self.same_side: Callable[[int, int], bool] = lambda a, b: False
+        self.at_war: Callable[[int, int], bool] = lambda a, b: False
+        self.truce: Callable[[int, int], int] = lambda a, b: 0
         hub.on_event("ALLY", self._event)
         hub.on_hello.append(self.tell)
 
@@ -101,7 +104,22 @@ class Alliances:
         if code == ENDED:
             return "Your alliance with %s has just ended. You can attack in %d hours of game time." % (
                 self.name_of(other), left)
-        return ""
+        left = self.truce(slot, other)
+        return "Your kingdom and the one of %s have sworn peace for %d more hours of game time." % (
+            self.name_of(other), left) if left > 0 else ""
+
+    def part(self, one: int, other: int) -> None:
+        """War between their kingdoms ends what the two had agreed."""
+        row = self.hub.store.alliance(one, other)
+        if row is None or row["state"] not in ("asked", "allied"):
+            return
+        if row["state"] == "allied":             # nobody is attacked the same moment
+            self.hub.store.set_alliance(one, other, "ended", one, int(self.hub.world_hours))
+        else:
+            self.hub.store.end_alliance(one, other)
+        for p in (one, other):
+            if self.hub.link_up(p):
+                self.tell(p)
 
     def tell(self, slot: int) -> None:
         rows = []
@@ -125,6 +143,9 @@ class Alliances:
                 return
             if what == "break" and self.same_side(slot, other):
                 self._say(slot, "You belong to the same kingdom as %s." % him)
+                return
+            if what in ("ask", "yes") and self.at_war(slot, other):
+                self._say(slot, "Your kingdoms are at war.")
                 return
             if what == "ask" and code in (NONE, ENDED):
                 # Kept while an ended alliance still protects both of them.

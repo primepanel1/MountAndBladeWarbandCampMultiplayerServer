@@ -41,6 +41,7 @@ import kingdom
 import reach
 import siege
 import social
+import toll
 import towns
 import trade
 from protocol import (
@@ -525,7 +526,7 @@ WORLD = WorldState()
 LINK = None  # LinkHub, set in run_server
 ARENA = None      # arena.Arena
 DOORS = None      # reach.Doors
-TRADES = ALLIES = SIEGES = KINGDOMS = None  # trade.Trades, social.Alliances and siege.Sieges, set with it
+TRADES = TOLLS = ALLIES = SIEGES = KINGDOMS = None  # trade.Trades, toll.Tolls and so on, set with it
 
 
 def send_duel_events(events) -> None:
@@ -1293,9 +1294,8 @@ def on_join(slot: int, kind: str, data: str) -> None:
                 fight["armies"][str(slot)] = army
                 fight.setdefault("late", []).append(slot)
                 battle.give_name(fight, slot)
-                fight.setdefault("totals", {})[str(slot)] = audit.soldiers(LINK.player_state.get(slot, ""))
                 fight.setdefault("surgery", {})[str(slot)] = surgeon(slot)
-                battle.save_helper(cache, fight, slot, army)
+                battle.save_helper(cache, fight, slot, army, audit.worn(LINK.player_state.get(slot, "")))
     if why:
         LINK.send_event(slot, "MSG", "[WoR] " + why)
         return
@@ -1325,6 +1325,12 @@ def place_of(slot: int):
         return None if None in (st["x"], st["y"]) else (st["x"], st["y"])
 
 
+def captive(slot: int) -> bool:
+    """His game says that he is a prisoner."""
+    with WORLD._lock:
+        return bool(WORLD.players[slot_name(slot)].get("captive"))
+
+
 def in_battle(slot: int) -> bool:
     """Fighting, or his troops are on their way to a fight."""
     if LINK is not None and any(int(p["slot"]) == int(slot) for p in list(LINK.pve_pending.values())):
@@ -1346,19 +1352,22 @@ def faction_name(faction: int) -> str:
 
 
 def attach_link(hub) -> None:
-    global LINK, TRADES, ALLIES, SIEGES, KINGDOMS, ARENA, DOORS
+    global LINK, TRADES, TOLLS, ALLIES, SIEGES, KINGDOMS, ARENA, DOORS
     LINK = hub
     hub.place_of = place_of
     hub.on_hello.append(WORLD.starts_again)
     reach.Encounters(hub, place_of)
     DOORS = reach.Doors(place_of, reach.load_centers(HOST_MODULE / "parties.txt"), always_open())
     TRADES = trade.Trades(hub, lambda s: WORLD.name_of(s), why_no_trade)
+    TOLLS = toll.Tolls(hub, lambda s: WORLD.name_of(s), captive)
+    hub.take_losses = TOLLS.sent
     ALLIES = social.Alliances(hub, lambda s: WORLD.name_of(s))
     social.Chat(hub, lambda s: WORLD.name_of(s))
     hub.towns = towns.Towns(hub)
     ARENA = arena.Arena(hub, hub.towns, lambda s: WORLD.name_of(s), place_of,
                         lambda s: in_battle(s) or TRADES.busy(s), start_tournament)
     SIEGES = siege.Sieges(hub, lambda s: WORLD.name_of(s), ALLIES.allied, place_of, in_battle)
+    SIEGES.upgrades = siege.load_upgrades(HOST_MODULE / "troops.txt")
     KINGDOMS = kingdom.Kingdoms(hub, lambda s: WORLD.name_of(s), SIEGES, ALLIES, faction_name,
                                 lambda s: in_battle(s) or TRADES.busy(s))
     hub.on_pve_result = siege_sent_troops
@@ -1373,9 +1382,9 @@ def begin_battle(fight: dict) -> None:
     for s in battle.players(fight):
         battle.give_name(fight, s)
     if LINK is not None:
-        fight["totals"] = {str(s): audit.soldiers(LINK.player_state.get(s, "")) for s in battle.players(fight)}
         if not fight.get("tournament"):
             fight["surgery"] = {str(s): surgeon(s) for s in battle.players(fight)}
+            fight["gear"] = {str(s): audit.worn(LINK.player_state.get(s, "")) for s in battle.players(fight)}
     battle.save(battle_cache_dir(fight["server"]), fight)
     npc = fight["npc"]
     log_ok("BATTLE %s starts: %s vs %s -> %s:%s" % (
@@ -1386,15 +1395,11 @@ def begin_battle(fight: dict) -> None:
     schedule_battle_relaunch(fight)
 
 
-def note_battle_losses(fight: dict) -> None:
-    """The dead of the battle that just ended, for the check of the armies."""
+def settle_battle(fight: dict) -> None:
+    """What the battle that just ended costs its players."""
     text, _at = fight_result(fight)
-    if LINK is None or not text:
-        return
-    armies = battle.parse_result(text)["armies"]
-    for slot in battle.players(fight):
-        LINK.audit.expect_losses(slot, int((fight.get("totals") or {}).get(str(slot), 0)),
-                                 sum(row[1] for row in armies.get(slot, {}).values()))
+    if TOLLS is not None and text and not fight.get("tournament"):
+        TOLLS.battle(fight, battle.parse_result(text))
 
 
 def end_battle(fight: dict) -> None:
@@ -1443,7 +1448,7 @@ def run_battle(fight: dict, script: Path, finish=lambda fight: None) -> None:
         rc = subprocess.call([sys.executable, str(script)], cwd=str(script.parent),
                              env=dict(os.environ, WOR_BATTLE_SERVER=str(fight["server"])))
         (log_err if rc else log_ok)("BATTLE %s: %s ended with %s" % (fight["battle_id"], script.name, rc))
-        note_battle_losses(fight)
+        settle_battle(fight)
         finish(fight)
     except Exception as exc:  # noqa: BLE001  the next battle must still be able to start
         log_err("BATTLE %s failed: %r" % (fight["battle_id"], exc))

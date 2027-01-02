@@ -175,6 +175,18 @@ local function read_pass()
   return (line:gsub("%s+", ""))
 end
 
+-- "slot,item0,item1,item2,item3,head,body,foot,gloves,horse", -1 for none
+local function read_gear(val, gear)
+  local n = {}
+  for v in val:gmatch("-?%d+") do
+    n[#n + 1] = tonumber(v)
+  end
+  if #n == 10 then
+    gear[n[1]] = { item0 = n[2], item1 = n[3], item2 = n[4], item3 = n[5], head = n[6], body = n[7],
+      foot = n[8], gloves = n[9], horse = n[10] }
+  end
+end
+
 local function load_state()
   if state then
     return state
@@ -188,6 +200,7 @@ local function load_state()
   local a, b, humans, armies = {}, {}, {}, {}
   local siege, entries = false, {}
   local rounds, fighters = {}, { [0] = {}, [1] = {} }
+  local gear = {}
   for line in f:lines() do
     line = line:gsub("%s+", "")
     if line ~= "" and line:sub(1, 1) ~= "#" then
@@ -207,6 +220,8 @@ local function load_state()
           if slot then
             humans[tonumber(slot)] = { slot = tonumber(slot), team = tonumber(team), name = name }
           end
+        elseif key == "gear" then
+          read_gear(val, gear)
         elseif key == "siege" then
           siege = tonumber(val) == 1
         elseif key == "entries0" or key == "entries1" or key == "walls" then
@@ -246,6 +261,9 @@ local function load_state()
   if rounds[1] then
     armies = rounds[1]
   end
+  for slot, h in pairs(humans) do
+    h.gear = gear[slot]
+  end
   state = { a = a, b = b, humans = humans, armies = armies, siege = siege, entries = entries, belfry = a.belfry,
     rounds = rounds[1] and rounds, round = 1, fighters = fighters,
     most = { [0] = a.most0 or 1000, [1] = a.most1 or 1000 } }
@@ -275,6 +293,8 @@ local function try_connect(reason)
   status("CONNECT result ok=" .. tostring(ok) .. " err=" .. tostring(err))
 end
 
+local DRESS_SEC = 3
+local ready_since
 local function try_playable()
   if connect_count < 1 or spawn_tries >= 20 then
     return
@@ -286,6 +306,12 @@ local function try_playable()
       play_wait_logged = now
       status("play wait my_player=" .. tostring(me) .. " mission=" .. tostring(mission_seen))
     end
+    return
+  end
+  -- The server dresses him first: armour given to a man who already stands on
+  -- the field is not seen (2.1.2027, players fought half naked).
+  ready_since = ready_since or os.time()
+  if os.time() - ready_since < DRESS_SEC then
     return
   end
   spawn_tries = spawn_tries + 1
@@ -324,13 +350,23 @@ local function slot_item(side, ek)
   return -1
 end
 
+-- What a player fights with: his own things; a tournament gives him its arms.
+local function kit_of(st, who)
+  local side = who.team == 1 and st.b or st.a
+  if st.rounds or not who.gear then
+    return side
+  end
+  who.gear.troop_mp = side.troop_mp
+  if st.siege then
+    who.gear.horse = -1
+  end
+  return who.gear
+end
+
 local function apply_gear(player, side)
   if not side then
     return
   end
-  pcall(function()
-    return game.player_set_gold(player, 100000, 0)
-  end)
   local eks = { EK_ITEM0, EK_ITEM1, EK_ITEM2, EK_ITEM3, EK_HEAD, EK_BODY, EK_FOOT, EK_GLOVES, EK_HORSE }
   for i = 1, #eks do
     local ek = eks[i]
@@ -555,6 +591,15 @@ local function read_helpers(st)
       st.humans[slot] = { slot = slot, team = tonumber(team), name = name }
       helpers[slot] = {}
       status("helper " .. name .. " slot=" .. slot .. " may join team " .. team)
+    end
+  end
+  local gear = {}
+  for val in text:gmatch("gear=([-%d,]+)") do
+    read_gear(val, gear)
+  end
+  for slot, own in pairs(gear) do
+    if st.humans[slot] then
+      st.humans[slot].gear = own
     end
   end
   for owner, team, troop, n in text:gmatch("army=(%d+),(%d+),(%d+),(%d+)") do
@@ -1311,7 +1356,7 @@ local function dedicated_tick()
   for _, info in ipairs(humans) do
     local want = st.humans[info.slot or -1]
     if want then
-      local side = want.team == 1 and st.b or st.a
+      local side = kit_of(st, want)
       if info.team ~= want.team then
         pcall(function()
           return game.player_set_team_no(info.id, want.team)
@@ -1322,6 +1367,10 @@ local function dedicated_tick()
         status("team of player " .. info.id .. " (slot " .. want.slot .. ") " .. tostring(info.team) .. " -> " .. want.team)
         info.team = want.team
       end
+      -- The mission lets him carry what its money buys. It is shown in the
+      -- corner, where it means nothing: none while he is on the field.
+      local stands = not st.rounds and info.agent and info.agent >= 0 and cf("agent_is_alive", info.agent)
+      pcall(game.player_set_gold, info.id, stands and 0 or 1000000, 0)
       gear_ticks[info.id] = (gear_ticks[info.id] or 0) + 1
       if gear_ticks[info.id] <= 20 then
         apply_gear(info.id, side)

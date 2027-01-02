@@ -222,7 +222,7 @@ local function native_cmd_poll()
   end
 end
 
-local MAP_SCREEN = 6
+local MAP_SCREEN, TALK_SCREEN = 6, 12
 local link_io_err_logged = false
 local HOST_SCREEN_MS = 1500
 local host_screen_idx, host_screen_since = nil, 0
@@ -258,14 +258,26 @@ local function native_on_frame(idx)
   N_.hold_options()
   native_cmd_poll()
   link.start.frame(idx)
-  if idx ~= MAP_SCREEN then
+  if idx == MAP_SCREEN then
+    link.bar_frame()
+  else
     local ok, err = pcall(link_io_tick)
     if not ok and not link_io_err_logged then
       link_io_err_logged = true
       status("menu link ERROR " .. tostring(err))
     end
-    if world_started and not is_host() and N_.screen_name(idx) == "esc_menu" then
-      ok, err = pcall(pstate.esc_tick)
+    local name, save = N_.screen_name(idx), nil
+    if name == "party" then
+      _G.wor_siege.screen(name)
+    end
+    if name == "esc_menu" then
+      save = pstate.esc_tick
+    elseif name == "mission" or name == "game_menu" or idx == TALK_SCREEN then      -- the talk has no name
+      save = pstate.inside_tick
+    end
+    if save and world_started and not is_host() then
+      _G.wor_siege.screen(name)
+      ok, err = pcall(save, name)
       if not ok and not pstate.err_logged then
         pstate.err_logged = true
         status("player state ERROR " .. tostring(err))

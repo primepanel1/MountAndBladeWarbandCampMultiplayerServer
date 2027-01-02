@@ -19,22 +19,41 @@ MAX_INT = 2 ** 31 - 1
 
 # One save (about ten seconds) may never add more than this ...
 STEP = {"gold": 100_000, "soldiers": 300, "items": 400_000, "attributes": 10, "skills": 15, "proficiencies": 400,
-        "experience": 500_000, "soldier_xp": 2_000_000, "stuffed": 0, "renown": 500}
+        "experience": 500_000, "soldier_xp": 2_000_000, "stuffed": 0, "renown": 500, "honor": 60, "right_to_rule": 40,
+        "relation": 100, "enterprises": 3}
 # ... and more than this within WINDOW_SEC is worth a look.
 WINDOW = {"gold": 25_000, "soldiers": 120, "items": 100_000, "attributes": 5, "skills": 10, "proficiencies": 200,
-          "experience": 100_000, "soldier_xp": 400_000, "renown": 500}
+          "experience": 100_000, "soldier_xp": 400_000, "renown": 500, "honor": 60, "right_to_rule": 40, "relation": 150,
+          "enterprises": 6}
 WINDOW_SEC = 600.0
 UNIT = {"gold": "gold", "soldiers": "soldiers", "items": "worth of items", "attributes": "attribute points",
         "skills": "skill points", "proficiencies": "weapon skill points", "experience": "experience",
         "soldier_xp": "experience of the soldiers", "stuffed": "item(s) holding more than fits in them",
-        "renown": "renown"}
-START_RENOWN = 2500           # a new player, and a state from before renown was kept
+        "renown": "renown", "honor": "honour", "right_to_rule": "right to rule", "relation": "relation with a place",
+        "enterprises": "enterprise(s)"}
+OLD_RENOWN = 2500             # a state from before renown was kept (0.13)
+
+# What a new player has, as his game reports it (game/map/player.lua), without
+# the place. The server says it, so nobody writes himself a better one. Sixteen
+# men cost 32 a week and a week is four minutes: the gold is enough to look
+# around, a bigger army has to be earned.
+START_GOLD, START_RENOWN, START_MEN = 1000, 0, "46:12/47:4"      # Swadian recruits, militia
+START_ITEMS = ("0:625:0:0/1:742:0:0/2:786:0:0/3:163:0:30"        # sword, shield, hunting bow, arrows
+               "/4:458:0:0/5:228:0:0/6:191:0:0/8:131:0:0"        # leather cap, jerkin, boots, saddle horse
+               "/10:121:0:50/11:110:0:50")                       # bread, smoked fish
+_START = "%%s|%%s|%d|%s|%s|-|?|-|%%s|-|0|%d" % (START_GOLD, START_MEN, START_ITEMS, START_RENOWN)
+START = _START % ("", "", "")      # he stays where his game put him, as the man he made in the launcher
+START_KNOWN = _START % (0, 0, "0:0:0:0:0:4,4,4,4:0:15,15,15,15,15,15")
 FULL = 4                      # a large bag holds more than a plain one, but not this many times
 LOSS_WAIT_SEC = 60.0          # the game has this long to take the dead off
 
 _NUM = r"-?\d{1,10}"
 _LIST = r"(?:-|(?:%s)(?:/(?:%s))*)?"
 _CHAR = r"\d+(?::\d{1,10}){4}(?::\d{1,4}(?:,\d{1,4}){0,63}){3}"
+_DEED = r"w\d{1,6}|g[a-z_]{1,60},-?\d{1,10}|[ctb]\d{1,4}(?:,\d{1,3}=-?\d{1,10})+"
+_ITEM = r"\d{1,3}:\d{1,6}:\d{1,4}:\d{1,6}"
+_BOX = r"\d{1,4},\d{1,10},(?:-|%s(?:/%s)*)" % (_ITEM, _ITEM)
+S_RELATION, S_ENTERPRISE = "26", "137"     # slots of a town
 
 
 def _list(token: str) -> str:
@@ -44,7 +63,7 @@ def _list(token: str) -> str:
 FIELDS = [re.compile(p, re.ASCII) for p in (
     _NUM, _NUM, r"\d{1,10}",                          # x, y, gold
     _list(r"\d{1,6}:\d{1,6}(?::\d{1,6})?"),           # soldiers: troop:n[:wounded]
-    _list(r"\d{1,3}:\d{1,6}:\d{1,4}:\d{1,6}"),        # inventory: slot:item:modifier:amount
+    _list(_ITEM),                                     # inventory: slot:item:modifier:amount
     _list(r"\d{1,6}"),                                # companions
     r"\?|" + _list(r"\d{1,6}:-?\d{1,6}"),             # relations
     _list(r"\d{1,6}:\d{1,6}"),                        # prisoners
@@ -52,6 +71,8 @@ FIELDS = [re.compile(p, re.ASCII) for p in (
     _list(r"\d{1,6}:\d{1,10}"),                       # soldier experience
     r"\d{1,10}",                                      # number of the last trade (trade.py)
     r"\d{1,7}",                                       # renown
+    r"(?:-|(?:%s)(?:;(?:%s))*)?" % (_DEED, _DEED),    # what he has made of himself (game/map/deeds.lua)
+    r"(?:-|%s(?:;%s)*)?" % (_BOX, _BOX),              # his chest and the stores of his enterprises
 )]
 
 
@@ -90,9 +111,27 @@ def problem(text: str) -> str:
     for i, (part, rule) in enumerate(zip(parts, FIELDS)):
         if not rule.fullmatch(part):
             return "field %d is not valid: %s" % (i + 1, ascii(part[:300]))
-    if int(parts[2]) > MAX_INT:
-        return "field 3 is not valid"
+    if int(parts[2]) > MAX_INT or any(int(b.split(",")[1]) > MAX_INT for b in _boxes(parts)):
+        return "more gold than there is"
     return ""
+
+
+def _boxes(parts: List[str]) -> List[str]:
+    return [b for b in parts[13].split(";") if "," in b] if len(parts) > 13 else []
+
+
+def _deeds(text: str) -> Dict[str, object]:
+    """Honour, right to rule, his relation with each place, how many enterprises."""
+    parts, out = text.split("|"), {"honor": 0, "right_to_rule": 0, "enterprises": 0, "relation": {}}
+    for e in parts[12].split(";") if len(parts) > 12 else []:
+        head, *row = e.split(",")
+        if head in ("gplayer_honor", "gplayer_right_to_rule"):
+            out[head[8:]] = int(row[0])
+        elif head[:1] == "c":
+            slots = dict(s.split("=") for s in row)
+            out["relation"][head] = int(slots.get(S_RELATION, 0))
+            out["enterprises"] += int(slots.get(S_ENTERPRISE, 0)) > 0
+    return out
 
 
 def soldiers(text: str) -> int:
@@ -100,9 +139,19 @@ def soldiers(text: str) -> int:
     return sum(int(s.split(":")[1]) for s in parts[3].split("/") if ":" in s) if len(parts) > 3 else 0
 
 
+def worn(text: str) -> List[int]:
+    """What he has on, for a battle: four weapons, head, body, feet, hands, horse; -1 for none."""
+    out, parts = [-1] * 9, str(text).split("|")
+    for item in parts[4].split("/") if len(parts) > 4 and parts[4] != "-" else ():
+        slot, kind = (item.split(":") + ["-1"])[:2]
+        if slot.isdigit() and int(slot) < 9:
+            out[int(slot)] = int(kind)
+    return out
+
+
 def _renown(text: str) -> int:
     parts = text.split("|")
-    return int(parts[11]) if len(parts) > 11 else START_RENOWN
+    return int(parts[11]) if len(parts) > 11 else OLD_RENOWN
 
 
 def party_skill(text: str, skill: int) -> int:
@@ -146,7 +195,8 @@ class Audit:
     def _owned(self, text: str) -> Dict[str, int]:
         parts = text.split("|")
         items = stuffed = 0
-        for it in (parts[4].split("/") if len(parts) > 4 else []):
+        boxes = [b.split(",") for b in _boxes(parts)]
+        for it in (parts[4].split("/") if len(parts) > 4 else []) + [i for b in boxes for i in b[2].split("/")]:
             f = it.split(":")
             if len(f) == 4:
                 kind, amount = int(f[1]), int(f[3])
@@ -155,19 +205,23 @@ class Audit:
                 items += int(self.prices.get(kind, 0) * (max(1.0, amount / holds) if holds else 1))
                 stuffed += bool(holds and amount > holds * FULL)
         xp = parts[9].split("/") if len(parts) > 9 else []
-        return {"gold": int(parts[2]), "soldiers": soldiers(text), "items": items, "stuffed": stuffed,
+        return {"gold": int(parts[2]) + sum(int(b[1]) for b in boxes), "soldiers": soldiers(text), "items": items, "stuffed": stuffed,
                 "soldier_xp": sum(int(s.split(":")[1]) for s in xp if ":" in s)}
 
     def _grown(self, old: str, new: str) -> Dict[str, int]:
-        now, before = self._owned(new), self._owned(old) if old else {}
-        out = {k: v - before.get(k, 0) for k, v in now.items()}
+        now, before = self._owned(new), self._owned(old)
+        out = {k: v - before[k] for k, v in now.items()}
         # Buying turns gold into items and selling items into gold.
         if out["items"] > 0 > out["gold"]:
             out["items"] = max(0, out["items"] + out["gold"])
         out["renown"] = _renown(new) - _renown(old)
-        a, b = _experience(old.split("|")) if old else {}, _experience(new.split("|"))
+        a, b = _deeds(old), _deeds(new)
+        for k in ("honor", "right_to_rule", "enterprises"):
+            out[k] = b[k] - a[k]
+        out["relation"] = max([v - a["relation"].get(c, 0) for c, v in b["relation"].items()] or [0])
+        a, b = _experience(old.split("|")), _experience(new.split("|"))
         out["experience"] = max([b[t] - a[t] for t in b if t in a] or [0])
-        a, b = _characters(old.split("|")) if old else {}, _characters(new.split("|"))
+        a, b = _characters(old.split("|")), _characters(new.split("|"))
         for i, k in enumerate(("attributes", "skills", "proficiencies")):
             out[k] = max([b[t][i] - a[t][i] for t in b if t in a] or [0])
         return out
@@ -187,7 +241,9 @@ class Audit:
         bad = problem(new)
         if bad:
             return REJECT, bad
-        grown = self._grown(old if old and not problem(old) else "", new)
+        if not old or problem(old):
+            old = START_KNOWN
+        grown = self._grown(old, new)
         known = min(self._allowed.get(slot, 0), max(grown["soldiers"], 0))
         if known:
             grown["soldiers"] -= known
@@ -197,15 +253,14 @@ class Audit:
             return (REJECT if self.mode == "block" else FLAG), ", ".join(over)
         now = time.time()
         found = []
-        if old:
-            log = [e for e in self._growth.get(slot, []) if now - e[0] < WINDOW_SEC]
-            log.append((now, grown))
-            self._growth[slot] = log
-            for k, limit in WINDOW.items():
-                total = sum(g[k] for _t, g in log)
-                if total > limit and now - self._told.get((slot, k), 0.0) > WINDOW_SEC:
-                    self._told[slot, k] = now
-                    found.append("%d %s in %d minutes" % (total, UNIT[k], WINDOW_SEC / 60))
+        log = [e for e in self._growth.get(slot, []) if now - e[0] < WINDOW_SEC]
+        log.append((now, grown))
+        self._growth[slot] = log
+        for k, limit in WINDOW.items():
+            total = sum(g[k] for _t, g in log)
+            if total > limit and now - self._told.get((slot, k), 0.0) > WINDOW_SEC:
+                self._told[slot, k] = now
+                found.append("%d %s in %d minutes" % (total, UNIT[k], WINDOW_SEC / 60))
         loss = self._losses.get(slot)
         if loss and now - loss[0] >= LOSS_WAIT_SEC:
             del self._losses[slot]

@@ -143,6 +143,20 @@ def hunted(p):
     return next((i for i, x in p.W.parties.items() if x.tpl == 31 or x.tpl == 16), None)
 
 
+@pytest.mark.parametrize("leader, whose", [(345, 345), (-1, 1)])
+def test_a_patrol_of_the_world_is_not_the_players(play, leader, whose):
+    """2.1.2027: he paid all of them, and was told that they left him when he could not."""
+    p = play("-")
+    p.rt.execute("game.op.faction_get_slot = function(f, s) return f == 16 and s == 11 and %d or 0 end" % leader)
+    patrol = BANDITS.replace("NQ|1|0|%d,31,16,15,", ";%d,31,16,7,") % 78
+    p.keep.append(BANDITS % 77 + patrol)
+    p.link(*p.keep)
+    for _ in range(300):
+        p.frame()
+    owners = [x.slots[300] for x in p.W.parties.values() if x.tpl == 31]
+    assert sorted(owners, key=str) == [whose, None]
+
+
 def test_a_hunted_party_of_the_shared_world_is_found_again(play):
     p = play("q53,1,300,Hunt them,8=n77")
     assert p.g.quests[53].st == 1 and "8=n77" in p.told()

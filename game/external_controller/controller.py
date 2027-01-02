@@ -30,7 +30,7 @@ def pve_done(fight: dict) -> None:
     """After a fight against a world party: its dead go to the world host
     (PVA), which applies them to the real party; every player gets his share
     of the enemy's dead and wounded, by the soldiers he brought (PVM). The
-    players' own dead are applied by their battle bridges as after a duel."""
+    players' own dead are off their records already (toll.py)."""
     if fight.get("tournament"):
         p7c.tournament_over(fight)
     if not fight.get("npc"):
@@ -58,6 +58,8 @@ def pve_done(fight: dict) -> None:
             out["won"], fmt(share["dead"]), out["left"], fmt(share["wounded"]),
             npc["kind"], npc["id"], p7c.battle.count(out["dead"]), share["percent"],
             fmt(npc["stacks"]), fmt(share["army"]), fmt(share["friends"])))
+        if out["won"] == 0:
+            p7c.TOLLS.beat(slot, npc["kind"], npc["id"])
 
 
 def schedule_battle_relaunch(fight: dict) -> None:

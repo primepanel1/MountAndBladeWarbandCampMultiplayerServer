@@ -263,3 +263,50 @@ def test_the_lords_are_where_the_server_thinks():
     import kingdom
     ids = dict(re.findall(r"trp_(\w+) = (\d+)", (SRC / "ID_troops.py").read_text(encoding="utf-8")))
     assert kingdom.KNIGHTS == range(int(ids["knight_1_1"]), int(ids["kingdom_1_pretender"]))
+
+
+# ---- two kingdoms of players ----
+TWO = "0:2:0:0:900:10:15.100,39.90::%s:-1:Rivendell;1:3:1:1,2:0:10:38.90:::-1:Gondor"
+
+
+def test_their_war_is_seen_on_the_map(m, host):
+    for game in (m, host):
+        game.kingdoms(TWO % "")
+        assert game.relation(38, 39) == game.relation(39, 38) == -40
+    assert (m.relation(39, 13), m.relation(38, 13)) == (-40, 100)
+    m.kingdoms(TWO.replace("15.100,39.90", "15.100").replace("38.90", "") % "")
+    assert m.relation(38, 39) == m.relation(39, 13) == 0
+
+
+def test_war_and_peace_with_another_player(m):
+    m.kingdoms(TWO.replace("15.100,39.90", "").replace("38.90", "") % "")
+    assert m.pick("War and peace")
+    m.pick("Declare war on Gondor")
+    m.kingdoms(TWO % "")
+    assert "At war with Gondor" in m.menu()[0] or m.pick("Go back")
+    m.g.wor_king_open()
+    m.pick("War and peace")
+    assert not [r for r in m.menu()[1] if "Rivendell" in r]
+    m.pick("Offer peace to Gondor")
+    m.kingdoms(TWO % "39.300")
+    m.g.wor_king_open()
+    assert "At war with Gondor, who offers peace" in m.menu()[0]
+    m.pick("War and peace")
+    m.pick("Accept the peace offer of Gondor")
+    assert m.sent("KING") == ["war|39", "peace|39", "peace|39"]
+
+
+def test_the_banner_of_the_kingdom(m):
+    m.kingdoms(MINE)
+    m.pick("Choose the banner of the kingdom")
+    assert m.G.g_rp_king_banner == 1
+    banner = m.kg.banner
+    assert (banner(0), banner(1), banner(7)) == (0, 0, 7)
+    m.rt.execute("troops[0] = troops[0] or {}; troops[0][13] = 270")
+    assert (banner(0), banner(1)) == (18, 18)               # his own game knows it first
+    m.say("KGT", "99|120|%s||0||0.18,1.18,7.30" % MINE)
+    assert (banner(1), banner(7)) == (18, 30)
+    m.news(owners="45:1:15")
+    m.W.parties[45].fac = 38
+    m.later(2500)
+    assert m.W.parties[45].flag == 18

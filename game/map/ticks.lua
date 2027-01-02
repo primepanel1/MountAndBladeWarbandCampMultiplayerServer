@@ -34,6 +34,49 @@ local function speed_tick(t)
   run_script("remote_player_block_speedup")
 end
 
+-- ---- The buttons under the map ----
+-- Who stands still waits (module: pause_poc_simple_triggers), so that his map goes
+-- on. The engine takes the first click then as the end of the waiting, and half a
+-- second later he waits again: Camp, Reports, Inventory and Party never opened.
+-- So the waiting ends as soon as the mouse is on the buttons, for BAR_MS at most:
+-- the time stands still meanwhile. The same for the keys of these screens.
+local BAR_HIGH, BAR_MS, KEY_MS, BAR_FRAMES = 0.045, 4000, 1000, 24
+local KEYS, MOUSE_LEFT = { 0x17, 0x19, 0x2e, 0x31, 0x10 }, 0xe0      -- i p c n q
+local bar = { on = false, till = 0 }
+
+local function bar_tick()
+  local t = now_ms()
+  game.set_fixed_point_multiplier(1000)
+  game.mouse_get_position(50)
+  local on = lhs("position_get_y", 50) / 1000 < BAR_HIGH
+  if on ~= bar.on or (on and cf("key_clicked", MOUSE_LEFT)) then
+    bar.on, bar.till = on, on and t + BAR_MS or 0
+  end
+  for _, key in ipairs(KEYS) do
+    if cf("key_clicked", key) then
+      bar.till = math.max(bar.till, t + KEY_MS)
+    end
+  end
+  if t < bar.till then
+    if gv("g_pause_poc_waiting", 0) ~= 0 then
+      game.rest_for_hours(0, 0, 0)
+    end
+    sv("g_pause_poc_grace", BAR_FRAMES)
+  end
+end
+
+-- Every frame on the map, in a player's game.
+function link.bar_frame()
+  if bar.off or not world_started or is_host() then
+    return
+  end
+  local ok, err = pcall(bar_tick)
+  if not ok then
+    bar.off = true
+    status("map buttons ERROR " .. tostring(err))
+  end
+end
+
 function link_tick()
   local t = now_ms()
   if not link.me and gv("g_rp_local_slot", -1) == 100 then

@@ -28,6 +28,9 @@ game/LITYUM.txt
 game/build_d43plus.py
 game/build_lityum.py
 game/decompile_litdum.py
+game/install_location_presence.py
+game/lua_dual.lua
+game/lua_location_presence.lua
 game/patch_encounter_notify.py
 game/start_lityum.py
 game/start_server_hub.bat
@@ -51,8 +54,8 @@ server/campaign/patch_phase7_module.py
 server/campaign/setup_runtime.py
 server/campaign/start_phase7.py
 server/towns/PHASE10.txt
-game/lua_dual.lua
 server/towns/manager/PHASE11.txt
+server/towns/manager/patch_seamless_menus.py
 start_client_classic.bat
 start_console_hub.bat
 start_server_classic.bat

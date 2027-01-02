@@ -357,3 +357,61 @@ def test_the_game_starts_itself_from_the_main_menu(tmp_path, monkeypatch):
         world.rt.globals().poc_connect()         # the module's own tick does not take that back
         native.frame(4)
     assert ready.read_text().strip() == "started" and native.clicks == 2
+
+
+BAR = """
+W.rests, W.down = 0, {}
+local G = game.gvar
+G.g_pause_poc_waiting, G.g_pause_poc_grace = 1, 0
+function game.mouse_get_position(r) W.pos[r] = { x = 150, y = W.mouse_y } end
+function game.rest_for_hours(h) W.rests = W.rests + 1; G.g_pause_poc_waiting = 0 end
+function game.key_clicked(key) return W.down[key] == true end
+-- One frame of the map, and the module's own trigger after it.
+function W.bar(ms)
+  W.t = W.t + ms
+  fake_native.frame(6)
+  if G.g_pause_poc_grace > 0 then
+    G.g_pause_poc_grace = G.g_pause_poc_grace - 1
+  else
+    G.g_pause_poc_waiting = 1
+  end
+end
+"""
+
+
+def test_the_buttons_under_the_map_work_while_he_stands_still(tmp_path, monkeypatch):
+    (tmp_path / "wor_native.lua").write_text(NATIVE.replace("local M = {", "local M = { stack = {},"))
+    world = World(tmp_path, monkeypatch)
+    lua, W, G = world.rt.globals(), world.W, world.G
+    lua.fake_native.names[6] = "map"
+    world.rt.execute(BAR)
+    world.link("ME|0|Me")
+    world.frame()
+
+    def frames(ms):
+        for _ in range(ms // 16):
+            W.bar(16)
+
+    W.mouse_y = 400                              # somewhere on the map: he waits
+    frames(1000)
+    assert W.rests == 0 and G.g_pause_poc_waiting == 1
+    W.mouse_y = 20                               # on the buttons: the waiting is over, so a click counts
+    frames(3900)
+    assert W.rests == 1 and G.g_pause_poc_waiting == 0
+    frames(1000)                                 # he only left the mouse there: the time goes on
+    assert W.rests == 1 and G.g_pause_poc_waiting == 1
+    W.down[0xe0] = True                          # he clicks after all
+    frames(16)
+    W.down[0xe0] = False
+    frames(1000)
+    assert W.rests == 2 and G.g_pause_poc_waiting == 0
+    W.mouse_y = 400
+    frames(600)
+    assert G.g_pause_poc_waiting == 1
+    W.down[0x17] = True                          # the key of the inventory
+    frames(16)
+    W.down[0x17] = False
+    frames(900)
+    assert W.rests == 3 and G.g_pause_poc_waiting == 0
+    frames(700)
+    assert G.g_pause_poc_waiting == 1

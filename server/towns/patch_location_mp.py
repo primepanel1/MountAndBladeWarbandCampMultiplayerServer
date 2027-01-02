@@ -200,7 +200,7 @@ def install_lua(mod: Path) -> None:
     lua_dir = mod / "lua"
     lua_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(P10 / "lua_location.lua", lua_dir / "main.lua")
-    for name in ("location_registry.lua", "spawn_profiles.lua"):
+    for name in ("location_registry.lua", "spawn_profiles.lua", "people.lua"):
         src = P10 / name
         if src.is_file():
             shutil.copy2(src, lua_dir / name)
@@ -450,6 +450,16 @@ def patch_escape_quit_to_lua(prsnt_path: Path, qs_path: Path) -> int:
     return qstr
 
 
+def name_the_way_out(path: Path) -> None:
+    """The Esc menu's only line."""
+    text = path.read_text(encoding="utf-8")
+    new = re.sub(r"(?m)^str_quit .*$", "str_quit Back_to_the_map", text)
+    if "str_quit Back_to_the_map" not in new:
+        raise RuntimeError("no str_quit in " + str(path))
+    if new != text:
+        path.write_text(new, encoding="utf-8")
+
+
 def patch_all(mod: Path | None = None) -> int:
     mod = mod or MOD
     if not mod.is_dir():
@@ -463,6 +473,7 @@ def patch_all(mod: Path | None = None) -> int:
     patch_presentations(mod / "presentations.txt", mod / "quick_strings.txt")
     patch_questions(mod / "presentations.txt")
     patch_escape_menu_quit_only(mod / "presentations.txt")
+    name_the_way_out(mod / "strings.txt")
     patch_escape_quit_to_lua(mod / "presentations.txt", mod / "quick_strings.txt")
     qstr = patch_simple_triggers(mod / "simple_triggers.txt", mod / "quick_strings.txt", "poc_dedicated_tick")
     patch_mission_lua_tick(

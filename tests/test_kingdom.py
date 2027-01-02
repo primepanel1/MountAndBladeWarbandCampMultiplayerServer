@@ -419,7 +419,7 @@ def test_a_lord_joins_and_is_paid(server):
     wait_for(lambda: of(b, "KLORD") == ["yes|300|Rivendell"], what="the news")
     v = kingdoms().all[0]
     assert (v["treasury"], v["lords"]) == (3000, {LORD: 16})
-    wait_for(lambda: of(host, "KGT")[-1].endswith("|300.38"), what="the world host")
+    wait_for(lambda: of(host, "KGT")[-1].split("|")[5] == "300.38", what="the world host")
     kingdoms().dice.randrange = lambda n: 1
     after(server, 7)
     assert v["treasury"] >= 3000 - kingdom.LORD_PAY and v["lords"]
@@ -437,7 +437,7 @@ def test_an_unpaid_lord_goes_home(server):
     after(server, 7)
     assert not kingdoms().all[0]["lords"] and kingdoms().home == {LORD: 16}
     wait_for(lambda: "left|300|Rivendell" in of(a, "KLORD"), what="the news")
-    wait_for(lambda: of(host, "KGT")[-1].endswith("|300.16"), what="the world host")
+    wait_for(lambda: of(host, "KGT")[-1].split("|")[5] == "300.16", what="the world host")
     host.table("NL", host.epoch, "%d,16,-1" % LORD)
     wait_for(lambda: not kingdoms().home, what="his return")
 
@@ -499,3 +499,115 @@ def test_a_kingdom_from_before_there_were_lords(start_server):
     server.db.save_world({"kingdoms": json.dumps(row)})
     start_server()
     assert kingdoms().all[0]["lords"] == {} == kingdoms().all[0]["asked"]
+
+
+# ---- two kingdoms of players ----
+HIS, HERS = kingdom.FACTION, kingdom.FACTION + 1
+
+
+def two(server, *more):
+    """Player 0 is king of Rivendell, player 1 queen of Gondor; `more` serve Gondor."""
+    host, players = king(server, 0, 1, *more, others=False)
+    owns(1, OTHER)
+    players[1].event("KING", "found|3|Gondor")
+    wait_for(lambda: kingdoms().of(1) == 1, what="the second kingdom")
+    for s in more:
+        with kingdoms()._lock:
+            kingdoms().all[1]["members"].append(s)
+    return host, players
+
+
+def done(p, *orders):
+    """Say it and wait until the server has heard it."""
+    for order in orders:
+        eid = p.event("KING", order)
+        p.wait_line("ACK", lambda s: s == "ACK|" + eid)
+
+
+def test_a_war_between_players_is_one_for_both(server):
+    host, (a, b, c) = two(server, 2)
+    server.hub.store.set_alliance(0, 2, "allied", 0, 0)
+    server.hub.store.set_alliance(0, 1, "asked", 0, 0)
+    table(server, host, rows(faction=LANDS) + ";46,37,0,50,0,11:5:0")
+    a.event("SIEGE", "start|%d" % OTHER)
+    says(a, "at peace with Gondor")
+    done(a, "war|39", "war|38", "war|41")
+    assert 39 in kingdoms().all[0]["wars"] and kingdoms().all[1]["wars"].keys() == {15, 38}
+    for p in (a, b, c):
+        says(p, "Rivendell has declared war on Gondor!")
+    # Who was an ally is none any more, but nobody is attacked the same moment.
+    allies = controller.ALLIES
+    assert not allies.allied(0, 2) and "just ended" in allies.why_no_attack(0, 2)
+    assert server.hub.store.alliance(0, 1) is None
+    a.event("ALLY", "ask|1")
+    says(a, "Your kingdoms are at war")
+    a.event("SIEGE", "start|%d" % OTHER)
+    wait_for(lambda: OTHER in controller.SIEGES.sieges, what="the siege")
+
+
+def test_peace_needs_both_kings(server):
+    host, (a, b) = two(server)
+    done(a, "war|39")
+    table(server, host, rows(faction=LANDS) + ";46,37,0,50,0,11:5:0")
+    controller.SIEGES.sieges[OTHER] = {"camp": [0], "inside": [], "x": 0, "y": 0, "ready": 0}
+    done(a, "peace|39")
+    says(b, "Rivendell offers peace")
+    says(a, "until they accept")
+    done(a, "peace|39")
+    says(a, "has not answered")
+    assert 39 in kingdoms().all[0]["wars"] and 38 in kingdoms().all[1]["offers"]
+    done(b, "peace|38")
+    says(a, "Gondor and Rivendell have made peace")
+    for k, other in ((0, HERS), (1, HIS)):
+        v = kingdoms().all[k]
+        assert other not in v["wars"] and other not in v["offers"] and other in v["truces"]
+    assert OTHER not in controller.SIEGES.sieges
+    assert "sworn peace" in controller.ALLIES.why_no_attack(0, 1) and "sworn peace" in controller.ALLIES.why_no_attack(1, 0)
+    done(b, "war|38")
+    says(b, "sworn peace")
+    after(server, 41)
+    assert controller.ALLIES.why_no_attack(0, 1) == ""
+    done(b, "war|38")
+    assert 39 in kingdoms().all[0]["wars"]
+
+
+def test_the_rules_of_the_games_kingdoms_are_not_for_players(server):
+    host, (a, b) = two(server)
+    done(a, "war|39")
+    kingdoms().dice.randrange = lambda n: 0          # all that can happen does
+    after(server, 61)
+    assert 39 not in kingdoms().all[0]["offers"] and 38 not in kingdoms().all[1]["offers"]
+
+
+def test_the_next_kingdom_begins_without_old_wars(server):
+    host, (a, b) = two(server)
+    done(a, "war|39", "peace|39")
+    done(b, "leave")
+    wait_for(lambda: 1 not in kingdoms().all, what="the end of Gondor")
+    assert 39 not in kingdoms().all[0]["wars"]
+    done(b, "found|3|Arnor")
+    assert kingdoms().of(1) == 1 and not {38} & set(kingdoms().all[1]["wars"]) and not kingdoms().all[1]["offers"]
+
+
+def test_who_joins_takes_the_wars_over(server):
+    host, (a, b, c) = two(server, 2)
+    done(a, "war|39")
+    with kingdoms()._lock:
+        kingdoms().all[1]["members"].remove(2)
+    server.hub.store.set_alliance(0, 2, "allied", 0, 0)
+    done(b, "invite|2")
+    done(c, "yes|1")
+    assert not controller.ALLIES.allied(0, 2)
+
+
+def test_the_kings_banner_flies_over_the_kingdom(server):
+    host, (a, b) = king(server, 0, 1)
+    record = state() + "|-|-|?|-|-|-|0|0|w3;t0,%s13=270,30=5;t300,13=260|-"
+    flags = lambda p: of(p, "KGT")[-1].split("|")[6]
+    assert flags(a) == ""                            # nobody has chosen one: the king's number counts
+    server.hub.player_state[1] = record % "5=1,"     # his own does not count now
+    server.hub.player_state[0] = record % ""
+    wait_for(lambda: flags(b) == "0.18,1.18", what="the banner")
+    done(b, "leave")
+    server.hub.player_state[1] = state() + "|-|-|?|-|-|-|0|0|t0,13=9999|-"
+    wait_for(lambda: flags(b) == "0.18", what="his own number again")

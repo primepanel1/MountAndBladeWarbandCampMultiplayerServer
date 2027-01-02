@@ -24,6 +24,7 @@ for p in (Path(__file__).resolve().parent, CTRL):
 
 sys.path.append(str(LIT))      # last: some of its scripts share a name with CTRL's
 
+import audit  # noqa: E402
 import controller  # noqa: E402
 import link_server  # noqa: E402
 import pg_server  # noqa: E402
@@ -115,6 +116,13 @@ class Server:
         wait_for(lambda: not self.hub._conns, what="the link to close")
         controller.LINK = None
         self.db.close()
+
+
+@pytest.fixture(autouse=True)
+def short_first_reports(monkeypatch):
+    """The players of most tests report only what the test is about, not their
+    renown: taken like that of somebody from before it was kept."""
+    monkeypatch.setattr(audit, "START_KNOWN", "0|0|0|")
 
 
 @pytest.fixture(scope="session")

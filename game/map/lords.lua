@@ -114,9 +114,9 @@ end
 function lord_apply_stacks(p, stacks)
   local want, order = {}, {}
   if stacks ~= "-" then
-    for tid, n, w in stacks:gmatch("(%d+):(%d+):(%d+)") do
+    for tid, n, w in stacks:gmatch("(%d+):(%d+):?(%d*)") do      -- a new player's have no wounded
       tid = tonumber(tid)
-      want[tid] = { tonumber(n), tonumber(w) }
+      want[tid] = { tonumber(n), tonumber(w) or 0 }
       order[#order + 1] = tid
     end
   end

@@ -37,6 +37,9 @@ function game.player_is_active(p) return yes(W.players[p]) end
 function game.str_store_player_username(r, p) game.sreg[r] = W.players[p].name end
 function game.player_set_team_no(p, t) W.players[p].team = t end
 function game.player_set_troop_id(p, t) W.players[p].troop = t end
+W.worn, W.gold = {}, {}
+function game.player_set_slot(p, s, item) W.worn[p .. "." .. (s - 2)] = item end
+function game.player_set_gold(p, n) W.gold[p] = n end
 function game.kick_player(p) W.kicked[#W.kicked + 1] = p; W.players[p] = nil end
 function game.add_visitors_to_current_scene(entry, troop, n, team, group)
   for _ = 1, n do agent(put(nil, troop, team, group)).entry = entry end
@@ -473,6 +476,55 @@ def test_a_siege_without_a_tower(tmp_path, monkeypatch):
     f = Tower(tmp_path, monkeypatch, [[12, 6]])
     f.seconds(20)
     assert f.y == 0 and "belfry" not in (tmp_path / "campaign_state.txt").read_text()
+
+
+OWN = {"0": [625, 742, -1, -1, 458, 228, 191, -1, 131], "1": [-1] * 9}
+
+
+def dressed(f, pid):
+    return [f.w.worn["%d.%d" % (pid, i)] for i in range(9)]
+
+
+def test_everybody_fights_with_his_own_things(tmp_path, monkeypatch):
+    """2.1.2027: until then all had the same suit of plates, whatever they owned."""
+    f = Field(tmp_path, monkeypatch, ([0, 1], []), [(21, 6)], {"0": [[11, 4]], "1": [[11, 4]]}, gear=OWN)
+    f.join(1, "PlayerA")
+    f.join(2, "PlayerB")
+    f.tick()
+    assert (dressed(f, 1), dressed(f, 2)) == (OWN["0"], OWN["1"])
+    assert f.w.gold[1] == 1000000                      # the mission sells him what he brings
+    f.spawn_player(1)
+    f.tick()
+    assert (f.w.gold[1], f.w.gold[2]) == (0, 1000000)  # and then shows no money that is not his
+
+
+def test_his_horse_stays_outside_the_walls(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0], []), [(21, 6)], {"0": [[11, 4]]}, scene="town_1_walls", gear=OWN)
+    f.join(1, "PlayerA")
+    f.tick()
+    assert dressed(f, 1) == OWN["0"][:8] + [-1]
+
+
+def test_a_tournament_gives_its_own_arms(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0], []), armies={}, gear=OWN, tournament={"town": 1, "rounds": [[[0, 11, 7], [1, 11, 8]]]})
+    f.join(1, "PlayerA")
+    f.tick()
+    assert dressed(f, 1)[0] == f.jb.SWORD and dressed(f, 1)[5] not in OWN["0"]
+    f.spawn_player(1)
+    f.tick()
+    assert f.w.gold[1] == 1000000                      # he buys them anew each round
+
+
+def test_a_helper_brings_his_own_things(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0], []), [(21, 6)], {"0": [[11, 4]]}, gear=OWN)
+    f.join(1, "PlayerA")
+    f.tick()
+    f.jb.battle.save_helper(tmp_path, {"battle_id": 1}, 1, [(11, 3)], OWN["0"])
+    (tmp_path / "helper_1_1.txt").rename(tmp_path / "helpers.txt")
+    f.tick()
+    f.join(2, "PlayerB")
+    f.tick()
+    assert dressed(f, 2) == OWN["0"]
 
 
 # ---- a tournament ----

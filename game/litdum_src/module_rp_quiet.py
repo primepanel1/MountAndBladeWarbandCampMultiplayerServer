@@ -17,9 +17,10 @@
 ##############################################################################
 
 from header_operations import *
-from header_common import reg0
-from header_rp_slots import slot_center_rp_owner
-from module_remote_player import rp_siege_options, rp_siege_outside_ops
+from header_common import reg0, reg5
+from header_triggers import ti_on_presentation_load
+from header_rp_slots import slot_center_rp_owner, slot_center_rp_siege
+from module_remote_player import rp_siege_options, rp_siege_outside_ops, rp_town_together, rp_village_together
 from module_rp_slot import rp_enabled
 
 _FLAG_MASK = 0x3FFFFFFF  # strip neg / this_or_next
@@ -67,11 +68,6 @@ RP_DROP_MENUS = (
     "mnu_kingdom_army_follow_failed",
     "mnu_upgrade_path",
 )
-
-RP_DROP_PRESENTATIONS = (
-    "prsnt_budget_report",
-)
-
 
 # 3) World simulation runs on one client only (the NPC owner the server
 #    names). On the others these map triggers are switched off at run time
@@ -150,8 +146,8 @@ def _drop(op, map_trigger):
     code = _code(op)
     if code == dialog_box:
         return True
-    if code == start_presentation and _arg(op, 1) in RP_DROP_PRESENTATIONS:
-        return True
+    if code == display_message and _arg(op, 1) == "@Breaking camp...":
+        return True             # who stands still camps here: it came with every click
     if code == jump_to_menu and _arg(op, 1) in RP_DROP_MENUS:
         return True
     if map_trigger and code == start_map_conversation:
@@ -190,6 +186,9 @@ def quiet_block(block, map_trigger=True):
     return [op for op in block if not _drop(op, map_trigger)]
 
 
+RP_FOES = (call_script, "script_remote_player_bandits_are_foes")
+
+
 def apply_scripts(scripts):
     if rp_enabled != 1:
         return 0
@@ -198,6 +197,9 @@ def apply_scripts(scripts):
         name = entry[0]
         if name in RP_NOOP_SCRIPTS:
             scripts[i] = (name,) + tuple(entry[1:-1]) + ([],)
+            changed += 1
+        elif name == "dplmc_send_recruiter":
+            scripts[i] = (name,) + tuple(entry[1:-1]) + (list(SEND_RECRUITER),)
             changed += 1
         elif name in RP_OWNER_ONLY_SCRIPTS:
             body = [(try_begin), RP_WORLD_GATE] + list(entry[-1]) + [(try_end)]
@@ -209,6 +211,10 @@ def apply_scripts(scripts):
             changed += 1
         elif name in RP_QUIET_SCRIPTS:
             scripts[i] = (name,) + tuple(entry[1:-1]) + (quiet_block(entry[-1], False),)
+            changed += 1
+        if name == "game_event_party_encounter":
+            block = [RP_FOES] + list(scripts[i][-1])
+            scripts[i] = (name,) + tuple(scripts[i][1:-1]) + (block,)
             changed += 1
         if name == "game_get_party_prisoner_limit":
             # The world owner keeps the lords players took prisoner in its
@@ -267,11 +273,142 @@ def apply_scripts(scripts):
     return changed
 
 
+# ---- what the owner of a place orders ----
+# The server keeps buildings and garrisons (siege.py) and takes the price out
+# of the player's purse. So what the chest at home pays goes into it first.
+def _lua(func, *args):
+    return ([(lua_set_top, 0)] + [(lua_push_int, a) for a in args]
+            + [(lua_call, "@" + func, len(args)), (lua_set_top, 0)])
+
+
+def _from_the_chest(price):
+    return [(call_script, "script_dplmc_withdraw_from_treasury", price), (troop_add_gold, "trp_player", price)]
+
+
+SEND_RECRUITER = [
+    (store_script_param, ":n", 1),
+    (store_script_param, ":kingdom", 2),
+    (store_mul, ":price", ":n", 20),
+    (val_add, ":price", 10),
+] + _from_the_chest(":price") + _lua("wor_recruit", "$current_town", ":kingdom", ":n")
+
+
+def _builds(block, center):
+    """These operations begin a building at the price in reg5."""
+    out = [(assign, ":rp_price", reg5)]
+    for op in block:
+        if _code(op) == troop_remove_gold:
+            continue
+        out += _from_the_chest(":rp_price") if op[:2] == (call_script, "script_dplmc_withdraw_from_treasury") else [op]
+    at = [i for i, op in enumerate(out) if _code(op) == party_set_slot and op[2] == 125]
+    assert len(at) == 1, "the building menus have changed"
+    out[at[0] + 1:at[0] + 1] = _lua("wor_build", center, "$g_improvement_type", ":rp_price")
+    return out
+
+
+def _improve(menu):
+    options = [tuple(o[:3]) + (_builds(o[3], "$g_encountered_party"),) + tuple(o[4:])
+               if o[0] in ("dplmc_improve_cont", "improve_cont") else o for o in menu[5]]
+    return tuple(menu[:5]) + (options,) + tuple(menu[6:])
+
+
+def apply_dialogs(dialogs):
+    if rp_enabled != 1:
+        return 0
+    # Yes, build it (the chamberlain).
+    at = [i for i, d in enumerate(dialogs) if d[1] == "dplmc_chamberlain_manage_fiefs_confirm"
+          and any(_code(op) == party_set_slot for op in d[5])]
+    assert len(at) == 1, "the chamberlain's dialogs have changed"
+    d = list(dialogs[at[0]])
+    d[5] = _builds(d[5], "$diplomacy_var")
+    dialogs[at[0]] = type(dialogs[at[0]])(d)
+    return 1
+
+
+def _finishes_buildings(block):
+    return any(tuple(op) == (party_set_slot, ":var0", 124, 0) for op in block if isinstance(op, tuple))
+
+
+def _trains(block):
+    """The constable: the world's garrison changes, not this game's copy."""
+    at = [i for i, op in enumerate(block) if op == (party_remove_members, ":var2", ":var6", ":var1")]
+    if not at:
+        return block
+    i = at[0]
+    assert block[i + 1] == (party_add_members, ":var2", ":var7", ":var1"), "the constable's training has changed"
+    return block[:i] + _lua("wor_train", ":var2", ":var6", ":var7", ":var1") + block[i + 2:]
+
+
+def _no_riot(block):
+    """A riot would only be in the owner's own game and shut him out of his town."""
+    at = [i for i, op in enumerate(block) if op == (party_set_slot, ":var0", 39, "trp_peasant_woman")]
+    if not at:
+        return block
+    chance = [i for i in range(at[0]) if block[i] == (store_random_in_range, ":var11", -100, 0)]
+    assert chance, "the riots have changed"
+    return block[:chance[-1]] + [(eq, 0, 1)] + block[chance[-1]:]
+
+
+# The weekly budget is worked out inside the window that shows it, and that
+# window would hold the map. map/deeds.lua runs the same account without it at
+# the end of each of the world's weeks.
+WINDOW_OPS = (presentation_set_duration, set_fixed_point_multiplier, set_container_overlay, create_mesh_overlay,
+              create_text_overlay, create_button_overlay, overlay_set_size, overlay_set_position, overlay_set_color,
+              overlay_set_area_size, position_set_x, position_set_y)
+
+
+def week_account(presentations):
+    """The operations of the weekly budget report, without the window."""
+    window = [p for p in presentations if p[0] == "budget_report"][0]
+    load = window[3][0]
+    assert load[0] == ti_on_presentation_load, "budget_report has changed"
+    block = [op for op in load[1] if _code(op) not in WINDOW_OPS]
+    # ":var17" is what the week brings; from here on it is what he has to pay.
+    at = [i for i, op in enumerate(block) if op == (val_mul, ":var17", -1)]
+    assert len(at) == 1, "budget_report has changed"
+    block.insert(at[0], (assign, "$g_rp_week_net", ":var17"))
+    return [(assign, "$g_apply_budget_report_to_gold", 1)] + block + [(assign, "$g_apply_budget_report_to_gold", 0)] + UNPAID
+
+
+# Nobody asks for more than three weeks' pay (the morale does not fall further
+# either), so the dead and those who left are owed nothing. At two weeks some go:
+# the game has a menu for that, and asks for 5000 denars whatever the army costs.
+DEBT, GONE, MAIN = "$g_player_debt_to_party_members", "$g_rp_week_gone", "p_main_party"
+UNPAID = [
+    (assign, GONE, 0),
+    (try_begin),
+      (gt, DEBT, 0),
+      (call_script, "script_calculate_player_faction_wage"),
+      (store_mul, ":rp_most", reg0, 3),
+      (val_min, DEBT, ":rp_most"),
+      (store_mul, ":rp_much", reg0, 2),
+      (gt, DEBT, 0),
+      (ge, DEBT, ":rp_much"),
+      (store_random_in_range, ":rp_part", 5, 20),
+      (party_get_num_companion_stacks, ":rp_stacks", MAIN),
+      (try_for_range, ":rp_stack", 0, ":rp_stacks"),
+        (party_stack_get_troop_id, ":rp_troop", MAIN, ":rp_stack"),
+        (neg | troop_is_hero, ":rp_troop"),
+        (party_stack_get_size, ":rp_men", MAIN, ":rp_stack"),
+        (val_mul, ":rp_men", ":rp_part"),
+        (val_div, ":rp_men", 100),
+        (gt, ":rp_men", 0),
+        (party_remove_members, MAIN, ":rp_troop", ":rp_men"),
+        (val_add, GONE, ":rp_men"),
+      (try_end),
+    (try_end),
+]
+
+
+def _is_budget(block):
+    return any(_code(op) == start_presentation and _arg(op, 1) == "prsnt_budget_report" for op in block)
+
+
 def apply_simple_triggers(simple_triggers):
     if rp_enabled != 1:
         return 0
     for i, (interval, block) in enumerate(simple_triggers):
-        block = quiet_block(block)
+        block = [] if _is_budget(block) or _finishes_buildings(block) else _no_riot(_trains(quiet_block(block)))
         if _is_world(block):
             block = [RP_WORLD_GATE] + block
             world_gated.append("S%d %s" % (i, sorted(_calls(block))[:2]))
@@ -300,6 +437,13 @@ def _castle_outside(menu):
           and ops[i + 2] == (jump_to_menu, "mnu_town")]
     assert len(at) == 1, "castle_outside has changed"
     ops.insert(at[0], (neg | party_slot_eq, "$g_encountered_party", slot_center_rp_owner, 3))
+    # Who comes to his own or a friend's place while it is besieged is not let
+    # in at once: this menu asks him whether he defends it.
+    at = [i for i in range(len(ops) - 2)
+          if ops[i:i + 3] == [(else_try,), (party_slot_eq, "$g_encountered_party", 0, 2), (assign, ":var4", 0)]
+          or ops[i:i + 3] == [(else_try), (party_slot_eq, "$g_encountered_party", 0, 2), (assign, ":var4", 0)]]
+    assert len(at) == 1, "castle_outside has changed"
+    ops[at[0]:at[0]] = [(else_try), (party_slot_ge, "$g_encountered_party", slot_center_rp_siege, 1)]
     ops += rp_siege_outside_ops
     options = [tuple(o[:1]) + ([(eq, 0, 1)],) + tuple(o[2:]) if o[0] in RP_NO_LOCAL_SIEGE else o for o in menu[5]]
     leave = [o[0] for o in options].index("castle_leave")
@@ -320,6 +464,15 @@ def _town(menu):
             options.append(("rp_join_tournament_together", list(o[1]), "Enter_the_tournament_together_with_other_players.", [
                 (assign, "$g_rp_arena_town", "$current_town"),
             ]))
+        if o[0] == "castle_inspect":         # after the town's and the castle's own places
+            options.append(rp_town_together)
+    return tuple(menu[:5]) + (options,) + tuple(menu[6:])
+
+
+def _village(menu):
+    options = list(menu[5])
+    at = [o[0] for o in options].index("village_center")
+    options.insert(at + 1, rp_village_together)
     return tuple(menu[:5]) + (options,) + tuple(menu[6:])
 
 
@@ -345,6 +498,12 @@ def apply_game_menus(game_menus):
             changed += 1
         elif menu[0] == "town":
             game_menus[mi] = _town(menu)
+            changed += 1
+        elif menu[0] == "village":
+            game_menus[mi] = _village(menu)
+            changed += 1
+        elif menu[0] == "center_improve":
+            game_menus[mi] = _improve(menu)
             changed += 1
         elif menu[0] == "camp":
             game_menus[mi] = _camp(menu)

@@ -299,6 +299,12 @@ def ensure_field_scenes(scenes_path: Path) -> None:
     print("appended field scenes", [x.split()[1] for x in extra])
 
 
+def patch_words(strings: Path) -> None:
+    """The one line of the Esc menu says what it does: his soldiers fight on."""
+    text = strings.read_text(encoding="utf-8", errors="replace")
+    strings.write_text(text.replace("\nstr_quit Quit\n", "\nstr_quit Retreat_from_the_battle\n"), encoding="utf-8")
+
+
 def patch_all(mod: Path | None = None) -> int:
     mod = mod or MOD
     if not mod.is_dir():
@@ -310,6 +316,7 @@ def patch_all(mod: Path | None = None) -> int:
     install_lua(mod)
     fix_header_ops(lua_dir / "msfiles" / "header_operations.py")
     patch_scripts(mod / "scripts.txt")
+    patch_words(mod / "strings.txt")
     patch_presentations(mod / "presentations.txt", mod / "quick_strings.txt")
     patch_questions(mod / "presentations.txt")
     qstr = patch_simple_triggers(mod / "simple_triggers.txt", mod / "quick_strings.txt")

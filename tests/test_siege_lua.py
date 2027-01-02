@@ -80,9 +80,12 @@ class Map(Client):
             self.later()
         self.sg = self.g.wor_siege
 
-    def news(self, sieges="", owners=""):
+    def say(self, kind, data):           # the server knows the army he has here
+        super().say(kind, "0|0|1000|20:30:0/21:10:2" if kind == "PRESTORE" else data)
+
+    def news(self, sieges="", owners="", built=""):
         self.seq_no += 1
-        self.say("SGT", "%d|8|%s|%s" % (self.seq_no, sieges, owners))
+        self.say("SGT", "%d|8|%s|%s|%s" % (self.seq_no, sieges, owners, built))
         self.later()
 
     def later(self, ms=1500):
@@ -293,3 +296,77 @@ def test_sending_too_few_does_not(host):
 def test_the_owner_changes_the_garrison(host):
     host.say("GARR", "45|11:-15/20:12")
     assert host.army() == {11: 5, 12: 5, 20: 12}
+
+
+# ---- what belongs to a place ----
+def test_buildings_are_the_same_in_every_game(m, host):
+    for game in (m, host):
+        game.news(built="45:134.135:0:0/93::131:148")
+        assert [game.at(s) for s in range(130, 136)] == [0, 0, 0, 0, 1, 1]
+        assert (game.at(131, VILLAGE), game.at(124, VILLAGE)) == (0, 131)
+        assert game.at(125, VILLAGE) == game.g.game.op.store_current_hours() + 148 - 10       # the server's hour is 10
+        game.news(built="45:134.135:0:0")                      # the server knows of no such work
+        assert game.at(124, VILLAGE) == 0
+
+
+def test_the_mill_helps_the_village_once(host):
+    host.rt.execute("""prospered = {}
+    W.scripts.change_center_prosperity = function(c, n) prospered[#prospered + 1] = c .. ":" .. n end
+    game.script.change_center_prosperity = "change_center_prosperity" """)
+    host.say("BUILT", "93|131")
+    host.say("BUILT", "45|135")
+    assert list(host.g.prospered.values()) == ["93:5"]
+
+
+@pytest.mark.parametrize("call, kind, order", [
+    ("wor_recruit(45, 18, 20)", "RECR", "45|18|20|"), ("wor_build(93, 131, 4800)", "BUILD", "93|131|4800|")])
+def test_an_order_goes_out_with_his_state(m, call, kind, order):
+    m.rt.execute("_G." + call)
+    m.later(200)
+    sent = m.sent(kind)
+    assert len(sent) == 1 and sent[0].startswith(order)
+    assert sent[0][len(order):].split("|")[3] == "20:30:0/21:10:2"
+
+
+def test_the_garrison_is_told_when_its_window_closes(m):
+    """Not when he is back on the map: somebody may storm the walls while he stands in the menu."""
+    m.news(owners="45:0:15")
+    table(m, "11:28:0")
+    m.rt.execute("_G.wor_garrison(45); wor_siege.screen('game_menu')")
+    assert m.g.wor_siege.open                           # the window has not opened yet
+    m.rt.execute("wor_siege.screen('party'); game.party_remove_members(0, 20, 12); game.party_add_members(45, 20, 12)")
+    m.rt.execute("wor_siege.screen('game_menu')")
+    assert not m.g.wor_siege.open
+    m.frame(200)
+    assert m.sent("GARR") == ["45|20:12"]
+
+
+def test_soldiers_he_left_a_moment_ago_are_told_before_an_order(m):
+    """2.1.2027: the army without them came first, and the server had none left to put in the garrison."""
+    m.news(owners="45:0:15")
+    table(m, "11:28:0")
+    m.rt.execute("_G.wor_garrison(45); game.party_remove_members(0, 20, 12); game.party_add_members(45, 20, 12)")
+    m.rt.execute("_G.wor_build(45, 133, 2500)")
+    m.later(200)
+    kinds = [ln.split("|")[2] for ln in m.out() if ln.startswith("EV|")]
+    assert m.sent("GARR") == ["45|20:12"] and kinds.index("GARR") < kinds.index("BUILD")
+    assert m.sent("BUILD")[0].split("|")[6] == "20:18:0/21:10:2"
+
+
+def test_training_is_reported(m):
+    m.rt.execute("_G.wor_train(45, 11, 12, 5)")
+    m.later(200)
+    assert m.sent("TRAIN") == ["45|11|12|5"]
+
+
+@pytest.mark.skipif(not (SRC / "ID_troops.py").is_file(), reason="the module's source is not here")
+def test_the_module_orders_what_the_server_sells():
+    import siege as rules
+    troops = (SRC / "ID_troops.py").read_text()
+    for kingdom, name in zip(range(15, 21), ("swadian_recruit", "vaegir_recruit", "khergit_tribesman", "nord_recruit",
+                                             "rhodok_tribesman", "sarranid_recruit")):
+        assert "trp_%s = %d\n" % (name, rules.RECRUITS[kingdom]) in troops
+    text = (SRC / "module_scripts.py").read_text(encoding="utf-8", errors="replace")
+    body = text[text.index('("get_improvement_details"'):][:2500]
+    prices = re.findall(r'\(eq, ":var0", (13\d)\),.*?\(assign, reg0, (\d+)\)', body, re.S)
+    assert {int(a): int(b) for a, b in prices} == rules.BUILDINGS

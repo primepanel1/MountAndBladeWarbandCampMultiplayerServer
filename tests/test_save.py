@@ -4,9 +4,11 @@ import json
 from conftest import HOST
 from fake_player import wait_for
 
+import audit
 import link_server
 
 STATE = "10|20|500|11:5:0"
+START_KNOWN = audit.START_KNOWN          # conftest puts a simpler one there
 
 
 def play(server):
@@ -34,10 +36,10 @@ def test_restart_restores_world_and_players(start_server):
     assert a.wait_event("PRESTORE") == STATE
 
 
-def test_new_player_gets_none(server):
+def test_a_new_player_gets_what_everybody_starts_with(server):
     b = server.join(1)
     b.event("HELLO", "lua")
-    assert b.wait_event("PRESTORE") == "none"
+    assert b.wait_event("PRESTORE") == audit.START
 
 
 def test_world_host_is_not_saved_as_a_player(server):
@@ -80,7 +82,7 @@ def test_an_old_save_has_nothing_for_the_third_player(start_server):
                                                   "players": {"0": STATE, "1": STATE}}), encoding="utf-8")
     c = start_server().join(2, hours=5)
     c.event("HELLO", "lua")
-    assert c.wait_event("PRESTORE") == "none"
+    assert c.wait_event("PRESTORE") == audit.START
 
 
 def test_broken_old_save_starts_a_new_world(start_server):
@@ -114,11 +116,33 @@ def test_renown_is_kept_and_cannot_jump(start_server):
 
 
 def test_renown_before_it_was_kept():
-    import audit
-
     check = audit.Audit().check
-    assert check(0, "", FULL + "2500")[0] == check(0, FULL[:-1], FULL + "2600")[0] == audit.OK
-    assert check(0, "", FULL + "9000")[0] == check(0, FULL[:-1], FULL + "9000")[0] == audit.REJECT
+    assert check(0, FULL[:-1], FULL + "2600")[0] == audit.OK
+    assert check(0, FULL[:-1], FULL + "9000")[0] == audit.REJECT
+
+
+def test_his_first_report_is_no_better_than_that(start_server, monkeypatch):
+    monkeypatch.setattr(audit, "START_KNOWN", START_KNOWN)
+    s = start_server()
+    a = s.join(0)
+    a.event("HELLO", "lua")
+    assert a.wait_event("PRESTORE") == audit.START
+    own = "5|6|" + audit.START[2:]                     # his game reports it with the place
+    for lie in (own.replace("|1000|", "|150000|"), own.replace("46:12", "46:400"), own[:-1] + "2500"):
+        a.event("PSAVE", lie)
+    a.event("PSAVE", own)
+    wait_for(lambda: s.hub.player_state.get(0), what="his first report")
+    assert s.hub.player_state[0] == own
+
+
+def test_the_man_made_in_the_launcher_passes(monkeypatch):
+    monkeypatch.setattr(audit, "START_KNOWN", START_KNOWN)
+    check = audit.Audit().check
+    skills = ",".join(["1"] * 4 + ["0"] * 38)
+    man = lambda str_: "0:0:0:0:0:%d,4,4,4:%s:25,15,15,15,15,15" % (str_, skills)
+    own = lambda str_: ("5|6|" + audit.START[2:]).replace("|?|-||", "|?|-|%s|" % man(str_))
+    assert audit.problem(START_KNOWN) == audit.problem(own(8)) == ""
+    assert [check(0, "", own(strength))[0] for strength in (8, 30)] == [audit.OK, audit.REJECT]
 
 
 def test_a_trade_leaves_renown_alone():

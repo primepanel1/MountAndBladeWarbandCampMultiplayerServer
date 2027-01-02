@@ -198,6 +198,7 @@ def finish(monkeypatch, tmp_path, text, slot=0):
     lit = load_module("litdum_controller", LIT / "external_controller" / "controller.py")
     # importing it points the shared module at the real folders: undo
     monkeypatch.setattr(controller, "BATTLE_CACHE_DIR", tmp_path / "battle_cache")
+    controller.settle_battle(fight)
     lit.pve_done(fight)
     controller.end_battle(fight)
 
@@ -250,9 +251,12 @@ def test_a_player_close_by_joins_the_battle(server, monkeypatch, tmp_path):
             for troop, n in battle.parse_stacks(got[s][field]):
                 total[troop] = total.get(troop, 0) + n
         assert total == want                          # nothing lost, nothing doubled
-    bridge = load_module("lit_join_battle", LIT / "join_battle.py")
-    text = (tmp_path / "battle_cache" / "battle_result.txt").read_text()
-    assert bridge.dead_stacks(text, 0) == [(11, 3)] and bridge.dead_stacks(text, 1) == [(13, 1)]
+    assert got_toll(a) == "11:3|-" and got_toll(b) == "13:1|13:1"
+
+
+def got_toll(player):
+    """The dead and the wounded his game is told of."""
+    return "|".join(player.wait_event("TOLL").split("|")[2:4])
 
 
 def test_a_friend_who_stays_out(server):
@@ -344,21 +348,10 @@ def test_surgery_reaches_everyone_who_reads_the_result(server, tmp_path):
     text = controller.fight_result(fight)[0]
     _alive, dead, wounded = battle.parse_result(text)["armies"][0][11]
     assert dead + wounded == 200 and 40 < wounded < 120
+    controller.settle_battle(fight)
     controller.end_battle(fight)
     assert status(server)["last_result"] == text
-    bridge = load_module("lit_join_battle", LIT / "join_battle.py")
-    bridge.write_apply(tmp_path, bridge.dead_stacks(text, 0), bridge.wounded_stacks(text, 0))
-    assert (tmp_path / "apply_casualties.txt").read_text() == "remove=11,%d\nwound=11,%d\n" % (dead, wounded)
-
-
-def test_the_dead_are_written_once_where_the_game_runs(tmp_path, monkeypatch):
-    """A second copy of the module kept the file for good."""
-    bridge = load_module("bridge_apply", LIT / "start_battle_bridge.py")
-    spare, runs = tmp_path / "game/lua", tmp_path / "campaign/lua"
-    monkeypatch.setattr(bridge, "campaign_lua_dirs", lambda _name: [spare, runs])
-    bridge.apply_casualties(0, "winner=B\narmy=0,0,11,20,15,3,2\n")
-    assert not spare.exists()
-    assert (runs / "apply_casualties.txt").read_text() == "remove=11,3\nwound=11,2\n"
+    assert got_toll(a) == "11:%d|11:%d" % (dead, wounded)
 
 
 def test_a_battle_everybody_left_ends(tmp_path):

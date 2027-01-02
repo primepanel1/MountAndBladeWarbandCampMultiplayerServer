@@ -4,7 +4,7 @@
 
 -- for the files after this one:
 local CHAR_FILE, armed, dump_n, link_err_logged, want_launcher, status, lhs, cf, read_armed, is_dedicated,
-  dump_stacks, apply_casualties
+  dump_stacks
 
 do
 local menu_signaled = false
@@ -15,7 +15,6 @@ local STACK_FILE = "party_stacks.txt"
 local TERRAIN_FILE = "terrain.txt"
 local SEED_FILE = "test_seed.txt"
 local SEEDED_FILE = "test_seeded.txt"
-local APPLY_FILE = "apply_casualties.txt"
 CHAR_FILE = "character.txt"
 armed = false
 dump_n = 0
@@ -54,11 +53,6 @@ function poc_connect()
     end)
     return
   end
-  pcall(function()
-    if type(location_update_presence) == "function" then
-      location_update_presence()
-    end
-  end)
   if menu_signaled then
     return
   end
@@ -287,44 +281,6 @@ function dump_stacks()
   end
 end
 
--- The battle bridge writes one file per battle. It is emptied before the
--- soldiers are taken off, so no battle counts twice.
-function apply_casualties()
-  local ok, f = pcall(io.open, APPLY_FILE, "r")
-  if not ok or not f then
-    return
-  end
-  local removes = {}
-  for line in f:lines() do
-    line = line:gsub("%s+", "")
-    -- the dead come first, then the wounded
-    local what, tid, n = line:match("^(%a+)=(%d+),(%d+)$")
-    if what == "remove" or what == "wound" then
-      removes[#removes + 1] = { tonumber(tid), tonumber(n), what == "wound" }
-    end
-  end
-  f:close()
-  if #removes == 0 then
-    return
-  end
-  local okw, fw = pcall(io.open, APPLY_FILE, "w")
-  if not okw or not fw then
-    return -- the bridge still has it open: next time
-  end
-  fw:close()
-  for i = 1, #removes do
-    local tid, n = removes[i][1], removes[i][2]
-    if tid > 0 and n > 0 then
-      pcall(function()
-        return (removes[i][3] and game.party_wound_members or game.party_remove_members)(0, tid, n)
-      end)
-      status((removes[i][3] and "wounded" or "removed") .. " troop=" .. tid .. " n=" .. n)
-    end
-  end
-  pcall(os.remove, APPLY_FILE)
-  return true
-end
-
 function poc_arm_connect()
   if is_dedicated() then
     return
@@ -339,24 +295,8 @@ if type(_G) == "table" then
   _G.poc_connect = poc_connect
 end
 
--- Phase 10 location presence (registry lookup -> location_presence.txt)
-pcall(function()
-  dofile("starter_kit.lua")
-end)
-pcall(function()
-  dofile("location_presence.lua")
-end)
+-- The places the players walk around in together (menu rp_shared_places)
 pcall(function()
   dofile("location_request.lua")
 end)
-if type(location_tick) ~= "function" then
-  function location_tick()
-    if type(location_update_presence) == "function" then
-      location_update_presence()
-    end
-  end
-end
-if type(_G) == "table" then
-  _G.location_tick = location_tick
-end
 end

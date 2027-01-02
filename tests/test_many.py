@@ -6,6 +6,7 @@ import pytest
 from conftest import HOST, LIT
 from fake_player import wait_for
 
+import audit
 import controller
 import battle
 import server_access as sa
@@ -202,7 +203,7 @@ def test_every_player_number_has_its_own_town_profile():
 def test_a_new_player_starts_without_a_saved_character(server):
     c = server.join(2)
     c.event("HELLO", "lua")
-    assert c.wait_event("PRESTORE") == "none"
+    assert c.wait_event("PRESTORE") == audit.START
 
 
 def test_battle_and_town_servers_have_room_for_all(server):

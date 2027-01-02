@@ -197,17 +197,12 @@ def write_spawn_profiles_lua(path: Path) -> None:
     data = json.loads(SPAWN_JSON.read_text(encoding="utf-8"))
     lines = ["-- auto-generated from spawn_profiles.json", "local PROFILES = {"]
     for name, prof in data.items():
-        guards = prof.get("guards") or []
-        guard_entries = [g["entry"] for g in guards]
         offsets = prof.get("player_offsets_cm") or [0, 90]
         lines.append("  [%s] = {" % json.dumps(name))
         lines.append("    player_entry = %d," % prof.get("player_entry", 0))
         lines.append("    player_offsets_cm = { %s }," % ", ".join(str(x) for x in offsets))
         lines.append("    troop_mp = %d," % prof.get("troop_mp", 967))
-        lines.append("    troop_guard = %d," % prof.get("troop_guard", 59))
-        lines.append("    guard_entries = { %s }," % ", ".join(str(x) for x in guard_entries))
         lines.append("    ground_snap = %s," % ("true" if prof.get("ground_snap") else "false"))
-        lines.append("    spawn_npcs = %s," % ("true" if prof.get("spawn_npcs") else "false"))
         lines.append("  },")
     lines.extend(
         [

@@ -132,10 +132,12 @@ ALL_SLOTS = PLAYER_SLOTS + (HOST_SLOT,)
 # Persistence (2026-12-12): the world (clock, lord and party tables) and each
 # player's state (position, gold, army) live on the server, in its database
 # (store.py). On a restart the world host seeds from the tables like any new
-# owner, and a player whose game starts gets PRESTORE with his saved state.
+# owner, and a player whose game starts gets PRESTORE with his saved state (a new
+# one with what he starts with).
 # STATE_FILE is the save from before the database: read once, then left alone.
 STATE_FILE = Path(__file__).resolve().parent.parent / "world_state.json"
 STATE_SAVE_SEC = 30.0
+STATE_EVENTS = ("PRESTORE", "PFIX", "TRD", "TOLL", "BEATEN")      # a game that starts again gets them anew
 PUT_BACK_SEC = 15.0
 
 
@@ -307,6 +309,7 @@ class LinkHub:
         self.on_event("PVR", self._pve_result)
         self.on_event("PVS", self._pve_stacks)
         self.on_event("PLX", self._lord_released)
+        self.take_losses = None         # (slot, dead stacks, wounded stacks, what it was) (toll.py)
         self.on_pve_result = None       # (slot, his request, result fields) of "send troops"
         self.pve_battle_starter = None  # controller.start_pve_battle
         # kind -> why this player cannot attack that one (or send his troops) now, or "" (siege.py)
@@ -580,9 +583,9 @@ class LinkHub:
             with self.state_lock:
                 with self._lock:
                     box = self._outbox[slot]
-                    for old in [i for i, ev in box.items() if ev["type"] in ("PRESTORE", "PFIX", "TRD")]:
+                    for old in [i for i, ev in box.items() if ev["type"] in STATE_EVENTS]:
                         del box[old]
-                self.send_event(slot, "PRESTORE", self.player_state.get(slot, "") or "none")
+                self.send_event(slot, "PRESTORE", self.player_state.get(slot, "") or audit.START)
             for tell in self.on_hello:
                 tell(slot)
         handler = self._handlers.get(kind)
@@ -649,6 +652,10 @@ class LinkHub:
                 self._put_back_at[slot] = time.time()
                 state = self.player_state.get(slot, "")
                 self.send_event(slot, "TRD", "done|%d|%s" % (trade.trade_no(state), state))
+
+    def expect_number(self, slot: int) -> None:
+        """His game was told how his state changed: it reports that in a moment."""
+        self._put_back_at[slot] = time.time()
 
     def _client_ack(self, slot: int, eid: str) -> None:
         with self._lock:
@@ -748,6 +755,8 @@ class LinkHub:
         if not req:
             self.log_err("PVE result for an unknown request: %s" % data[:120])
             return
+        if len(parts) > 4 and parts[2] != "X" and self.take_losses is not None:
+            self.take_losses(int(req["slot"]), parts[3], parts[4], "troops sent, " + str(req["what"]))
         self.send_event(int(req["slot"]), "PVR", data)
         if self.on_pve_result is not None:
             self.on_pve_result(int(req["slot"]), str(req["what"]), parts)

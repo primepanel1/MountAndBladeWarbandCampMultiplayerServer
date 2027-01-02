@@ -14,10 +14,13 @@ local S_ALLY, ALLIED = 1012, 3
 local PLAYERS = 0            -- on the world host its own party stands for the besieging players
 local UNDER_SIEGE, RELIEF_NEAR = 5, 4.0
 local HATED = -40
-local HOLD_MS = 15000
+local B_LO, B_HI, MILL, S_BUILDING, S_FINISHED = 130, 135, 131, 124, 125      -- slot_center_has_manor ..
+local BUILDING = { "manor", "mill", "watch tower", "school", "messenger post", "prison tower" }
+local HOLD_MS, BUILT_MS = 15000, 10000
 sg.version, sg.prepare, sg.sieges, sg.owners, sg.at, sg.host_at = 0, 8, {}, {}, 0, 0
 sg.ours = {}                                 -- host: centers it marked as besieged by a player
 sg.hold = {}                                 -- owner: garrisons the world has not taken over yet
+sg.built, sg.built_at = {}, 0                -- buildings, the same in every game
 sg.ACTIONS = { "start", "join", "defend", "leave" }
 
 local function pslot(p, s)
@@ -76,7 +79,8 @@ function sg.lord(c)
 end
 
 link_on("SGT", function(data)
-  local version, prepare, sieges, owners = tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([^|]*)$")
+  local version, prepare, sieges, owners, built =
+    tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([^|]*)|?([^|]*)$")
   version = tonumber(version or "")
   if not version or version < sg.version then
     return
@@ -89,7 +93,15 @@ link_on("SGT", function(data)
   for c, slot, was in owners:gmatch("(%d+):(%d+):(%d+)") do
     sg.owners[tonumber(c)] = { slot = tonumber(slot), was = tonumber(was) }
   end
-  sg.at, sg.host_at = -1e9, -1e9
+  sg.built = {}
+  for c, done, kind, ready in built:gmatch("(%d+):([%d%.]*):(%d+):(%-?%d+)") do
+    local b = { done = {}, kind = tonumber(kind), ready = tonumber(ready) }
+    for _, s in ipairs(numbers(done)) do
+      b.done[s] = true
+    end
+    sg.built[tonumber(c)] = b
+  end
+  sg.at, sg.host_at, sg.built_at = -1e9, -1e9, -1e9
   if npc.mine then
     return
   end
@@ -100,7 +112,8 @@ link_on("SGT", function(data)
   end
 end)
 
--- "taken|center|name|1 it is mine", "lost|center", "siege|center|name", "garrison|center"
+-- "taken|center|name|1 it is mine", "lost|center", "siege|center|name", "garrison|center",
+-- "recruits|center|how many", "built|center|building"
 link_on("SGE", function(data)
   local what, c, name, mine = tostring(data or ""):match("^(%a+)|(%d+)|?([^|]*)|?(%d*)$")
   c = tonumber(c or "")
@@ -118,6 +131,10 @@ link_on("SGE", function(data)
   elseif what == "garrison" then
     text, bad = "The garrison of " .. sg.place(c) .. " could not be changed.", true
     sg.hold[c] = nil
+  elseif what == "recruits" then
+    text = name .. " recruits have joined the garrison of " .. sg.place(c) .. "."
+  elseif what == "built" then
+    text = "The " .. (BUILDING[tonumber(name) - B_LO + 1] or "building") .. " of " .. sg.place(c) .. " is finished."
   end
   if text then
     pcall(game.display_message, "[WoR] " .. text, bad and 0xFFFF6666 or 0xFF66FFCC)
@@ -137,7 +154,7 @@ function sg.show()
       if _G.wor_king.is_ours(lhs("store_faction_of_party", c)) then
         set(c, S_LORD, sg.lord(c))
         if sg.walled(c) then
-          nc.call("remote_player_land_flag", c, o.slot)
+          nc.call("remote_player_land_flag", c, _G.wor_king.banner(o.slot))
         end
       end
     end
@@ -163,6 +180,10 @@ function sg.show()
       set(c, S_SIEGE, state)
     end
   end
+  if now_ms() - sg.built_at >= BUILT_MS then
+    sg.built_at = now_ms()
+    sg.show_buildings()
+  end
   -- A kingdom wants back what was taken from it.
   local lost = {}
   for _, o in pairs(sg.owners) do
@@ -174,6 +195,20 @@ function sg.show()
     local want = lost[k] and HATED or 0
     if (lhs("store_relation", LANDS, k) or 0) ~= want then
       pcall(game.set_relation, LANDS, k, want)
+    end
+  end
+end
+
+-- What is built where. This game's own clock says when it will be finished.
+function sg.show_buildings()
+  for c = C_LO, V_HI do
+    local b = sg.built[c]
+    for s = B_LO, B_HI do
+      set(c, s, b and b.done[s] and 1 or 0)
+    end
+    set(c, S_BUILDING, b and b.kind or 0)
+    if b and b.kind > 0 then
+      set(c, S_FINISHED, (lhs("store_current_hours") or 0) + b.ready - link.hour())
     end
   end
 end
@@ -240,6 +275,18 @@ _G.wor_garrison = function(c)
   sg.open = { c = c, had = counts(c), stacks = lord_stacks_str(c) }
 end
 
+-- The window for it has been closed again: the castle may be under siege, and
+-- the soldiers defend it from now on, not from when he is back on the map.
+function sg.screen(name)
+  if sg.open then
+    if name == "party" then
+      sg.open.seen = true
+    elseif sg.open.seen then
+      sg.close()
+    end
+  end
+end
+
 -- Back on the map: tell the world what changed. Companions and prisoners are
 -- not kept in a garrison, they come along again.
 function sg.close()
@@ -283,6 +330,37 @@ function sg.close()
     link_send_event("GARR", o.c .. "|" .. table.concat(moved, "/"))
     status("garrison of " .. o.c .. ": " .. table.concat(moved, "/"))
   end
+end
+
+-- ---- what he orders for his places (module_rp_quiet) ----
+-- The server takes the price out of his purse and remembers the order.
+local function order(kind, ...)
+  if not pstate.done or pstate.fix or not npc.ready then
+    pcall(game.display_message, "[WoR] Not now. Try again in a moment.", 0xFFFF6666)
+    sg.built_at = -1e9
+    return
+  end
+  if sg.open then                            -- the soldiers he has just moved, before his army without them
+    sg.close()
+  end
+  local state = pstate.read()
+  pstate.last = state
+  _G.wor_king.paying = now_ms()              -- the new state is not from a trade
+  link_send_event(kind, table.concat({ ... }, "|") .. "|" .. state)
+  status("ordered " .. kind .. " " .. table.concat({ ... }, " "))
+end
+
+_G.wor_recruit = function(c, kingdom, n)
+  order("RECR", c, kingdom, n)
+end
+
+_G.wor_build = function(c, kind, price)
+  sg.built_at = now_ms()                     -- it is shown as begun until the server answers
+  order("BUILD", c, kind, price)
+end
+
+_G.wor_train = function(c, troop, better, n)
+  link_send_event("TRAIN", table.concat({ c, troop, better, n }, "|"))
 end
 
 -- May the world's garrison of this center be shown? Not while it is still the
@@ -418,6 +496,13 @@ link_on("GARR", function(data)
     pcall(n > 0 and game.party_add_members or game.party_remove_members, c, tid, math.abs(n))
   end
   status("garrison of " .. c .. " changed by its owner: " .. moved)
+end)
+
+link_on("BUILT", function(data)
+  local c, kind = tostring(data or ""):match("^(%d+)|(%d+)$")
+  if npc.mine and tonumber(kind) == MILL then
+    nc.call("change_center_prosperity", tonumber(c), 5)
+  end
 end)
 
 function sg.host_tick()

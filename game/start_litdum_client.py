@@ -15,7 +15,6 @@ HERE = Path(__file__).resolve().parent
 WARBAND = HERE.parent
 P7 = WARBAND / "server/campaign"
 P7_RT = P7 / "runtime"
-P11 = WARBAND / "server/towns/manager"
 POC_DIR = WARBAND / "game/menu"
 RT = HERE / "runtime"
 
@@ -79,9 +78,6 @@ def _install_lua(mod: Path, player_label: str, seed: str) -> None:
 
     lua_dst = mod / "lua" / "main.lua"
     map_lua.write(lua_dst)
-    kit = HERE / "lua_starter_kit.lua"
-    if kit.is_file():
-        (mod / "lua" / "starter_kit.lua").write_bytes(kit.read_bytes())
     msfiles = lua_dst.parent / "msfiles"
     msfiles.mkdir(parents=True, exist_ok=True)
     hdr = HERE / "litdum_src" / "header_operations.py"
@@ -100,7 +96,6 @@ def _install_lua(mod: Path, player_label: str, seed: str) -> None:
         "kit_applied.txt",
         "location_request.txt",
         "location_presence.txt",
-        "apply_casualties.txt",
         "test_seeded.txt",
         "party_stacks.txt",
         "terrain.txt",
@@ -110,22 +105,11 @@ def _install_lua(mod: Path, player_label: str, seed: str) -> None:
         except OSError:
             pass
     try:
-        from install_location_presence import install_presence_lua
+        from install_shared_places import install_request_lua
 
-        install_presence_lua(mod / "lua", player_label)
+        install_request_lua(mod / "lua", player_label)
     except Exception as exc:
-        print("WARN location presence:", exc)
-
-
-def _ensure_seamless(mod: Path) -> None:
-    try:
-        if str(P11) not in sys.path:
-            sys.path.insert(0, str(P11))
-        from patch_seamless_menus import patch_mod
-
-        patch_mod(mod)
-    except Exception as exc:
-        print("WARN seamless patch:", exc)
+        print("WARN shared places:", exc)
 
 
 def _check_login() -> None:
@@ -392,7 +376,6 @@ def launch_litdum_client() -> subprocess.Popen | None:
     for mod in (mod_src, P7_RT / "Modules" / mod_name):
         patch_game_urls(mod, local_url(client_copy()))
 
-    _ensure_seamless(mod_src)
     _install_lua(mod_src, player_label, seed)
     hide_engine_menu(mod_src / "game_variables.txt")
     if restore_escape_buttons:
@@ -414,12 +397,11 @@ def launch_litdum_client() -> subprocess.Popen | None:
             pass
 
     try:
-        from install_location_presence import ensure_location_mp, patch_location_ticks
+        from install_shared_places import ensure_location_mp
 
         ensure_location_mp()
-        patch_location_ticks(mod_src)
     except Exception as exc:
-        print("WARN location ticks:", exc)
+        print("WARN shared places:", exc)
 
     _patch_wse2_icons()
     from install_boot_art import BOOT_ART

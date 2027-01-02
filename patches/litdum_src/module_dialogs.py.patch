@@ -1,5 +1,5 @@
 diff --git a/module_dialogs.py b/module_dialogs.py
-index 3571ef2..581844d 100644
+index 3571ef2..f22f550 100644
 --- a/module_dialogs.py
 +++ b/module_dialogs.py
 @@ -13,6 +13,9 @@ from header_skills import *
@@ -69,3 +69,13 @@ index 3571ef2..581844d 100644
        (party_set_slot, "$g_encountered_party", 447, 0),
      ]],
  
+@@ -48232,4 +48244,7 @@ dialogs = [
+     "close_window",
+     []],
+ 
+-]
+\ No newline at end of file
++]
++
++import module_rp_quiet
++module_rp_quiet.apply_dialogs(dialogs)

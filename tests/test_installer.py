@@ -162,6 +162,18 @@ def test_quit_in_a_town_calls_the_towns_own_script(tmp_path, before, ops):
     towns.patch_escape_quit_to_lua(menu, strings)         # every start does it again
     assert menu.read_text(encoding="utf-8").splitlines()[1].split() == want.split()
 
+
+def test_the_way_out_of_a_town_says_where_it_leads(tmp_path):
+    sys.path.insert(0, str(DEV / "server" / "towns"))
+    import patch_location_mp as towns
+
+    path = tmp_path / "strings.txt"
+    path.write_text("str_one One\nstr_quit Retreat_from_the_battle\nstr_two Two\n", encoding="utf-8")
+    for _ in range(2):
+        towns.name_the_way_out(path)
+        assert path.read_text(encoding="utf-8") == "str_one One\nstr_quit Back_to_the_map\nstr_two Two\n"
+
+
 def test_an_update_removes_what_earlier_versions_left(tmp_path):
     import install
 

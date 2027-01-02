@@ -356,7 +356,8 @@ end)
 function social.mark(o)
   local party, marker = gv("g_rp_other_party", -1), gv("g_rp_battle_marker", -1)
   local code = social.code[o.slot] or 0
-  local key = party .. ":" .. marker .. ":" .. code
+  local flag = _G.wor_king.banner(o.slot)
+  local key = party .. ":" .. marker .. ":" .. code .. ":" .. flag
   if party <= 0 or o.ally_mark == key or not cf("party_is_active", party) then
     return
   end
@@ -366,6 +367,7 @@ function social.mark(o)
     pcall(game.party_set_slot, marker, SLOT_ALLY, code)
   end
   run_script("remote_player_dress_other")
+  nc.call("remote_player_land_flag", party, flag)
   oth.set(o, "g_rp_other_state_shown", -1)      -- the text under the name again
   run_script("remote_player_apply_other_presence")
 end
@@ -441,7 +443,7 @@ end
 -- What the player owns now, without what he wears and without the wounded.
 function tr.own()
   local o = { gold = lhs("store_troop_gold", 0) or 0, items = {}, men = {} }
-  for s, i, m, a in pstate.inv_str():gmatch("(%d+):(%d+):(%d+):(%d+)") do
+  for s, i, m, a in pstate.inv_str(0):gmatch("(%d+):(%d+):(%d+):(%d+)") do
     if tonumber(s) >= 10 then
       o.items[#o.items + 1] = { tonumber(s), tonumber(i), tonumber(m), tonumber(a) }
     end

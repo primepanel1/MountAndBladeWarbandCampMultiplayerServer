@@ -14,9 +14,11 @@ local COLORS = { { "Red", 0xCC3333 }, { "Blue", 0x3366DD }, { "Green", 0x339944 
 local FRIENDS = { 34, 36, 37 }               -- other players' parties and their land
 local KNIGHT_LO, KNIGHT_HI = 261, 380        -- the lords who can be won over
 local LORD_RANGE = 15000
+local S_BANNER, FIRST_BANNER, BANNERS = 13, 252, 151     -- slot_troop_banner_scene_prop, spr_banner_a
 kg.lords = {}                                -- lord who changed sides -> his faction
 kg.version, kg.all, kg.of, kg.invited, kg.due, kg.at, kg.due_at = 0, {}, {}, {}, 0, 0, 0
 kg.page, kg.rows, kg.named = "main", {}, {}
+kg.banners = {}                              -- player -> his king's or his own, if one was chosen
 
 local function me()
   return link.me or gv("g_rp_local_slot", -1)
@@ -55,6 +57,19 @@ function kg.is_ours(f)
   return f ~= nil and f >= LANDS and f < FIRST + MOST
 end
 
+-- The banner over a player and his land: his king's, or his own. Who has not
+-- chosen one in the game's window has the one of his number.
+function kg.banner(slot)
+  local king = kg.of[slot] and kg.all[kg.of[slot]].king or slot
+  if king == me() and not npc.mine then
+    local own = (lhs("troop_get_slot", 0, S_BANNER) or 0) - FIRST_BANNER
+    if own >= 0 and own < BANNERS then
+      return own
+    end
+  end
+  return kg.banners[slot] or king
+end
+
 local function pairs_of(text)
   local out = {}
   for a, b in tostring(text):gmatch("(%d+)%.(%d+)") do
@@ -64,15 +79,15 @@ local function pairs_of(text)
 end
 
 link_on("KGT", function(data)
-  local version, _hour, all, invited, due, lords =
-    tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([%d,]*)|(%d+)|?([%d%.,]*)$")
+  local version, _hour, all, invited, due, lords, banners =
+    tostring(data or ""):match("^(%d+)|(%d+)|([^|]*)|([%d,]*)|(%d+)|?([%d%.,]*)|?([%d%.,]*)$")
   version = tonumber(version or "")
   if not version or version < kg.version then
     return
   end
   local before = kg.mine()
   kg.version, kg.all, kg.of, kg.invited, kg.due = version, {}, {}, {}, tonumber(due)
-  kg.lords = pairs_of(lords)
+  kg.lords, kg.banners = pairs_of(lords), pairs_of(banners)
   for row in all:gmatch("[^;]+") do
     local k, color, king, members, treasury, tax, wars, truces, offers, heir, name =
       row:match("^(%d+):(%d+):(%d+):([%d,]+):(%d+):(%d+):([%d%.,]*):([%d%.,]*):([%d%.,]*):(%-?%d+):(.+)$")
@@ -94,7 +109,7 @@ link_on("KGT", function(data)
   local now = kg.mine()
   if before and now and not npc.mine then
     for f in pairs(before.wars) do
-      if not now.wars[f] and relation(f, PLAYER) < 0 then
+      if f <= KING_HI and not now.wars[f] and relation(f, PLAYER) < 0 then
         nc.call("set_player_relation_with_faction", f, 0)
       end
     end
@@ -161,17 +176,21 @@ function kg.show()
     for n = KING_LO, KING_HI do
       relate(f, n, v and v.wars[n] and HATED or 0)
     end
+    for n = f + 1, FIRST + MOST - 1 do
+      relate(f, n, v and v.wars[n] and HATED or 0)
+    end
     for _, o in ipairs(FRIENDS) do
       relate(f, o, 100)
     end
     if not npc.mine then
-      relate(f, PLAYER, v and kg.of[me()] == k and 100 or 0)
+      local own = kg.mine()
+      relate(f, PLAYER, v and own == v and 100 or (own and own.wars[f] and HATED or 0))
     end
   end
   local own = kg.mine()
   if own and not npc.mine then
     for f in pairs(own.wars) do
-      if relation(f, PLAYER) > HATED then
+      if f <= KING_HI and relation(f, PLAYER) > HATED then
         nc.call("set_player_relation_with_faction", f, HATED)
       end
     end
@@ -309,6 +328,13 @@ local function names(list)
   return table.concat(out, ", ")
 end
 
+-- His banner: the game's own window for it opens when the menu closes.
+local function banner_row(text)
+  row(text, function()
+    sv("g_rp_king_banner", 1)
+  end)
+end
+
 local function days_left(until_hour)
   return math.max(1, math.ceil((until_hour - link.hour()) / DAY))
 end
@@ -328,6 +354,7 @@ function page.main()
     for c, o in pairs(sg.owners) do
       if o.slot == me() and sg.walled(c) then
         row("Found a kingdom.", "color")
+        banner_row("Choose the banner over your land.")
         break
       end
     end
@@ -353,6 +380,7 @@ function page.main()
     end
     row("Lords.", "lords")
     row("Set the tax.", "tax")
+    banner_row("Choose the banner of the kingdom.")
     row("Take gold out of the treasury.", "take")
   end
   row("Pay gold into the treasury.", "pay")
@@ -405,6 +433,16 @@ end
 
 function page.war()
   local v = kg.mine()
+  for k = 0, MOST - 1 do                     -- the other players first
+    local f, other = FIRST + k, kg.all[k]
+    if other and other ~= v then
+      if v.wars[f] then
+        row((v.offers[f] and "Accept the peace offer of " or "Offer peace to ") .. other.name .. ".", send("peace", f))
+      elseif not v.truces[f] then
+        row("Declare war on " .. other.name .. " (" .. who(other.king) .. ").", send("war", f))
+      end
+    end
+  end
   for f = KING_LO, KING_HI do
     local name = faction_name(f)
     if v.wars[f] then
@@ -415,6 +453,7 @@ function page.war()
   end
   local text = "You decide about war and peace for all members."
     .. "^^A kingdom only talks about peace some weeks after the war began. It wants gold from your treasury, more for every castle you took."
+    .. " Another player's kingdom has peace as soon as its king accepts your offer."
   for f, till in pairs(v.truces) do
     text = text .. "^Peace with " .. faction_name(f) .. " for " .. days_left(till) .. " more days."
   end

@@ -5,6 +5,7 @@ import random
 import pytest
 from fake_player import wait_for
 
+import audit
 import controller
 import trade
 
@@ -28,7 +29,7 @@ class Game:
         self.state = state
         self.p.event("HELLO", "lua")
         saved = self.p.wait_event("PRESTORE")
-        if saved != "none":
+        if saved != audit.START:
             self.state = saved
         else:
             self.save()

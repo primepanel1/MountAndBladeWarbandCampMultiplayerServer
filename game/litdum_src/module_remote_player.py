@@ -166,6 +166,9 @@ remote_player_scripts = [
      (assign, "$g_rp_w_x", 0),
      (assign, "$g_rp_w_y", 0),
      (assign, "$g_rp_peace_done", 0),
+     (assign, "$g_rp_loot_things", 0),       # set by the Lua, which knows only what is assigned somewhere
+     (assign, "$g_rp_help_enemies", 0),
+     (assign, "$g_rp_help_seconds", 0),
      (assign, "$g_remote_player_ack_seq", 0),
      (assign, "$g_remote_player_last_ack", 0),
      (assign, "$g_remote_player_ack_seq_b", 0),
@@ -306,7 +309,21 @@ remote_player_scripts = [
      (try_end),
    ]),
 
-  # Peace with the bandits. Renown comes from the server (pstate in map/player.lua).
+  # Face to face they are the enemies they are in the game: without this
+  # nobody could attack them, only talk (2.1.2027, seen with the mouse).
+  ("remote_player_bandits_are_foes",
+   [
+     (assign, "$g_rp_peace_done", 0),
+     (set_relation, "fac_player_faction", "fac_outlaws", -15),
+     (set_relation, "fac_player_faction", "fac_mountain_bandits", -15),
+     (set_relation, "fac_player_faction", "fac_forest_bandits", -15),
+     (set_relation, "fac_player_faction", "fac_deserters", -10),
+     (set_relation, "fac_player_supporters_faction", "fac_outlaws", -5),
+   ]),
+
+  # Peace with the bandits while on the map: the server moves them, their
+  # copies here must not chase him or run. Renown comes from the server
+  # (pstate in map/player.lua).
   ("remote_player_apply_peace",
    [
      (try_begin),
@@ -831,7 +848,7 @@ remote_player_scripts = [
    [
      (store_script_param_1, ":center"),
      (store_script_param_2, ":n"),
-     (val_clamp, ":n", 0, 8),
+     (val_clamp, ":n", 0, 151),             # icon_banner_01 to 151, in the order of the banner window
      (store_add, ":flag", "icon_banner_01", ":n"),
      (party_set_banner_icon, ":center", ":flag"),
    ]),
@@ -1348,6 +1365,11 @@ remote_player_simple_triggers = [
        (eq, "$g_rp_help_open", 0),
        (assign, "$g_rp_offer_open", 2),
        (jump_to_menu, "mnu_remote_player_offer"),
+     (else_try),
+       (gt, "$g_rp_loot_things", 0),
+       (eq, "$g_rp_help_open", 0),
+       (eq, "$g_rp_offer_open", 0),
+       (jump_to_menu, "mnu_rp_loot"),
      (try_end),
    ]),
 
@@ -1356,10 +1378,6 @@ remote_player_simple_triggers = [
      (eq, rp_enabled, 1),
      (map_free),
      (call_script, "script_remote_player_apply_map_name_tags"),
-     (try_begin),
-       (eq, "$g_rp_peace_done", 0),
-       (call_script, "script_remote_player_apply_peace"),
-     (try_end),
    ]),
 
   (0,
@@ -1369,6 +1387,10 @@ remote_player_simple_triggers = [
      # lords/bandits showed up on the map then (11.12.2026 test).
      (party_is_active, "p_main_party"),
      (party_set_bandit_attraction, "p_main_party", 0),
+     (try_begin),
+       (eq, "$g_rp_peace_done", 0),             # back from an encounter
+       (call_script, "script_remote_player_apply_peace"),
+     (try_end),
      # Every map tick — vanilla AI re-enables lords; we re-disable after it.
      (call_script, "script_remote_player_hide_map_npcs"),
    ]),
@@ -1431,6 +1453,33 @@ rp_siege_options = [
 ]
 
 
+# Places the players walk around in together: a server of its own runs them
+# (server/towns), without the people of the game's own scene. The Lua asks for
+# one, by the scene in this slot of the town; the game goes back to the map.
+def _shared_place(kind, slot):
+    return [
+        (party_get_slot, ":rp_scene", "$current_town", slot),
+        (lua_set_top, 0),
+        (lua_push_int, ":rp_scene"),
+        (lua_call, "@request_location_scene_" + kind, 1),
+        (lua_set_top, 0),
+        (change_screen_return),
+    ]
+
+
+# In the menus town (also a castle's) and village.
+rp_town_together = ("rp_walk_together", [
+        (party_slot_eq, "$current_town", slot_center_attacked, 0),
+        (eq, "$entry_to_town_forbidden", 0),
+        (eq, "$sneaked_into_town", 0),
+    ], "Walk around together with the other players.", [(jump_to_menu, "mnu_rp_shared_places")])
+rp_village_together = ("rp_walk_together", [
+        (neg|party_slot_eq, "$current_town", slot_village_state, 2),
+        (neg|party_slot_eq, "$current_town", slot_village_state, 1),
+        (neg|party_slot_ge, "$current_town", slot_village_infested, 1),
+    ], "Walk around together with the other players.", _shared_place("village", 10))
+
+
 # The kingdom menu: text and rows come from Lua (wor_king), which also does
 # what a row says. A row that opens another page keeps the menu open.
 RP_KING_ROWS = 10
@@ -1467,9 +1516,35 @@ remote_player_menus = [
          (eq, "$g_rp_king_stay", 1),
          (jump_to_menu, "mnu_rp_kingdom"),
        (else_try),
+         (eq, "$g_rp_king_banner", 1),
+         (assign, "$g_rp_king_banner", 0),
+         (assign, "$g_presentation_page_no", 0),
+         (jump_to_menu, "mnu_auto_return"),
+         (start_presentation, "prsnt_banner_selection"),
+       (else_try),
          (change_screen_return),
        (try_end),
      ]) for i in range(RP_KING_ROWS)]),
+
+  ("rp_shared_places", mnf_scale_picture,
+   "Here you meet the other players who are in {s1} now. You see the people of the place too, but to talk to them you take the other ways into it.",
+   "none",
+   [
+     (str_store_party_name, s1, "$current_town"),
+     (call_script, "script_set_town_picture"),
+   ],
+   [
+     ("rp_shared_streets", [(party_slot_eq, "$current_town", slot_party_type, spt_town)], "The streets.",
+      _shared_place("town_center", 10)),
+     ("rp_shared_tavern", [(party_slot_eq, "$current_town", slot_party_type, spt_town)], "The tavern.",
+      _shared_place("tavern", 13)),
+     ("rp_shared_arena", [(party_slot_eq, "$current_town", slot_party_type, spt_town)], "The arena.",
+      _shared_place("arena", 16)),
+     ("rp_shared_yard", [(party_slot_eq, "$current_town", slot_party_type, spt_castle)], "The courtyard.",
+      _shared_place("town_center", 10)),
+     ("rp_shared_hall", [], "The lord's hall.", _shared_place("keep", 11)),
+     ("rp_shared_back", [], "Go back.", [(jump_to_menu, "mnu_town")]),
+   ]),
 
   # A siege this player is part of. The text comes from Lua.
   ("rp_siege_camp", mnf_scale_picture,
@@ -1749,4 +1824,36 @@ remote_player_menus = [
         (change_screen_return),
       ]),
    ]),
+
+  # After a battle won on a battle server: what the enemy left, in the game's own
+  # window for it. Lua keeps the things until he looks (wor_loot).
+  ("rp_loot", mnf_scale_picture,
+   "The field is yours. Your men have gathered what the enemy left behind ({reg1} {reg2?things:thing}). Take what you want: the rest stays here.",
+   "none",
+   [
+     (assign, reg1, "$g_rp_loot_things"),
+     (store_sub, reg2, reg1, 1),
+     (set_background_mesh, "mesh_pic_victory"),
+   ],
+   [
+     ("rp_loot_look", [], "Look through the loot.",
+      [
+        (lua_set_top, 0),
+        (lua_call, "@wor_loot", 0),
+        (lua_set_top, 0),
+        (jump_to_menu, "mnu_rp_loot_end"),
+        (change_screen_loot, "trp_temp_troop"),
+      ]),
+     ("rp_loot_leave", [], "Leave it all behind.",
+      [
+        (lua_set_top, 0),
+        (lua_call, "@wor_loot", 0),
+        (lua_set_top, 0),
+        (troop_clear_inventory, "trp_temp_troop"),
+        (change_screen_map),
+      ]),
+   ]),
+
+  # Straight to the map: "return" goes back to another menu if one is waiting, and that to this one.
+  ("rp_loot_end", 0, "{!}The loot window has been closed.", "none", [(change_screen_map)], []),
 ]

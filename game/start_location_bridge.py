@@ -49,7 +49,6 @@ from location_coordinator import (  # noqa: E402
     group_by_instance,
     load_registry,
     make_instance,
-    read_camp_presences,
     write_active_location,
 )
 from phase7_clients import pid_alive, read_pids, write_pids  # noqa: E402
@@ -233,8 +232,6 @@ def write_connect_addr(port: int, password: str | None = None) -> None:
 
 def active_instance():
     members = read_seamless_presences()
-    if not members:
-        members = [p for p in read_camp_presences(camp_mods()) if p.active and p.instance_key]
     groups = group_by_instance(members)
     candidates = [(k, v) for k, v in groups.items() if len(v) >= 1]
     if not candidates:
@@ -281,7 +278,7 @@ class Session:
 
 SESSION = Session()
 # Slots that Quit/closed Location MP while still inside the SP location.
-# Do not auto-rejoin until their campaign presence goes inactive (leave keep).
+# Do not auto-rejoin until their campaign asks for a place again.
 OPTED_OUT: set[str] = set()
 CONNECT_COOLDOWN: dict[str, float] = {}
 CONNECT_FAILS: dict[str, int] = {}
@@ -290,13 +287,7 @@ CONNECT_COOLDOWN_SEC = 20.0
 
 
 def present_active_slots() -> set[str]:
-    slots: set[str] = set()
-    for p in read_seamless_presences():
-        slots.add(p.player_slot)
-    for p in read_camp_presences(camp_mods()):
-        if p.active and p.instance_key:
-            slots.add(p.player_slot)
-    return slots
+    return {p.player_slot for p in read_seamless_presences()}
 
 
 def refresh_opted_out() -> None:

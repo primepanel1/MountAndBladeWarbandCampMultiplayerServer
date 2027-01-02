@@ -6,10 +6,12 @@
 -- (PVE), the server adds the army it stored for the player and asks the
 -- world owner (PVQ). The owner fights it out with the real party and real
 -- troop levels, applies the enemy's losses there and returns the player's
--- (PVR): only killed soldiers leave the army, wounded ones stay wounded.
+-- (PVR): only killed soldiers leave the army, wounded ones stay wounded. The
+-- server takes them off his record and tells his game to do so (TOLL).
 
 do
-local pve = { KILL_PCT = 35, ROUNDS = 40, waiting = nil, seeded = false }
+local pve = { KILL_PCT = 35, ROUNDS = 40, waiting = nil, seeded = false,
+  loot = {} }                    -- won and not yet looked through: item, modifier, amount
 
 function pve.is_lord(tid)
   for i = 1, #npc.lords do
@@ -50,6 +52,7 @@ function pve.tick()
   end
   pve.waiting = now_ms()
   pve.target = p
+  pstate.save_now()            -- the server fights with the army it knows
   link_send_event("PVE", mode .. "|" .. kind .. "|" .. id)
   status("pve: request mode " .. mode .. " against " .. kind .. " " .. id .. " (party " .. p .. ")")
   pcall(game.display_message, mode == 1 and "[WoR] Preparing the battle..."
@@ -261,12 +264,24 @@ function lordcap.check()
   end
 end
 
+-- The world party a battle was against.
+function pve.party_of(kind, id)
+  return kind == "L" and npc_party(id) or (kind == "C" and id or nq.pid_of[id])
+end
+
 -- Player beaten on the battle server (12.12.2026): Native's own defeat, then
 -- captivity in the wilderness with the winning party (menus total_defeat 47
--- -> captivity_start_wilderness 153; the ids follow module_game_menus).
+-- -> captivity_start_wilderness 153; the ids follow module_game_menus). Beaten
+-- by a player (kind P) he keeps the men who still live: the server has taken
+-- what it costs already.
 local MNU_TOTAL_DEFEAT, MNU_CAPTIVITY_WILDERNESS, MNU_CAPTIVITY_CASTLE, P_TEMP_PARTY_2 = 47, 153, 157, 3
-function pve.captured()
-  local enemy = pve.target
+function pve.captured(kind, id)
+  local enemy
+  if kind == "P" then
+    enemy = oth.by[id] and oth.get(oth.by[id], "g_rp_other_party")
+  else
+    enemy = pve.party_of(kind, id)
+  end
   if not enemy or not cf("party_is_active", enemy) then
     pcall(game.party_clear, P_TEMP_PARTY_2)
     enemy = P_TEMP_PARTY_2
@@ -276,9 +291,10 @@ function pve.captured()
   sv("g_ally_party", -1)
   sv("g_player_surrenders", 0)
   sv("g_next_menu", _G.wor_siege.walled(enemy) and MNU_CAPTIVITY_CASTLE or MNU_CAPTIVITY_WILDERNESS)
-  local ok, err = pcall(game.jump_to_menu, MNU_TOTAL_DEFEAT)
+  local ok, err = pcall(game.jump_to_menu, kind == "P" and MNU_CAPTIVITY_WILDERNESS or MNU_TOTAL_DEFEAT)
   status("pve: defeated, taken prisoner by party " .. enemy .. " menu ok=" .. tostring(ok) .. " " .. tostring(err or ""))
 end
+_G.wor_captured = pve.captured
 
 -- World owner, after a battle-server fight: "kind|id|dead tid:n/...|player
 -- won|enemy soldiers left" -> the real party loses its dead; beaten with no
@@ -355,7 +371,8 @@ function pve.reward(killed, wounded)
   local gold0 = lhs("store_troop_gold", 0) or 0
   nc.call("party_give_xp_and_gold", P_CASUALTIES)
   local gold = (lhs("store_troop_gold", 0) or 0) - gold0
-  -- Loot: Native fills the temp troop; what fits goes to the player's bags.
+  -- Loot: Native fills the temp troop. He looks through it in the game's own
+  -- window (menu rp_loot, opened by the module while $g_rp_loot_things is set).
   pcall(game.troop_clear_inventory, TRP_TEMP)
   -- Native divides by the enemy's goods prices (party slots 250..283, items
   -- itm_spice 91 .. itm_siege_supply 125). This copy of a world party has
@@ -371,19 +388,16 @@ function pve.reward(killed, wounded)
   for _, s in ipairs(zeroed) do
     pcall(game.party_set_slot, enemy, s, 0)
   end
-  local items, left_behind = 0, 0
-  local cap = lhs("troop_get_inventory_capacity", TRP_TEMP) or 0
-  for i = 0, cap - 1 do
+  local items = 0
+  for i = 0, (lhs("troop_get_inventory_capacity", TRP_TEMP) or 0) - 1 do
     local it = lhs("troop_get_inventory_slot", TRP_TEMP, i) or -1
     if it >= 0 then
-      if (lhs("store_free_inventory_capacity", 0) or 0) > 0 then
-        pcall(game.troop_add_item, 0, it, lhs("troop_get_inventory_slot_modifier", TRP_TEMP, i) or 0)
-        items = items + 1
-      else
-        left_behind = left_behind + 1
-      end
+      pve.loot[#pve.loot + 1] = { it, lhs("troop_get_inventory_slot_modifier", TRP_TEMP, i) or 0,
+        lhs("troop_inventory_slot_get_item_amount", TRP_TEMP, i) or 0 }
+      items = items + 1
     end
   end
+  sv("g_rp_loot_things", #pve.loot)
   pcall(game.troop_clear_inventory, TRP_TEMP)
   pcall(game.party_clear, P_CASUALTIES)
   sv("g_enemy_party", old_enemy)
@@ -398,8 +412,22 @@ function pve.reward(killed, wounded)
       pris = pris + k
     end
   end
-  return string.format(" Loot: %d gold, %d items%s, %d prisoners.", gold, items,
-    left_behind > 0 and (" (" .. left_behind .. " left behind, bags full)") or "", pris)
+  return string.format(" Loot: %d gold, %d items, %d prisoners.", gold, items, pris)
+end
+
+-- The menu, when he looks: everything into the temp troop, whose bags the
+-- window shows.
+function _G.wor_loot()
+  local slots = lhs("troop_get_inventory_capacity", TRP_TEMP) or 0
+  pcall(game.troop_clear_inventory, TRP_TEMP)
+  for i, thing in ipairs(pve.loot) do
+    if 9 + i < slots then
+      pstate.put_item(TRP_TEMP, 9 + i, thing[1], thing[2], thing[3])
+    end
+  end
+  status("loot: " .. #pve.loot .. " things laid out")
+  pve.loot = {}
+  sv("g_rp_loot_things", 0)
 end
 
 -- Renown for a won battle, as the game counts it (calculate_renown_value): by
@@ -451,8 +479,7 @@ link_on("PVM", function(data)
     return
   end
   -- A player who only came to help has not named the enemy himself.
-  id = tonumber(id)
-  pve.target = kind == "L" and npc_party(id) or (kind == "C" and id or nq.pid_of[id])
+  pve.target = pve.party_of(kind, tonumber(id))
   local text = string.format("[WoR] Battle %s. Enemy killed: %s%s.", won == "1" and "won" or (won == "0" and "lost" or "undecided"),
     total, (won == "1" and left == "0") and ", the enemy was routed" or "")
   if won == "1" then
@@ -474,9 +501,24 @@ link_on("PVM", function(data)
   end
   pcall(game.display_message, text, won == "1" and 0xFF66FFCC or 0xFFFFAAAA)
   status("pve battle: " .. text)
-  if won == "0" then
-    pcall(pve.captured)
+end)
+
+-- Player, after a battle against another one: "won|the others' soldiers when it
+-- began|his own|his friends'|gold|how many items|who it was against".
+link_on("PVP", function(data)
+  local won, enemy, army, friends, gold, items, names =
+    tostring(data):match("^(%d)|([^|]*)|([^|]*)|([^|]*)|(%d+)|(%d+)|(.*)$")
+  if not won then
+    return
   end
+  local text = string.format(won == "1" and "[WoR] You defeated %s and took %s denars and %s items."
+    or "[WoR] %s defeated you and took %s denars and %s items.", names, gold, items)
+  if won == "1" then
+    local ok, more = pcall(pve.renown, enemy, army, friends)
+    text = text .. (ok and more or (" (renown failed: " .. tostring(more) .. ")"))
+  end
+  pcall(game.display_message, text, won == "1" and 0xFF66FFCC or 0xFFFFAAAA)
+  status("battle between players: " .. text)
 end)
 
 -- Joint battles: before a fight against a world party starts, the server asks
@@ -547,13 +589,11 @@ link_on("PVR", function(data)
     status("pve result " .. tostring(f[1]) .. ": none (" .. tostring(f[9]) .. ")")
     return
   end
-  local killed, wounded = 0, 0
-  for tid, n in tostring(f[4]):gmatch("(%d+):(%d+)") do
-    pcall(game.party_remove_members, 0, tonumber(tid), tonumber(n))
+  local killed, wounded = 0, 0                 -- off his army already (TOLL)
+  for n in tostring(f[4]):gmatch("%d+:(%d+)") do
     killed = killed + tonumber(n)
   end
-  for tid, n in tostring(f[5]):gmatch("(%d+):(%d+)") do
-    pcall(game.party_wound_members, 0, tonumber(tid), tonumber(n))
+  for n in tostring(f[5]):gmatch("%d+:(%d+)") do
     wounded = wounded + tonumber(n)
   end
   local text = string.format("[WoR] Battle %s. Your losses: %d killed, %d wounded. Enemy: %s killed, %s wounded%s.",
@@ -606,13 +646,6 @@ end
 function game.OnWorldTrigger(date)
   if is_dedicated() then
     return
-  end
-  if not (host.checked and host.on) then
-    pcall(function()
-      if type(location_update_presence) == "function" then
-        location_update_presence()
-      end
-    end)
   end
   local members = lhs("party_get_num_companions", 0)
   if not members or members < 1 then
@@ -667,7 +700,6 @@ function game.OnWorldTrigger(date)
   if dump_n == 1 or dump_n % 8 == 0 then
     dump_stacks()
   end
-  apply_casualties()
   tick_n_native = tick_n_native + 1
   tick_ms_sum = tick_ms_sum + (os.clock() - t0) * 1000
   if tick_n_native % 4096 == 0 then

@@ -44,7 +44,7 @@ def of(p, kind):
 def sieges(p):
     """The newest SGT: [sieges, owners]"""
     got = of(p, "SGT")
-    return got[-1].split("|")[2:] if got else None
+    return got[-1].split("|")[2:4] if got else None
 
 
 def begin(server, a, center=CASTLE):
@@ -304,6 +304,20 @@ def test_a_garrison_that_cannot_be(server, bad):
     assert len(of(host, "GARR")) == 1
 
 
+def test_soldiers_made_better_in_the_same_window(server, monkeypatch):
+    monkeypatch.setattr(controller.SIEGES, "upgrades", {20: (21, 30), 21: (22,), 22: (21,)})
+    has = controller.SIEGES._has
+    for ok, moved in ((True, {22: 40}), (True, {30: 30, 22: 10}), (False, {30: 31}), (False, {22: 41}), (False, {23: 1}),
+                      (True, {20: -5, 22: 45}), (False, {20: -5, 22: 46})):
+        assert has({20: 30, 21: 10}, moved) == ok, moved
+    assert has({}, {20: -3}) and not has({}, {20: 1})
+    host, (a,) = start(server, 0)
+    begin(server, a)
+    take(server, host)
+    a.event("GARR", "45|22:4")
+    assert host.wait_event("GARR") == "45|22:4"
+
+
 def test_a_new_player_does_not_inherit(server):
     host, (a,) = start(server, 0)
     begin(server, a)
@@ -328,3 +342,148 @@ def test_a_garrison_outlives_a_crash(server):
     for garrison in ("20:12:0", "20:9:0"):
         host.table("NC", host.epoch, rows(faction=LANDS, garrison=garrison))
         wait_for(lambda: garrison in str(server.db.load_world().get("table_NC", "")), what="the saved garrison")
+
+
+# ---- what the owner orders ----
+RECORD = "1000|2000|%d|20:30:0/21:10:2|-|-|?|-|-|-|%d"
+
+
+def his(server, slot=0):
+    """(gold, number of the last swap) on his record"""
+    f = server.hub.player_state[slot].split("|")
+    return int(f[2]), int((f + ["0"] * 11)[10] or 0)
+
+
+def owner_of(server, center=CASTLE, gold=9000, **more):
+    """Player 0 owns a castle and its village."""
+    host, players = start(server, 0, **more)
+    with controller.SIEGES._lock:
+        controller.SIEGES.owners.update({CASTLE: [0, SWADIA, CASTLE], VILLAGE: [0, SWADIA, CASTLE]})
+        controller.SIEGES._ours.update((CASTLE, VILLAGE))
+    host.table("NC", host.epoch, rows(LANDS, "11:20:0", 0))
+    wait_for(lambda: controller.SIEGES._rows()[CASTLE][4] == "11:20:0", what="the table")
+    server.hub.player_state[0] = RECORD % (gold, 0)
+    return host, players[0]
+
+
+def test_recruits_come_after_three_days(start_server):
+    server = start_server()
+    host, a = owner_of(server)
+    a.event("RECR", "45|18|20|" + RECORD % (9000, 0))
+    says(a, "20 men in 3 days")
+    gold, number = his(server)
+    assert gold == 9000 - 410 and number
+    assert a.wait_event("TRD").startswith("done|%d|" % number)
+    server = start_server()                          # the order is not forgotten
+    host = server.join(HOST)
+    host.table("NC", host.wait_owner(HOST), rows(LANDS, "11:20:0", 0))
+    assert his(server) == (gold, number)
+    server.hub.world_hours = 171
+    time.sleep(0.3)
+    assert not of(host, "GARR")
+    a = server.join(0)
+    wait_for(lambda: server.hub.link_up(0), what="him")
+    server.hub.world_hours = 172
+    assert host.wait_event("GARR") == "45|84:20"
+    assert a.wait_event("SGE") == "recruits|45|20"
+    assert not controller.SIEGES.hired
+
+
+def test_two_recruiters_for_a_castle(server):
+    host, a = owner_of(server)
+    for n in (5, 10):
+        a.event("RECR", "45|15|%d|" % n + server.hub.player_state[0])
+        wait_for(lambda: len(controller.SIEGES.hired.get(CASTLE, [])) == n // 5, what="the order")
+        wait_for(lambda: his(server)[0] == {5: 8890, 10: 8680}[n], what="the price")
+    gold = his(server)[0]
+    a.event("RECR", "45|15|5|" + server.hub.player_state[0])
+    says(a, "on their way")
+    assert his(server)[0] == gold == 9000 - 110 - 210
+
+
+@pytest.mark.parametrize("bad, why", [("45|14|20", "cannot be ordered"), ("45|15|21", "cannot be ordered"),
+                                      ("93|15|20", "cannot be ordered"), ("46|15|20", "not yours")])
+def test_recruits_who_cannot_be_ordered(server, bad, why):
+    host, a = owner_of(server)
+    a.event("RECR", bad + "|" + server.hub.player_state[0])
+    says(a, why)
+    assert his(server) == (9000, 0) and not controller.SIEGES.hired
+
+
+def test_who_cannot_pay_gets_nothing(server):
+    host, a = owner_of(server, gold=100)
+    a.event("RECR", "45|15|20|" + server.hub.player_state[0])
+    says(a, "do not have that much gold")
+    a.event("BUILD", "45|135|7000|" + server.hub.player_state[0])
+    wait_for(lambda: len([m for m in of(a, "MSG") if "that much gold" in m]) == 2, what="the second no")
+    assert his(server) == (100, 0)
+    assert not controller.SIEGES.hired and not controller.SIEGES.built
+
+
+def test_the_recruits_go_home_when_the_castle_is_lost(server):
+    host, a = owner_of(server)
+    a.event("RECR", "45|15|20|" + server.hub.player_state[0])
+    wait_for(lambda: controller.SIEGES.hired, what="the order")
+    host.table("NC", host.epoch, rows(16, "30:40:0", 400))
+    wait_for(lambda: not controller.SIEGES.hired, what="the loss")
+
+
+def test_a_building_is_everybodys(start_server):
+    server = start_server()
+    host, a = owner_of(server)
+    a.event("BUILD", "93|131|4800|" + server.hub.player_state[0])      # an engineer with skill 4
+    ready = 100 + 24 * 51
+    built = "93::131:%d" % ready
+    for p in (a, host):
+        wait_for(lambda: of(p, "SGT")[-1].split("|")[4] == built, what="the news")
+    assert his(server)[0] == 9000 - 4800
+    a.event("BUILD", "93|132|5000|" + server.hub.player_state[0])
+    says(a, "being built here already")
+    server = start_server()
+    host = server.join(HOST)
+    a = server.join(0)
+    host.wait_owner(HOST)
+    a.event("HELLO", "lua")
+    wait_for(lambda: of(a, "SGT") and of(a, "SGT")[-1].split("|")[4] == built, what="the news again")
+    server.hub.world_hours = ready
+    assert host.wait_event("BUILT") == "93|131"
+    assert a.wait_event("SGE") == "built|93|131"
+    wait_for(lambda: of(a, "SGT")[-1].split("|")[4] == "93:131:0:0", what="the mill")
+    a.event("BUILD", "93|131|4800|" + server.hub.player_state[0])
+    says(a, "cannot be built here")
+
+
+@pytest.mark.parametrize("bad, why", [("45|130|8000", "cannot be built"), ("93|135|7000", "cannot be built"),
+                                      ("45|135|100", "cannot be the price"), ("46|135|7000", "not yours"),
+                                      ("45|999|7000", "cannot be built")])
+def test_what_cannot_be_built(server, bad, why):
+    host, a = owner_of(server)
+    wait_for(lambda: of(a, "SGT"), what="the news")
+    time.sleep(0.3)
+    before = len(of(a, "SGT"))
+    a.event("BUILD", bad + "|" + server.hub.player_state[0])
+    says(a, why)
+    assert his(server) == (9000, 0) and not controller.SIEGES.built
+    wait_for(lambda: len(of(a, "SGT")) > before, what="his game to hear that nothing is built")
+
+
+def test_the_constable_trains_the_worlds_garrison(server):
+    host, a = owner_of(server)
+    controller.SIEGES.upgrades = {11: (12,)}
+    for bad in ("45|11|13|5", "45|11|12|10", "45|11|12|0", "45|12|13|1", "46|11|12|5"):
+        a.event("TRAIN", bad)
+    a.event("TRAIN", "45|11|12|5")
+    assert host.wait_event("GARR") == "45|11:-5/12:5"
+    again = a.event("TRAIN", "45|11|12|5")           # not twice a day
+    a.wait_line("ACK", lambda s: s == "ACK|" + again)
+    server.hub.world_hours = 124
+    a.event("TRAIN", "45|11|12|4")
+    wait_for(lambda: len(of(host, "GARR")) == 2, what="the next day")
+    assert of(host, "GARR")[1] == "45|11:-4/12:4"
+
+
+def test_troops_and_what_they_become(tmp_path):
+    (tmp_path / "troops.txt").write_text(
+        "troopsfile version 2\n2\ntrp_player Player Player 0 0 0 0 1 0 0\n  1 0\ntrp_recruit R Rs 0 0 0 0 1 3 2\n  1 0\n")
+    assert siege.load_upgrades(tmp_path / "troops.txt") == {0: (), 1: (3, 2)}
+    assert siege.load_upgrades(tmp_path / "nothing") == {}

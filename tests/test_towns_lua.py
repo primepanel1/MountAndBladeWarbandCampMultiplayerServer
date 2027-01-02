@@ -1,10 +1,12 @@
 """The shared taverns on one client: tables and news in, wishes out."""
+import audit
 import pytest
 from map_world import World
 
 TOWN = "22,%d,31,%d,211,0,0,0,233,0,%d"
 COMPANION = 240
 ME, OWNER = "ME|0|Me", "OWN|1|100|0"
+NEW = audit.START                # what the server says to a new player
 
 ENGINE = r"""
 troops, gold, army = {}, 1000, {}
@@ -42,7 +44,7 @@ class Client(World):
         self.nt = self.g.wor_nt
         self.keep, self.version, self.events = [ME, OWNER], 0, 0
         self.say("QRESTORE", quests)
-        self.say("PRESTORE", "none")
+        self.say("PRESTORE", NEW)
         for _ in range(420):
             self.frame(50)
 
@@ -192,9 +194,13 @@ def test_old_news_is_ignored(c):
     assert c.slot(447) == 2
 
 
+def test_a_new_player_has_his_first_men(c):
+    assert dict(c.g.army.items()) == {46: 12, 47: 4}
+
+
 class Known(Client):
-    """A player the server knows: what it keeps is given instead of "none"."""
-    STATE = "none"
+    """A player the server knows: what it keeps is given instead of a new player's goods."""
+    STATE = NEW
 
     def say(self, kind, data):
         super().say(kind, self.STATE if kind == "PRESTORE" else data)
@@ -220,8 +226,8 @@ def test_renown_comes_from_the_server(tmp_path, monkeypatch):
     assert c.troop(7, 0) == 1870
 
 
-@pytest.mark.parametrize("state", ["none", "10|20|500|-", "10|20|500|-|-|-|?|-|-|-|3"])
-def test_without_one_he_starts_with_a_name(tmp_path, monkeypatch, state):
+@pytest.mark.parametrize("state", ["10|20|500|-", "10|20|500|-|-|-|?|-|-|-|3"])
+def test_a_state_from_before_renown_was_kept(tmp_path, monkeypatch, state):
     Known.STATE = state
     c = Known(tmp_path, monkeypatch)
     assert c.troop(7, 0) == 2500 and reported(c) == "2500"
@@ -280,7 +286,7 @@ def won_battle(c, lists, won=1):
 
 
 def test_a_won_battle_gives_renown_by_the_enemys_strength(c):
-    c.rt.execute(RENOWN)
+    c.rt.execute(RENOWN + "troops[0][7] = 2500")
     # 60 knights (16 each) = 960 against 100 recruits (1 each) and himself (3):
     # 960 * 923% * 103/104 / 5 = 1755, root 41
     assert won_battle(c, "|55:60|46:100|") == (41, 29)          # 2500 known: 12 less
@@ -299,18 +305,10 @@ def test_no_renown_without_a_won_battle(c, lists, won):
     assert won_battle(c, lists, won) == (None, 0)
 
 
-def test_the_dead_leave_and_the_wounded_stay_wounded(c):
-    c.rt.execute("hurt = {}; function game.party_wound_members(_, t, n) hurt[t] = (hurt[t] or 0) + n end; army[11] = 20")
-    (c.dir / "apply_casualties.txt").write_text("remove=11,3\nwound=11,5\n")
-    for _ in range(200):
-        c.frame(50)
-    assert c.g.army[11] == 17 and c.g.hurt[11] == 5
-    assert not (c.dir / "apply_casualties.txt").exists()
-
-
 def test_renown_fades_with_the_worlds_weeks_only(c):
     hours = lambda h: c.rt.execute("game.op.store_current_hours = function() return %d end" % h)
     hours(5000)
+    c.g.troops[0][7] = 2500
     assert reported(c) == "2500"                # his own clock has just been set: no week has passed
     hours(5100)                                 # 5040 begins a week
     assert reported(c) == "2488"
@@ -335,7 +333,7 @@ def test_a_battle_that_ends_behind_the_esc_menu_costs_its_soldiers(tmp_path, mon
     c.rt.execute("SCREEN = '%s'; army[11] = 20; hurt = {}; "
                  "function game.party_wound_members(_, t, n) hurt[t] = (hurt[t] or 0) + n end" % screen)
     reported(c)
-    (c.dir / "apply_casualties.txt").write_text("remove=11,3\nwound=11,5\n")
+    c.link(*c.keep, "EV|s900|TOLL|9|0|11:3|11:5|0|0|-|-")
     c.g.game.troop_set_slot(0, 7, 2600)
     for _ in range(40):
         c.W.t += 50
@@ -343,4 +341,4 @@ def test_a_battle_that_ends_behind_the_esc_menu_costs_its_soldiers(tmp_path, mon
     assert c.g.army[11] == left
     assert (c.g.hurt[11] or 0) == (5 if left == 17 else 0)
     saved = c.sent("PSAVE")[-1].split("|")[11]
-    assert saved == ("2600" if left == 17 else "2500")      # the server knows at once
+    assert saved == ("2600" if left == 17 else "0")      # the server knows at once

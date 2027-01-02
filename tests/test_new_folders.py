@@ -84,7 +84,7 @@ def test_no_file_names_an_old_folder():
     """A path to a folder that is gone fails only when that line runs."""
     import subprocess
     names = subprocess.run(["git", "ls-files", "-z"], cwd=DEV, capture_output=True, check=True).stdout.decode().split("\0")
-    allowed = {"tools/new_folders.py", "tests/test_new_folders.py", "server/towns/manager/patch_seamless_menus.py"}
+    allowed = {"tools/new_folders.py", "tests/test_new_folders.py"}
     bad = [n for n in names if n.endswith((".py", ".bat", ".lua", ".yml", ".sh", ".cs", ".md")) and n not in allowed
            and any(w in (DEV / n).read_text(encoding="utf-8", errors="replace")
                    for w in ("CampaignMP_Ph", "CampaignMP_Pa", "CampaignMP_W", "LAUNCHER_PRIME"))]

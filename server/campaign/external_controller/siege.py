@@ -6,6 +6,10 @@ center"); the garrison comes from the world host, which also takes its dead
 off and hands the place over when nobody is left (event TOOK). Other players
 may go into the castle and defend it.
 
+What belongs to a place is kept here too, so that it is the same in every game:
+its buildings and the recruits who are on their way to its garrison. The owner
+orders them in his game's own menus; the server takes the price.
+
 The world host simulates the kingdoms, so it is told about every siege: its
 lords come to help, the food runs out, and it reports what ends a siege there.
 """
@@ -15,9 +19,11 @@ import json
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
 import battle
+import trade
 from protocol import HOST_SLOT, PLAYER_SLOTS
 
 KEY = "sieges"               # its row in the world table of the database
@@ -34,6 +40,15 @@ OFFLINE_SEC = 300.0
 MIN_ARMY = 6
 RELIEF_HOURS = 36            # a stronger army of the defenders breaks the camp after this
 GARRISON_SEC = 20.0          # until the world's table shows a changed garrison
+RECRUIT_HOURS = 72           # until the recruiter is back
+RECRUITS = {15: 46, 16: 60, 17: 74, 18: 84, 19: 97, 20: 110}      # kingdom -> trp_swadian_recruit and so on
+RECRUIT_NUMBERS = (5, 10, 20, 30, 40, 50)
+RECRUIT_PRICE, RECRUITER_PRICE = 20, 10
+RECRUITERS = (2, 4)          # of a castle and of a town at the same time
+TRAINED, TRAIN_HOURS = 9, 20     # the constable: so many soldiers, and not again before
+# Price without an engineer, by the slot of the building (script get_improvement_details).
+MANOR, MILL, WATCH_TOWER, SCHOOL, MESSENGER_POST, PRISON_TOWER = range(130, 136)
+BUILDINGS = {MANOR: 8000, MILL: 6000, WATCH_TOWER: 5000, SCHOOL: 9000, MESSENGER_POST: 4000, PRISON_TOWER: 7000}
 NO_LADDERS = (30, 53, 54, 78, 79)    # town 9, castles 10, 11, 35 and 36: no ladder leads up their walls
 
 
@@ -52,6 +67,23 @@ def walled(center: int) -> bool:
     return center in TOWNS or center in CASTLES
 
 
+def can_have(center: int) -> Tuple[int, ...]:
+    """The buildings the game's own menu offers for this place."""
+    if center in VILLAGES:
+        return MANOR, MILL, WATCH_TOWER, SCHOOL, MESSENGER_POST
+    return (MESSENGER_POST, PRISON_TOWER) if center in TOWNS else (MILL, SCHOOL, MESSENGER_POST, PRISON_TOWER)
+
+
+def load_upgrades(troops: Path) -> Dict[int, Tuple[int, ...]]:
+    """troop -> what he can become, from the module's troops.txt."""
+    try:
+        lines = troops.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+    heads = [line.split() for line in lines if line.startswith("trp_")]
+    return {i: tuple(int(t) for t in f[8:10] if t != "0") for i, f in enumerate(heads)}
+
+
 def scene(center: int) -> str:
     """The walls of a center, as the campaign uses them."""
     if center in TOWNS:
@@ -62,8 +94,11 @@ def scene(center: int) -> str:
 class Sieges:
     """SIEGE "start|join|defend|leave" + "|<center>" from a player.
     SGX "center|reason", SGR "center|soldiers of a relief army close by" and
-    TOOK "center|player|faction it had|village/village" from the world host. GARR "center|troop:+n/troop:-n" from the owner of a center.
-    Everybody gets SGT "version|hour|sieges|owners" when something changes."""
+    TOOK "center|player|faction it had|village/village" from the world host.
+    From the owner of a center: GARR "center|troop:+n/troop:-n", TRAIN
+    "center|troop|what he becomes|how many", RECR "center|kingdom|how many|his
+    state" and BUILD "center|building|price|his state".
+    Everybody gets SGT "version|hour|sieges|owners|buildings" when something changes."""
 
     def __init__(self, hub, name_of: Callable[[int], str], allied: Callable[[int, int], bool],
                  place_of: Callable[[int], tuple], fighting: Callable[[int], bool]) -> None:
@@ -75,7 +110,13 @@ class Sieges:
         # center or village -> [player, faction it was taken from (0: peace was made), castle,
         #                       kingdom whose king gave it to him]
         self.owners: Dict[int, list] = {}
+        self.built: Dict[int, dict] = {}     # center -> {"done": [..], "kind", "ready"}: the last two while it is built
+        self.hired: Dict[int, list] = {}     # center -> [[hour they are here, troop, how many]]
+        self.upgrades: Dict[int, Tuple[int, ...]] = {}       # load_upgrades
+        self._trained: Dict[int, int] = {}   # player -> hour of his constable's last training
         # kingdom.py puts its rules here
+        self.side: Callable[[int], int] = lambda player: LANDS_FACTIONS.start
+        self.busy: Callable[[int], bool] = fighting
         self.on_taken: Callable[[int, int], None] = lambda player, faction: None
         self.why_no_war: Callable[[int, int], str] = lambda slot, faction: ""
         self.watched: Callable[[int], bool] = hub.link_up
@@ -89,7 +130,7 @@ class Sieges:
         self._version = int(time.time() * 1000)
         self._load()
         for kind, what in (("SIEGE", self._event), ("SGX", self._ended), ("TOOK", self._took), ("GARR", self._garrison),
-                           ("SGR", self._relief)):
+                           ("SGR", self._relief), ("TRAIN", self._train), ("RECR", self._order), ("BUILD", self._order)):
             hub.on_event(kind, what)
         hub.on_hello.append(self._hello)
         hub.tickers.append(self.tick)
@@ -102,10 +143,15 @@ class Sieges:
             data = json.loads(text)
             self.sieges = {int(k): v for k, v in data["sieges"].items()}
             self.owners = {int(k): v for k, v in data["owners"].items()}
+            self.built = {int(k): v for k, v in data.get("built", {}).items()}
+            self.hired = {int(k): v for k, v in data.get("hired", {}).items()}
+
+    def _row(self) -> Dict[str, str]:
+        return {KEY: json.dumps({"sieges": self.sieges, "owners": self.owners, "built": self.built, "hired": self.hired})}
 
     def _changed(self) -> None:
         self._version = max(self._version + 1, int(time.time() * 1000))
-        self.hub.store.save_world({KEY: json.dumps({"sieges": self.sieges, "owners": self.owners})})
+        self.hub.store.save_world(self._row())
 
     # ---- the world's table of centers ----
     def _rows(self) -> Dict[int, list]:
@@ -132,6 +178,7 @@ class Sieges:
             elif center in self._ours:       # not before the world host has handed it over
                 self._ours.discard(center)
                 lost.append((center, self.owners.pop(center)[0]))
+                self.hired.pop(center, None)     # the recruits go home
         for center, slot in lost:
             if walled(center):
                 self.hub.send_event(slot, "SGE", "lost|%d" % center)
@@ -146,14 +193,17 @@ class Sieges:
 
     # ---- what the games are told ----
     def news(self) -> str:
-        """center:hour it is ready:x:y:camp:inside/... and center:player:faction/..."""
-        return "%d|%d|%s|%s" % (
+        """center:hour it is ready:x:y:camp:inside/..., center:player:faction/...
+        and center:building.building:what is being built:hour it is ready/..."""
+        return "%d|%d|%s|%s|%s" % (
             self._version, PREPARE_HOURS,
             "/".join("%d:%d:%d:%d:%s:%s" % (
                 c, s["ready"], round(s["x"] * 1000), round(s["y"] * 1000),
                 ",".join(map(str, s["camp"])), ",".join(map(str, s["inside"])))
                      for c, s in sorted(self.sieges.items())),
-            "/".join("%d:%d:%d" % (c, o[0], o[1]) for c, o in sorted(self.owners.items())))
+            "/".join("%d:%d:%d" % (c, o[0], o[1]) for c, o in sorted(self.owners.items())),
+            "/".join("%d:%s:%d:%d" % (c, ".".join(map(str, b["done"])), b.get("kind", 0), b.get("ready", 0))
+                     for c, b in sorted(self.built.items())))
 
     def _hello(self, slot: int) -> None:
         with self._lock:
@@ -161,6 +211,7 @@ class Sieges:
                 old = [c for c, o in self.owners.items() if o[0] == slot]
                 for c in old:
                     del self.owners[c]
+                    self.hired.pop(c, None)
                 self._leave(slot)
                 if old:
                     self._changed()
@@ -171,6 +222,9 @@ class Sieges:
             self._look()
             self._watch_camps()
             self._watch_relief()
+            if self.hub.link_up(HOST_SLOT):
+                self._recruits_come()
+                self._buildings_ready()
             for slot in PLAYER_SLOTS + (HOST_SLOT,):
                 if self._told.get(slot) != self._version and self.hub.link_up(slot):
                     self._told[slot] = self._version
@@ -319,6 +373,9 @@ class Sieges:
         return ""
 
     def _faction(self, center: int) -> int:
+        owner = self.owners.get(center)
+        if owner:                            # the world's table shows it a little later
+            return self.side(owner[0])
         row = self._rows().get(center)
         return int(row[0]) if row else 0
 
@@ -426,6 +483,7 @@ class Sieges:
                     self.hub.send_event(before[0], "SGE", "lost|%d" % center)
             for c in [center] + [int(v) for v in m[4].split("/") if v and int(v) in VILLAGES]:
                 self.owners[c] = [player, was, center]
+                self.hired.pop(c, None)
                 self._ours.discard(c)
             self._end(center, "The siege is over.")
             self._changed()
@@ -454,25 +512,157 @@ class Sieges:
             fields = state.split("|")
             has = {int(t): int(n) for t, n, *_ in (
                 p.split(":") for p in (fields[3].split("/") if len(fields) > 3 else []) if ":" in p)}
-            there = {int(t): int(n) for t, n, *_ in (p.split(":") for p in row[4].split("/") if ":" in p)}
-            at, table, before = self._moved.get(center, (0.0, "", {}))
-            if table != row[4] or time.time() - at > GARRISON_SEC:
-                before = {}                  # the table has it already
-            for t, n in before.items():
-                there[t] = there.get(t, 0) + n
-            false = [t for t, n in moved.items() if n > has.get(t, 0) or -n > there.get(t, 0)]
-            if false:
+            there = self._soldiers_in(center, row[4])
+            if any(-n > there.get(t, 0) for t, n in moved.items()) or not self._has(has, moved):
                 self.hub.log_err("GARRISON slot %d center %d refused: %s" % (slot, center, data[:200]))
                 self.hub.store.note(slot, "reject", "garrison of %d: %s" % (center, data[:200]))
                 self.hub.send_event(slot, "SGE", "garrison|%d" % center)
                 self.hub.put_back_state(slot)
                 return
-            self._moved[center] = (time.time(), row[4],
-                                   {t: before.get(t, 0) + moved.get(t, 0) for t in {**before, **moved}})
             added = sum(n for n in moved.values() if n > 0)
             if added:                        # and they must be gone from his army now
                 self.hub.audit.expect_losses(slot, sum(has.values()), added)
             taken = -sum(n for n in moved.values() if n < 0)
             if taken:
                 self.hub.audit.allow_soldiers(slot, taken)
-            self.hub.send_event(HOST_SLOT, "GARR", data)
+            self._move(center, row[4], moved)
+
+    def _has(self, has: Dict[int, int], moved: Dict[int, int]) -> bool:
+        """Are they his to leave there? In the same window he can make soldiers
+        better, also those he has just taken out: they may have become others."""
+        left = {t: has.get(t, 0) - moved.get(t, 0) for t in {**has, **moved}}
+        for troop in [t for t, n in left.items() if n < 0]:
+            for lower in [t for t, n in left.items() if n > 0 and self._becomes(t, troop)]:
+                n = min(left[lower], -left[troop])
+                left[lower] -= n
+                left[troop] += n
+        return min(left.values()) >= 0
+
+    def _becomes(self, troop: int, better: int) -> bool:
+        ways, seen = list(self.upgrades.get(troop, ())), set()
+        while ways:
+            t = ways.pop()
+            if t == better:
+                return True
+            if t not in seen:
+                seen.add(t)
+                ways += self.upgrades.get(t, ())
+        return False
+
+    def _before(self, center: int, table: str) -> Dict[int, int]:
+        """troop -> what changed since this garrison was in the world's table."""
+        at, old, before = self._moved.get(center, (0.0, "", {}))
+        return before if old == table and time.time() - at <= GARRISON_SEC else {}
+
+    def _soldiers_in(self, center: int, table: str) -> Dict[int, int]:
+        there = {int(t): int(n) for t, n, *_ in (p.split(":") for p in table.split("/") if ":" in p)}
+        for t, n in self._before(center, table).items():
+            there[t] = there.get(t, 0) + n
+        return there
+
+    def _move(self, center: int, table: str, moved: Dict[int, int]) -> None:
+        before = self._before(center, table)
+        self._moved[center] = (time.time(), table, {t: before.get(t, 0) + moved.get(t, 0) for t in {**before, **moved}})
+        self.hub.send_event(HOST_SLOT, "GARR", "%d|%s" % (center, "/".join("%d:%d" % kv for kv in moved.items())))
+
+    def _train(self, slot: int, _kind: str, data: str) -> None:
+        """His constable has trained some of a garrison; the price is the game's own affair."""
+        m = re.fullmatch(r"(\d{1,3})\|(\d{1,5})\|(\d{1,5})\|(\d{1,2})", data, re.ASCII)
+        if slot not in PLAYER_SLOTS or not m:
+            return
+        center, troop, better, n = (int(v) for v in m.groups())
+        with self._lock:
+            row, hour = self._rows().get(center), int(self.hub.world_hours)
+            if (self.owners.get(center, [-1])[0] != slot or not walled(center) or not row
+                    or better not in self.upgrades.get(troop, ()) or not 0 < n <= TRAINED
+                    or self._soldiers_in(center, row[4]).get(troop, 0) < n
+                    or 0 <= hour - self._trained.get(slot, -TRAIN_HOURS) < TRAIN_HOURS):
+                return
+            self._trained[slot] = hour
+            self._move(center, row[4], {troop: -n, better: n})
+
+    # ---- what the owner orders ----
+    def _order(self, slot: int, kind: str, data: str) -> None:
+        m = re.match(r"(\d{1,3})\|(\d{1,3})\|(\d{1,5})\|", data, re.ASCII)
+        if slot not in PLAYER_SLOTS or not m:
+            return
+        center, what, n = (int(v) for v in m.groups())
+        with self._lock:
+            if self.owners.get(center, [-1])[0] != slot:
+                why = "This place is not yours."
+            elif center in self.sieges:
+                why = "It is under siege."
+            elif self.busy(slot):
+                why = "Not now."
+            else:
+                why = (self._hire if kind == "RECR" else self._build)(slot, center, what, n, data[m.end():])
+            if why:
+                self._say(slot, why)
+                self._told.pop(slot, None)       # his game shows it as begun
+
+    def _hire(self, slot: int, center: int, kingdom: int, n: int, state: str) -> str:
+        if kingdom not in RECRUITS or n not in RECRUIT_NUMBERS or not walled(center):
+            return "This cannot be ordered."
+        orders = self.hired.get(center, [])
+        if len(orders) >= RECRUITERS[center in TOWNS]:
+            return "All the recruiters of this place are on their way. Wait until one is back."
+        self.hired[center] = orders + [[int(self.hub.world_hours) + RECRUIT_HOURS, RECRUITS[kingdom], n]]
+        why = trade.pay(self.hub, slot, state, RECRUIT_PRICE * n + RECRUITER_PRICE, "recruits for %d" % center, self._row())
+        if why:
+            self.hired[center] = orders
+            self._tidy()
+            return why
+        self._changed()
+        self._say(slot, "A recruiter is on his way. He will be back with %d men in %d days." % (n, RECRUIT_HOURS // 24))
+        return ""
+
+    def _recruits_come(self) -> None:
+        hour, came = int(self.hub.world_hours), False
+        for center, orders in list(self.hired.items()):
+            due = [o for o in orders if o[0] <= hour]
+            row = self._rows().get(center) if due and center not in self.sieges else None
+            if not row:                      # they wait until the siege is over
+                continue
+            self.hired[center] = [o for o in orders if o[0] > hour]
+            came = True
+            for _, troop, n in due:
+                self._move(center, row[4], {troop: n})
+                if center in self.owners:
+                    self.hub.send_event(self.owners[center][0], "SGE", "recruits|%d|%d" % (center, n))
+        if came:
+            self._tidy()
+            self._changed()
+
+    def _tidy(self) -> None:
+        self.hired = {c: o for c, o in self.hired.items() if o}
+        self.built = {c: b for c, b in self.built.items() if b["done"] or "kind" in b}
+
+    def _build(self, slot: int, center: int, kind: int, price: int, state: str) -> str:
+        b = self.built.get(center, {"done": []})
+        if kind not in can_have(center) or kind in b["done"]:
+            return "This cannot be built here."
+        if "kind" in b:
+            return "Something is being built here already."
+        if not BUILDINGS[kind] * 3 // 10 <= price <= BUILDINGS[kind] * 21 // 20:      # a good engineer makes it cheaper
+            return "This cannot be the price."
+        self.built[center] = {**b, "kind": kind, "ready": int(self.hub.world_hours) + 24 * (price // 100 + 3)}
+        why = trade.pay(self.hub, slot, state, price, "building %d in %d" % (kind, center), self._row())
+        if why:
+            self.built[center] = b
+            self._tidy()
+            return why
+        self._changed()
+        return ""
+
+    def _buildings_ready(self) -> None:
+        hour, ready = int(self.hub.world_hours), False
+        for center, b in self.built.items():
+            if "kind" in b and b["ready"] <= hour:
+                kind, ready = b.pop("kind"), True
+                del b["ready"]
+                b["done"].append(kind)
+                self.hub.send_event(HOST_SLOT, "BUILT", "%d|%d" % (center, kind))
+                if center in self.owners:
+                    self.hub.send_event(self.owners[center][0], "SGE", "built|%d|%d" % (center, kind))
+        if ready:
+            self._changed()

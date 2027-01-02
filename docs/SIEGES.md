@@ -7,7 +7,8 @@
    "(Under Siege)". The kingdom it belongs to becomes hostile to that player.
    A neutral town lets its visitors in, so its menu has no siege: besiege a castle of that kingdom first.
 2. **Prepare.** Two game days (`PREPARE_HOURS`), a little more than a minute. Who rides farther away than `CAMP_RANGE` for 20 seconds has left.
-   Allies of the first player may join the camp, any other player may go in and defend.
+   Allies of the first player may join the camp, any other player may go in and defend. The owner is told at once; when he
+  rides to his besieged place, its menu asks him whether he goes in and defends it.
 3. **The world reacts.** The world host puts the siege into the game's own slots (its own party, slot value 0, stands
    for the players): the kingdom's lords come to help and the food
    runs out. Lords close to the walls fight with the garrison. If they are more than the whole camp, the besiegers have
@@ -15,9 +16,10 @@
 4. **Assault.** `PVE 1|C|center`: the world host sends the garrison and the lords in and near the place, the players of
    the camp are asked to join, and the battle server opens the walls of that castle. `PVE 2|C|center`: the soldiers
    go alone and the world host decides. This is refused while a player defends.
+   A player who defends stands on the walls with his own soldiers, next to the garrison.
 5. **Result.** The world host takes the dead off the garrison (`PVA`). Is nobody left, it gives the place and its
    villages to the faction `fac_rp_lands` and says so (`TOOK`). The server writes down the owner: the player who
-   began the siege. After a failed assault new ladders take a day.
+   began the siege. A player who defended it is beaten: see "Who is beaten by another player" in the README. After a failed assault new ladders take a day.
 
 ## On the battle server
 
@@ -37,5 +39,9 @@
   loses it.
 - **Garrison**: the owner's game reports what he moved (`GARR`). The server checks it against his stored army and the
   world's garrison, and the world host applies it. Companions and prisoners cannot stay in a garrison.
-- Soldiers bought through the constable do not reach the shared garrison: recruit them yourself and leave them there.
-- Buildings and other changes to an own place are only kept in the owner's running game.
+- **Recruiters**: the constable sends somebody out for 5 to 50 men of a kingdom (20 denars each, 10 for the recruiter). They
+  join the shared garrison after three game days. Two can be on their way for a castle, four for a town.
+- **Training**: the constable makes up to nine soldiers of the garrison better, at most once in 20 hours.
+- **Buildings** ("Manage this castle") are ordered and paid through the server. Everybody sees them, and the next owner
+  takes them over.
+- There are no riots in the players' places.

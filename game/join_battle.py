@@ -286,8 +286,8 @@ def write_campaign_state(
 
 def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
     """campaign_state.txt for lua_battle.lua: a kit per team (a_ = team 0,
-    b_ = team 1), human=slot,team,name and army=owner slot,team,troop,n
-    (owner -1: a world party)."""
+    b_ = team 1) for who has no gear= of his own, human=slot,team,name and
+    army=owner slot,team,troop,n (owner -1: a world party)."""
     ka = kit_litdum(NAT_KIT_A)
     kb = kit_litdum(NAT_KIT_B)
     text = TEMPLATE.format(
@@ -312,6 +312,8 @@ def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
     )
     for slot, team in battle.teams(fight).items():
         text += "human=%s,%d,%s\n" % (slot, team, battle.name(fight, int(slot)))
+    for slot, worn in fight.get("gear", {}).items():       # his own weapons and armour
+        text += battle.gear_row(slot, worn)
     for row in battle.army_rows(fight):
         text += "army=%d,%d,%d,%d\n" % row
     if fight.get("tournament"):
@@ -338,28 +340,6 @@ def write_battle_file(fight: dict, terrain: int, map_name: str) -> None:
         "->",
         map_name,
     )
-
-
-def dead_stacks(result_text: str, slot: int) -> list[tuple[int, int]]:
-    """The dead of one player's army."""
-    army = battle.parse_result(result_text)["armies"].get(int(slot), {})
-    return [(troop, row[1]) for troop, row in army.items() if row[1] > 0]
-
-
-def wounded_stacks(result_text: str, slot: int) -> list[tuple[int, int]]:
-    army = battle.parse_result(result_text)["armies"].get(int(slot), {})
-    return [(troop, row[2]) for troop, row in army.items() if row[2] > 0]
-
-
-def write_apply(lua_dir: Path, dead_stacks: list[tuple[int, int]], wounded: list[tuple[int, int]] = ()) -> None:
-    lua_dir.mkdir(parents=True, exist_ok=True)
-    lines = ["remove=%d,%d" % (tid, n) for tid, n in dead_stacks if n > 0]
-    lines += ["wound=%d,%d" % (tid, n) for tid, n in wounded if n > 0]
-    (lua_dir / "apply_casualties.txt").write_text(
-        ("\n".join(lines) + "\n") if lines else "",
-        encoding="ascii",
-    )
-    print("apply", lua_dir.parent.name, lines)
 
 
 def main() -> int:

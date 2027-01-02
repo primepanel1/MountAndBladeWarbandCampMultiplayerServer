@@ -95,12 +95,16 @@ def save(cache: Path, fight: dict) -> None:
     tmp.replace(cache / FILE_NAME)
 
 
-def save_helper(cache: Path, fight: dict, slot: int, army: Stacks) -> None:
+def gear_row(slot: int, worn: List[int]) -> str:
+    return "gear=%d,%s\n" % (int(slot), ",".join(map(str, worn)))
+
+
+def save_helper(cache: Path, fight: dict, slot: int, army: Stacks, worn: List[int] | None = None) -> None:
     """A player who joins team 0 of a battle that has begun. The battle daemon
     hands this over to the battle server (start_battle_daemon.py)."""
     path = cache / ("helper_%d_%d.txt" % (fight["battle_id"], slot))
     tmp = path.with_suffix(".tmp")
-    tmp.write_text("human=%d,0,%s\n" % (slot, name(fight, slot))
+    tmp.write_text("human=%d,0,%s\n" % (slot, name(fight, slot)) + (gear_row(slot, worn) if worn else "")
                    + "".join("army=%d,0,%d,%d\n" % (slot, t, n) for t, n in army), encoding="ascii")
     tmp.replace(path)
 

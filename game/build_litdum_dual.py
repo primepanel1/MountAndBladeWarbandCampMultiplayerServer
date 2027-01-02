@@ -107,6 +107,14 @@ def prepare_module(folder, title):
     return out
 
 
+def nameless(variables):
+    """Variables of ours the compiler wrote down with their $, which nobody
+    finds again (2.1.2027: the loot window never opened). g_rp_lua_speed is one
+    since the beginning; the walk on the map was tuned that way, so it stays."""
+    names = {n.strip() for n in variables.read_text(encoding="utf-8", errors="replace").splitlines()}
+    return sorted(n for n in names if n.startswith("$g_rp_") and n != "$g_rp_lua_speed")
+
+
 def compile_campaign():
     folder = "LitdumSrcA"
     out = prepare_module(folder, "Diplomacy_4.litdum A")
@@ -117,10 +125,14 @@ def compile_campaign():
                                    "rp_local_slot = 0\nrp_enabled = 1\n")
     if rc:
         return rc
+    lost = nameless(out / "variables.txt")
+    if lost:
+        sys.stderr.write("Never assigned in the module, so the Lua cannot set them: %s\n" % ", ".join(lost))
+        return 1
     lua_dst = out / "lua" / "main.lua"
     map_lua.write(lua_dst)
     print("installed lua", lua_dst)
-    # Phase 11 seamless location request (used by location_mp_enter_* / Zendar).
+    # Asks for the places the players walk around in together (menu rp_shared_places).
     req_src = ROOT.parent / "server/towns/manager" / "lua" / "lua_request_location.lua"
     if req_src.is_file():
         shutil.copy2(str(req_src), str(lua_dst.parent / "location_request.lua"))
@@ -137,13 +149,6 @@ def main():
     rc = compile_campaign()
     if rc:
         return rc
-    # Re-apply town/castle/village seamless MP patch (no menu restore — keeps Zendar).
-    patch = ROOT.parent / "server/towns/manager" / "patch_seamless_menus.py"
-    if patch.is_file():
-        print("==== patch_seamless_menus.py ====")
-        rc = subprocess.call([sys.executable, str(patch)], cwd=str(patch.parent))
-        if rc != 0:
-            sys.stderr.write("WARN: seamless patch rc=%s\n" % rc)
     print("Next: py -3 deploy_dual_to_bundles.py")
     print("HARITAYA CIK still uses LitdumSrc (build_litdum_src.py)")
     return 0

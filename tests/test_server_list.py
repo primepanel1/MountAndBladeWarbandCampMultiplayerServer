@@ -224,6 +224,16 @@ def test_nobody_is_asked_for_his_side_or_soldier(tmp_path, folder, name):
     assert patch.patch_questions(path) == 0 and path.read_text() == text      # every start does it again
 
 
+def test_the_esc_menu_of_a_battle_says_retreat(tmp_path):
+    from conftest import load_module
+    patch = load_module("patch_litdum_battle_words", ROOT / "game" / "patch_litdum_battle.py")
+    path = tmp_path / "strings.txt"
+    path.write_text("stringsfile version 1\n2\nstr_mute Mute_Player\nstr_quit Quit\nstr_quit_it Quit\n")
+    for _ in range(2):                                          # every start does it again
+        patch.patch_words(path)
+        assert path.read_text().splitlines()[2:] == ["str_mute Mute_Player", "str_quit Retreat_from_the_battle", "str_quit_it Quit"]
+
+
 def test_the_battle_does_not_open_them_itself():
     lua = (ROOT / "game/lua_battle.lua").read_text(encoding="utf-8")
     assert "TEAM_SELECT" not in lua and "TROOP_SELECT" not in lua

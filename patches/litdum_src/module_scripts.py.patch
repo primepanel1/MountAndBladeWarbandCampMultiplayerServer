@@ -1,5 +1,5 @@
 diff --git a/module_scripts.py b/module_scripts.py
-index e7910e1..5e0326b 100644
+index e7910e1..665ac76 100644
 --- a/module_scripts.py
 +++ b/module_scripts.py
 @@ -4,6 +4,7 @@
@@ -236,7 +236,7 @@ index e7910e1..5e0326b 100644
      (end_try),
    ]),
  
-@@ -75984,4 +76042,9 @@ scripts = [
+@@ -75984,4 +76042,11 @@ scripts = [
      (end_try),
    ]),
  
@@ -248,3 +248,5 @@ index e7910e1..5e0326b 100644
 +
 +import module_rp_quiet
 +module_rp_quiet.apply_scripts(scripts)
++from module_presentations import presentations
++scripts.append(("remote_player_week_account", module_rp_quiet.week_account(presentations)))

@@ -45,8 +45,7 @@ HOST_SLOT = 100      # protocol.HOST_SLOT
 SKIP_ROOT = {"rgl_log.txt", "dedicated_rgl_log.txt", "phase7_pids.txt", "lua51.dll"}
 REAL_DIRS = {"Logs", "Dumps", "Modules", "appdata"}
 MOD_ASSET_DIRS = ("Data", "languages", "Music", "Resource", "SceneObj", "Sounds", "Textures")
-LUA_CODE_FILES = ("starter_kit.lua", "spawn_profiles.lua", "location_presence.lua",
-                  "location_registry.lua", "location_request.lua", "character.txt")
+LUA_CODE_FILES = ("spawn_profiles.lua", "location_registry.lua", "location_request.lua", "character.txt")
 
 
 def log(msg: str) -> None:

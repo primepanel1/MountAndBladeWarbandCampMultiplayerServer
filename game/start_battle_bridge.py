@@ -29,10 +29,8 @@ for _p in (P7, LIT):
         sys.path.remove(str(_p))
     sys.path.insert(0, str(_p))
 
-from join_battle import dead_stacks, wounded_stacks, write_apply  # noqa: E402
 import server_access  # noqa: E402
 from launcher_server import load_launcher_server  # noqa: E402
-from wor_layout import campaign_lua_dirs  # noqa: E402
 from phase7_clients import pid_alive, read_pids  # noqa: E402
 from window_util import set_pid_visible  # noqa: E402
 
@@ -265,14 +263,6 @@ def launch_battle_client(
     return None
 
 
-def apply_casualties(slot: int, result_text: str) -> None:
-    stacks, wounded = dead_stacks(result_text, slot), wounded_stacks(result_text, slot)
-    # Only where the game runs (the last one): in the other copy the file would stay.
-    for lua in campaign_lua_dirs(server_access.MODULE)[-1:]:
-        write_apply(lua, stacks, wounded)
-    log("applied casualties %s, wounded %s" % (stacks, wounded))
-
-
 def main() -> int:
     if STOP.is_file():
         STOP.unlink()
@@ -317,12 +307,12 @@ def main() -> int:
         last_result_at = float(st.get("last_result_at") or 0.0)
 
         # PvE (12.12.2026): only the player fighting the world party joins
-        # and applies the result.
+        # and waits for the result.
         parts = st.get("participants")
         if isinstance(parts, list) and parts and slot not in parts:
             if bid and bid != seen_battle and state in ("starting", "running", "done"):
                 seen_battle = bid
-                # Its result must never reach this player's army, also once
+                # Its result must not count as ours, also once
                 # the participant list is gone after the battle.
                 applied = True
                 result_base = last_result_at
@@ -373,7 +363,7 @@ def main() -> int:
                 set_pid_visible(camp_pid, True)
 
         # Missed the short "done" window (e.g. busy relaunching the client):
-        # apply the result published since this battle started.
+        # take the result published since this battle started.
         if (
             state != "done"
             and not applied
@@ -388,7 +378,6 @@ def main() -> int:
             if battle_proc and battle_proc.poll() is None:
                 kill_battle_client(battle_proc.pid)
             battle_proc = None
-            apply_casualties(slot, result)
             applied = True
             if camp_pid and pid_alive(camp_pid):
                 set_pid_visible(camp_pid, True)

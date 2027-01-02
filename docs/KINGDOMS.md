@@ -27,8 +27,16 @@ There is room for four. The rules are in `kingdom.py`; the map side is `game/map
 - The game's kingdoms talk about peace 20 game days after the war began. They want 1000 denars from the treasury, and 2000
   more for each castle or town they lost. After 60 days they may offer peace for nothing.
 - Peace holds for 40 days, and they no longer claim what they lost.
+- **Two kingdoms of players**: war begins for both as soon as one king declares it, and ends every alliance between their
+  members. For peace, one king offers it and the other has 10 days to accept. Then nobody of them can attack the other
+  side for 40 days.
 - They can also declare war on a kingdom of players: one chance in 60 each day, and only while a member is in the game and
   it has fewer than two wars.
+
+## Banner
+
+- The king chooses it in the kingdom's menu, in the game's own window. It flies over every place of the kingdom, in
+  everybody's game. A player without a kingdom can choose one for his own land in the same menu.
 
 ## Money
 
@@ -49,7 +57,6 @@ There is room for four. The rules are in `kingdom.py`; the map side is `game/map
 
 ## Limits
 
-- A kingdom has a name and a colour, but no banner of its own.
-- There is no formal war between two kingdoms of players: whoever is not an ally can be attacked.
+- Whoever is neither an ally nor protected by a peace can be attacked, also without a war.
 - Relations with the six kingdoms, whom a player serves and until when are saved on the server. Land that a king of the game
   gives to a player is not: the world's table decides who owns a place.

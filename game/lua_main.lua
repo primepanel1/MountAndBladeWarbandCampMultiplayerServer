@@ -66,25 +66,10 @@ pcall(function()
   dofile("starter_kit.lua")
 end)
 
--- Phase 10 location presence (registry lookup -> location_presence.txt).
--- Without these the module's simple triggers call a nil location_tick and the
--- keep/town menus call a nil request_location_scene_*.
-pcall(function()
-  dofile("location_presence.lua")
-end)
+-- The menus of the towns call its request_location_scene_*.
 pcall(function()
   dofile("location_request.lua")
 end)
-if type(location_tick) ~= "function" then
-  function location_tick()
-    if type(location_update_presence) == "function" then
-      location_update_presence()
-    end
-  end
-end
-if type(_G) == "table" then
-  _G.location_tick = location_tick
-end
 
 local SKILL_ID = {
   trade = 0,

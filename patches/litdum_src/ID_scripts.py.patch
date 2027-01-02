@@ -1,8 +1,8 @@
 diff --git a/ID_scripts.py b/ID_scripts.py
-index 10ded3d..cc2d610 100644
+index 10ded3d..82a53c3 100644
 --- a/ID_scripts.py
 +++ b/ID_scripts.py
-@@ -87,903 +87,953 @@ script_check_achievement_last_man_standing = 85
+@@ -87,903 +87,955 @@ script_check_achievement_last_man_standing = 85
  script_find_most_suitable_bot_to_control = 86
  script_game_receive_url_response = 87
  script_game_get_cheat_mode = 88
@@ -1820,39 +1820,41 @@ index 10ded3d..cc2d610 100644
 +script_remote_player_steer_other_to_last = 1000
 +script_remote_player_set_catchup_speed = 1001
 +script_remote_player_catchup_other = 1002
-+script_remote_player_apply_peace = 1003
-+script_remote_player_spawn_other = 1004
-+script_remote_player_dress_other = 1005
-+script_remote_player_find_other = 1006
-+script_remote_player_cleanup_extras = 1007
-+script_remote_player_hide_map_npcs = 1008
-+script_remote_player_apply_other_state = 1009
-+script_remote_player_apply_map_name_tags = 1010
-+script_remote_player_poll_controller = 1011
-+script_remote_player_on_url_response = 1012
-+script_remote_player_keep_clock = 1013
-+script_remote_player_report_encounter = 1014
-+script_cf_remote_player_pve_world_party = 1015
-+script_cf_remote_player_quest_open = 1016
-+script_remote_player_quest_restore = 1017
-+script_remote_player_pve_request = 1018
-+script_remote_player_land_flag = 1019
-+script_remote_player_battle_marker_on = 1020
-+script_remote_player_battle_marker_off = 1021
-+script_remote_player_npc_consts = 1022
-+script_remote_player_npc_keep_party = 1023
-+script_remote_player_npc_proxy_spawn = 1024
-+script_remote_player_npc_proxy_remove = 1025
-+script_remote_player_npc_drop_party = 1026
-+script_remote_player_npc_show_party = 1027
-+script_remote_player_npc_rep_enable = 1028
-+script_remote_player_block_speedup = 1029
-+script_remote_player_apply_other_presence = 1030
-+script_remote_player_sync_clock = 1031
-+script_remote_player_skip_to_map = 1032
-+script_remote_player_apply_one_lord = 1033
-+script_remote_player_poll_one_lord = 1034
-+script_remote_player_poll_duel = 1035
-+script_remote_player_arm_battle_connect = 1036
++script_remote_player_bandits_are_foes = 1003
++script_remote_player_apply_peace = 1004
++script_remote_player_spawn_other = 1005
++script_remote_player_dress_other = 1006
++script_remote_player_find_other = 1007
++script_remote_player_cleanup_extras = 1008
++script_remote_player_hide_map_npcs = 1009
++script_remote_player_apply_other_state = 1010
++script_remote_player_apply_map_name_tags = 1011
++script_remote_player_poll_controller = 1012
++script_remote_player_on_url_response = 1013
++script_remote_player_keep_clock = 1014
++script_remote_player_report_encounter = 1015
++script_cf_remote_player_pve_world_party = 1016
++script_cf_remote_player_quest_open = 1017
++script_remote_player_quest_restore = 1018
++script_remote_player_pve_request = 1019
++script_remote_player_land_flag = 1020
++script_remote_player_battle_marker_on = 1021
++script_remote_player_battle_marker_off = 1022
++script_remote_player_npc_consts = 1023
++script_remote_player_npc_keep_party = 1024
++script_remote_player_npc_proxy_spawn = 1025
++script_remote_player_npc_proxy_remove = 1026
++script_remote_player_npc_drop_party = 1027
++script_remote_player_npc_show_party = 1028
++script_remote_player_npc_rep_enable = 1029
++script_remote_player_block_speedup = 1030
++script_remote_player_apply_other_presence = 1031
++script_remote_player_sync_clock = 1032
++script_remote_player_skip_to_map = 1033
++script_remote_player_apply_one_lord = 1034
++script_remote_player_poll_one_lord = 1035
++script_remote_player_poll_duel = 1036
++script_remote_player_arm_battle_connect = 1037
++script_remote_player_week_account = 1038
 +
 +

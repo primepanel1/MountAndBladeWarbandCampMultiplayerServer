@@ -3,45 +3,30 @@
     "player_entry": 0,
     "player_offsets_cm": [0, 90, 180, 270],
     "troop_mp": 967,
-    "troop_guard": 59,
-    "guards": [{"entry": 6}, {"entry": 7}],
-    "ground_snap": false,
-    "spawn_npcs": false
+    "ground_snap": false
   },
   "town_center": {
     "player_entry": 0,
     "player_offsets_cm": [0, 90, 180, 270],
     "troop_mp": 967,
-    "troop_guard": 59,
-    "guards": [],
-    "ground_snap": true,
-    "spawn_npcs": false
+    "ground_snap": true
   },
   "tavern": {
     "player_entry": 0,
     "player_offsets_cm": [0, 90, 180, 270],
     "troop_mp": 967,
-    "troop_guard": 59,
-    "guards": [],
-    "ground_snap": true,
-    "spawn_npcs": false
+    "ground_snap": true
   },
   "village": {
     "player_entry": 0,
     "player_offsets_cm": [0, 90, 180, 270],
     "troop_mp": 967,
-    "troop_guard": 59,
-    "guards": [],
-    "ground_snap": true,
-    "spawn_npcs": false
+    "ground_snap": true
   },
   "default": {
     "player_entry": 0,
     "player_offsets_cm": [0, 90, 180, 270],
     "troop_mp": 967,
-    "troop_guard": 59,
-    "guards": [],
-    "ground_snap": true,
-    "spawn_npcs": false
+    "ground_snap": true
   }
 }

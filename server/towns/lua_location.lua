@@ -20,15 +20,15 @@ local menus_cleared = false
 pcall(function()
   dofile("spawn_profiles.lua")
 end)
+pcall(function()
+  dofile("people.lua")
+end)
 
 local PROFILE = {
   player_entry = 0,
   player_offsets_cm = {0, 90},
   troop_mp = 967,
-  troop_guard = 59,
-  guard_entries = {6, 7},
   ground_snap = false,
-  spawn_npcs = true,
   spawn_profile = "keep",
   mp_scene = "town_6_castle",
   instance_key = "town_6_castle:1",
@@ -43,8 +43,10 @@ local spawned = {}
 local seated = {}
 local spawn_wait = {}
 local dumped_entries = false
-local guard_agents = {}
-local guards_spawned = false
+-- The people of the place (people.lua): everybody who is no player.
+local WALK_KMH, AT_GOAL_CM, STUCK_TICKS = 5, 300, 60
+local people_list, people_next = nil, 1
+local people_agents = {}        -- agent -> his line of the list
 local leave_done = false
 
 local function lhs(name, ...)
@@ -242,18 +244,13 @@ local function load_active_profile()
   PROFILE.player_entry = base.player_entry or 0
   PROFILE.player_offsets_cm = base.player_offsets_cm or {0, 90}
   PROFILE.troop_mp = base.troop_mp or 967
-  PROFILE.troop_guard = base.troop_guard or 59
-  PROFILE.guard_entries = base.guard_entries or {}
   PROFILE.ground_snap = base.ground_snap and true or false
-  PROFILE.spawn_npcs = base.spawn_npcs and true or false
+  PROFILE.location_id = active.location_id or ""
+  PROFILE.location_kind = active.location_kind or ""
 end
 
 local function troop_mp()
   return PROFILE.troop_mp or 967
-end
-
-local function troop_guard()
-  return PROFILE.troop_guard or 59
 end
 
 local function try_playable()
@@ -380,24 +377,6 @@ local function kill_agent(agent)
   end)
 end
 
-local function is_npc_guard(agent)
-  if not agent or agent <= 0 then
-    return false
-  end
-  if not cf("agent_is_human", agent) then
-    return false
-  end
-  local trp = lhs("agent_get_troop_id", agent)
-  if trp ~= troop_guard() and trp ~= 50 then
-    return false
-  end
-  local pid = lhs("agent_get_player_id", agent) or -1
-  if pid and pid >= 1 then
-    return false
-  end
-  return true
-end
-
 local function find_living_agent(pid)
   local found = -1
   for_agents(function(agent)
@@ -448,7 +427,7 @@ local function sweep_strays(humans)
       return
     end
     if not cf("agent_is_alive", agent) then
-      if is_npc_guard(agent) then
+      if people_agents[agent] then
         return
       end
       local pid = lhs("agent_get_player_id", agent) or -1
@@ -458,7 +437,7 @@ local function sweep_strays(humans)
       kill_agent(agent)
       return
     end
-    if is_npc_guard(agent) then
+    if people_agents[agent] then
       return
     end
     local pid = lhs("agent_get_player_id", agent)
@@ -474,7 +453,13 @@ local function sweep_strays(humans)
   end)
 end
 
-local function pacify_guard(agent)
+-- Nobody here fights anybody.
+local function pacify(agent)
+  for _, other in ipairs({ { 0, 0 }, { 0, 1 }, { 1, 0 } }) do
+    pcall(function()
+      return game.team_set_relation(other[1], other[2], 1)
+    end)
+  end
   pcall(function()
     return game.agent_set_team(agent, PLAYER_TEAM)
   end)
@@ -488,32 +473,7 @@ local function pacify_guard(agent)
     return game.agent_ai_set_aggressiveness(agent, 0)
   end)
   pcall(function()
-    return game.agent_ai_set_simple_behavior(agent, AISB_HOLD, 3600)
-  end)
-end
-
-local function adopt_and_pacify_guards()
-  pcall(function()
-    return game.team_set_relation(0, 0, 1)
-  end)
-  pcall(function()
-    return game.team_set_relation(0, 1, 1)
-  end)
-  pcall(function()
-    return game.team_set_relation(1, 0, 1)
-  end)
-  for_agents(function(agent)
-    if not cf("agent_is_alive", agent) then
-      return
-    end
-    if not is_npc_guard(agent) then
-      return
-    end
-    if not guard_agents[agent] then
-      guard_agents[agent] = PROFILE.guard_entries[1] or 6
-      status("adopt npc guard agent=" .. tostring(agent) .. " troop=" .. tostring(lhs("agent_get_troop_id", agent)))
-    end
-    pacify_guard(agent)
+    return game.agent_set_no_death_knock_down_only(agent, 1)
   end)
 end
 
@@ -532,11 +492,69 @@ local function seat_agent(agent, offset_cm)
   return ok
 end
 
-local function seat_guard(agent, entry)
-  if not agent or agent < 0 or not cf("agent_is_alive", agent) then
-    return false
+-- As it is in the scene: some stand on a wall or upstairs.
+local function entry_pos(pos_no, entry)
+  pcall(function()
+    return game.entry_point_get_position(pos_no, entry)
+  end)
+end
+
+-- A scene that has no such entry point puts it into its corner.
+local function has_entry(entry)
+  entry_pos(3, entry)
+  return (lhs("position_get_x", 3) or 0) ~= 0 or (lhs("position_get_y", 3) or 0) ~= 0
+end
+
+-- A new one of this troop at the entry point; -1 if nobody came.
+local function new_agent(troop, entry)
+  entry_pos(1, entry)
+  pcall(function()
+    return game.set_spawn_position(1)
+  end)
+  local before = {}
+  for_agents(function(a)
+    before[a] = true
+  end)
+  local ok, ret = pcall(function()
+    return game.spawn_agent(troop)
+  end)
+  local agent = -1
+  for_agents(function(a)
+    if not before[a] and cf("agent_is_human", a) and lhs("agent_get_troop_id", a) == troop
+      and (lhs("agent_get_player_id", a) or -1) < 1 then
+      agent = a
+    end
+  end)
+  if agent < 0 then
+    status("nobody came: troop=" .. tostring(troop) .. " entry=" .. tostring(entry) .. " ok=" .. tostring(ok) .. " ret=" .. tostring(ret))
   end
-  fill_entry_pos(1, entry, 0)
+  return agent
+end
+
+-- Before one who stands at the near entry points, and on the others.
+local function goal_pos(entry)
+  entry_pos(3, entry)
+  if entry < 32 then
+    pcall(function()
+      return game.position_move_y(3, 250)
+    end)
+  end
+end
+
+local function walk_on(agent, who)
+  local goal = people_list.goals[math.random(#people_list.goals)]
+  who.goal, who.since = goal, tick_n
+  goal_pos(goal)
+  pcall(function()
+    return game.agent_set_speed_limit(agent, WALK_KMH)
+  end)
+  pcall(function()
+    return game.agent_set_scripted_destination(agent, 3, 1, 1)
+  end)
+end
+
+local function stand(agent, entry)
+  entry_pos(1, entry)
   pcall(function()
     return game.agent_set_position(agent, 1)
   end)
@@ -546,84 +564,60 @@ local function seat_guard(agent, entry)
   pcall(function()
     return game.agent_ai_set_simple_behavior(agent, AISB_HOLD, 3600)
   end)
-  return true
 end
 
-local function spawn_one_guard(entry)
-  fill_entry_pos(1, entry, 0)
-  pcall(function()
-    return game.set_spawn_position(1)
-  end)
-  local before = {}
-  for_agents(function(a)
-    before[a] = true
-  end)
-  local ok, ret = pcall(function()
-    return game.spawn_agent(troop_guard())
-  end)
-  local agent = -1
-  for_agents(function(a)
-    if not before[a] and cf("agent_is_human", a) then
-      local trp = lhs("agent_get_troop_id", a)
-      local pid = lhs("agent_get_player_id", a) or -1
-      if trp == troop_guard() and (not pid or pid < 1) then
-        agent = a
+-- A few at a time, once the first player is in.
+local function spawn_people()
+  if not next(seated) then
+    return
+  end
+  if not people_list then
+    local ok, list = pcall(people, PROFILE.location_id, PROFILE.location_kind)
+    people_list = { goals = {} }
+    for _, who in ipairs(ok and list or {}) do
+      if has_entry(who.entry) then
+        people_list[#people_list + 1] = who
       end
     end
-  end)
-  if agent <= 0 and ok and type(ret) == "number" and ret > 0 then
-    agent = ret
+    for _, entry in ipairs({ 9, 10, 12, 32, 33, 34, 35, 36, 37, 38, 39 }) do
+      if has_entry(entry) then
+        people_list.goals[#people_list.goals + 1] = entry
+      end
+    end
+    status("people of " .. tostring(PROFILE.location_id) .. " " .. tostring(PROFILE.location_kind) .. ": "
+      .. tostring(ok and #people_list or list))
   end
-  if agent <= 0 then
-    status("npc guard fail entry=" .. tostring(entry) .. " ok=" .. tostring(ok) .. " ret=" .. tostring(ret))
-    return false
+  for _ = 1, 3 do
+    local who = people_list[people_next]
+    if not who then
+      return
+    end
+    people_next = people_next + 1
+    local agent = new_agent(who.troop, who.entry)
+    if agent >= 0 then
+      people_agents[agent] = who
+      pacify(agent)
+      if who.walks then
+        walk_on(agent, who)
+      else
+        stand(agent, who.entry)
+      end
+    end
   end
-  if lhs("agent_get_troop_id", agent) ~= troop_guard() then
-    status("npc guard wrong troop agent=" .. tostring(agent) .. " troop=" .. tostring(lhs("agent_get_troop_id", agent)))
-    return false
-  end
-  local pid = lhs("agent_get_player_id", agent) or -1
-  if pid and pid >= 1 then
-    status("npc guard attached to player=" .. tostring(pid) .. " removing")
-    kill_agent(agent)
-    return false
-  end
-  pacify_guard(agent)
-  seat_guard(agent, entry)
-  guard_agents[agent] = entry
-  status(
-    "npc guard agent="
-      .. tostring(agent)
-      .. " entry="
-      .. tostring(entry)
-      .. " troop="
-      .. tostring(lhs("agent_get_troop_id", agent))
-      .. " pid="
-      .. tostring(pid)
-      .. " xyz="
-      .. pos_xyz(1)
-  )
-  return true
 end
 
-local function maybe_spawn_guards()
-  if guards_spawned or not PROFILE.spawn_npcs then
-    return
-  end
-  local entries = PROFILE.guard_entries or {}
-  if #entries < 1 then
-    return
-  end
-  local seated_n = 0
-  for _ in pairs(seated) do
-    seated_n = seated_n + 1
-  end
-  if seated_n < 1 then
-    return
-  end
-  guards_spawned = true
-  for i = 1, #entries do
-    spawn_one_guard(entries[i])
+local function walk_people()
+  for agent, who in pairs(people_agents) do
+    if who.walks and cf("agent_is_alive", agent) then
+      goal_pos(who.goal)
+      pcall(function()
+        return game.agent_get_position(2, agent)
+      end)
+      local far = lhs("get_distance_between_positions", 2, 3) or 0
+      if far < AT_GOAL_CM or tick_n - who.since > STUCK_TICKS then
+        walk_on(agent, who)
+      end
+    end
   end
 end
 
@@ -640,7 +634,6 @@ local function dedicated_tick()
   end
   if #humans > 0 then
     dump_entries()
-    adopt_and_pacify_guards()
     sweep_strays(humans)
     dump_agents()
   end
@@ -657,7 +650,8 @@ local function dedicated_tick()
       status("force team/troop player=" .. info.id .. " troop=" .. troop_mp())
     end
     pcall(function()
-      return game.player_set_gold(info.id, 100000, 0)
+      -- the engine's own money, needed to appear; shown in the corner, so none after that
+      return game.player_set_gold(info.id, spawned[info.id] and 0 or 100000, 0)
     end)
     local agent = info.agent
     if not (agent and agent >= 0 and cf("agent_is_alive", agent)) then
@@ -688,8 +682,8 @@ local function dedicated_tick()
   end
   if #humans > 0 then
     sweep_strays(active_humans())
-    maybe_spawn_guards()
-    adopt_and_pacify_guards()
+    spawn_people()
+    walk_people()
   end
 end
 

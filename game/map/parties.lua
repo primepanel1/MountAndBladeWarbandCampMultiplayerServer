@@ -20,6 +20,7 @@ do
 local NQ_SLOT_VILLAGE_FARMER = 122
 local NQ_TYPE_FARMER = 15
 local NQ_TYPE_LAIR = 18
+local NQ_TYPE_PATROL, NQ_SLOT_ORDERED_BY = 7, 300
 local NQ_GAP_MS = 500 -- a pause of the map tick this long was a menu, dialog or battle
 --   objkind 0 none, 1 fixed party (town...), 2 lord (troop id), 3 nid,
 --           4 the owner's player, 5 the other player
@@ -353,6 +354,11 @@ local function nq_apply_one(row)
     end
     nq.alive[p] = nq.gen
     nq.spawned = nq.spawned + 1
+    if ty == NQ_TYPE_PATROL then
+      -- Whose soldiers they are. Without it they would be troop 0's, the
+      -- player's: he paid every patrol of the world and was told they left him.
+      pcall(game.party_set_slot, p, NQ_SLOT_ORDERED_BY, math.max(1, lhs("faction_get_slot", fac, 11) or 1))
+    end
   end
   nq.applied = nq.applied + 1
   local info = nq.info[nid] or {}

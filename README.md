@@ -103,7 +103,8 @@ address in the login window. `py -3 build_wor_bundles.py --target client` makes 
   127.0.0.x. The game itself can only talk to port 80, so each client's net link answers it there on a loopback
   address; if another program (IIS, for example) holds port 80 for the whole PC, duels will not work.
 - **After a battle** the dead leave the army and the wounded come back wounded. Each point of the party's surgery skill
-  saves 4% of those who would have died. A battle won against a party or a castle gives renown by the enemy's strength;
+  saves 4% of those who would have died. The server takes the losses off the player's record itself, so closing the game
+  does not save anybody. A battle won against a party or a castle gives renown by the enemy's strength;
   duels between players give none.
 - **Several battles** can run at the same time, each on its own server process and port (7248, 7247, ...). `"battle_servers"`
   in `server\config.json` sets how many (4 by default, 8 at most).
@@ -122,10 +123,22 @@ code: for a server on the internet, invite only people you trust.
 
 ## Playing together
 
+- **A new player** starts as nobody: 1000 denars, twelve recruits and four militia, simple gear and no renown.
+- **What is saved**: money, things, army, place, skills, renown and quests, and also companions, enterprises, honor, right to
+  rule, relations with towns and people, marriage, the chest and the court. This goes on inside towns, menus and battles.
+- **Every week** of the world (a little more than four minutes) the game's own weekly budget is paid: wages for the army and
+  the garrisons, the income of enterprises and of one's land. Who was away for longer pays for one week only. Who cannot pay
+  is in debt, at most for three weeks' wages, and some of his soldiers leave every week.
+- **Towns**: walk around in the game's own scenes with everybody the campaign has there, or choose "Walk around together
+  with the other players": a shared place on the server, with guards, merchants and townspeople.
 - **Enter** on the map opens the chat. Click the name above the text box to write to one player only.
 - **Riding to another player** opens a menu: trade, send a message, offer an alliance, or challenge to battle.
 - **Trade**: both see what they give and get (money, items from the bag, healthy soldiers) and both must agree. Every change
   takes the agreements back. The server swaps both sides in one step, so a lost connection neither loses nor doubles anything.
+- **Battles** are fought with the player's own weapons, armour and horse. The winner sees what the enemy left behind in the
+  game's own window and takes what he wants. Bandits never attack a player by themselves, but he can attack them.
+- **Who is beaten by another player** loses a fifth of the gold he carries and up to three things out of his bags to the
+  winner, and is a prisoner for a short while. What he wears stays his.
 - **Allies** are green on the map and cannot attack each other. They can ride into each other's battles, even after the
   start. After breaking an alliance, neither can attack for one game day.
 - **Taverns** are the same for everybody. Mercenaries hired by one player are gone for the others, and a companion can
@@ -137,10 +150,11 @@ code: for a server on the internet, invite only people you trust.
   camp orders the assault: fought by all of them on the battle server, or by the soldiers alone. Lords of that kingdom
   come to help, and an army larger than the camp breaks the siege after a day and a half. The place goes to the player who
   began the siege. More about it in [docs/SIEGES.md](docs/SIEGES.md).
-- **Own castles and towns**: the owner leaves soldiers in the garrison and gets the taxes. An empty castle is soon taken
-  by somebody else.
-- **Kingdoms**: players with a castle can found a kingdom (camp menu, "Your kingdom"), with members, wars, peace and a
-  shared treasury. See [docs/KINGDOMS.md](docs/KINGDOMS.md).
+- **Own castles and towns**: the owner leaves soldiers in the garrison and gets the taxes. Buildings, recruiters and the
+  training of the garrison go through the server, so they are there for everybody. An empty castle is soon taken by
+  somebody else.
+- **Kingdoms**: players with a castle can found a kingdom (camp menu, "Your kingdom"), with members, a banner, wars and
+  peace (also with other players' kingdoms) and a shared treasury. See [docs/KINGDOMS.md](docs/KINGDOMS.md).
 - **Quests** belong to the player who took them and are saved with his character. A few that would need a war or a throne
   of one's own are not offered: see [docs/QUESTS.md](docs/QUESTS.md).
 

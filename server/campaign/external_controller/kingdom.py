@@ -4,9 +4,13 @@ Up to four, each with a faction of its own on the map (fac_rp_kingdom_1 ..).
 The land belongs to its members one by one (siege.py keeps who owns what); a
 place of a member shows the kingdom's faction. The king alone invites, sends
 away, gives land, sets the tax, uses the treasury, and makes war and peace
-with the kingdoms of the game. He may also win lords of the game over, who ride
-for him as long as the treasury pays them. The other kingdoms answer by the
-rules below, and the world host only takes over the result.
+with the kingdoms of the game and of other players. He may also win lords of
+the game over, who ride for him as long as the treasury pays them. The kingdoms
+of the game answer by the rules below, and the world host only takes over the
+result. Between two kingdoms of players a war begins for both when one king
+declares it, and peace when one offers it and the other accepts.
+
+The places of a kingdom fly the banner its king has chosen for himself.
 
 An hour of the world takes about one and a half seconds.
 """
@@ -28,6 +32,7 @@ STAND = "standing"           # and how the players stand with the kingdoms of th
 MOST = 4
 FACTION = 38                 # fac_rp_kingdom_1
 NPC_KINGDOMS = range(15, 21) # fac_kingdom_1 .. fac_kingdom_6
+LANDS = 37                   # fac_rp_lands: what players without a kingdom own
 COLORS = 8
 TAXES = (0, 10, 20, 30, 40, 50)
 DAY, WEEK = 24, 168
@@ -46,6 +51,8 @@ LORD_RANGE = 15.0            # map units: the king asks him himself
 ASK_AGAIN = 15 * DAY
 TOWN_INCOME, CASTLE_INCOME, VILLAGE_INCOME = 1000, 300, 200     # a week, for the tax
 _STAND = re.compile(r"-?\d{1,3}(?:,-?\d{1,3}){5}\|\d{1,3}\|\d{1,2}\|-?\d{1,7}", re.ASCII)
+_BANNER = re.compile(r"(?:^|;)t0,(?:\d+=-?\d+,)*13=(\d+)", re.ASCII)      # in a state's deeds: his banner
+FIRST_BANNER, BANNERS = 252, 151     # spr_banner_a and how many there are
 _NAME = re.compile(r"[^\W_](?:[^\W_]|[ '\-]){1,22}[^\W_]")
 
 
@@ -54,7 +61,7 @@ class Kingdoms:
     "heir|p", "give|center|p", "war|faction", "peace|faction", "tax|percent",
     "lord|troop", "unlord|troop",
     "pay|gold|state", "take|gold|state" and "due|state" from a player.
-    KGT "version|hour|kingdoms|his invitations|what he owes|lords" to everybody,
+    KGT "version|hour|kingdoms|his invitations|what he owes|lords|banners" to everybody,
     KLORD "yes, no, left or sent|troop|kingdom" about a lord who was asked or goes."""
 
     def __init__(self, hub, name_of: Callable[[int], str], sieges, allies, faction_name: Callable[[int], str],
@@ -68,6 +75,8 @@ class Kingdoms:
         self.home: Dict[int, int] = {}       # lord who goes back -> faction, until he is there
         self._day = self._week = -1          # not looked at yet
         self._told: Dict[int, int] = {}
+        self._banners: Dict[int, tuple] = {}     # player -> (his state then, his banner or None)
+        self._flags = ""                     # as the games know them
         self._version = int(time.time() * 1000)
         world = hub.store.load_world()
         self.stand: Dict[str, str] = json.loads(world.get(STAND) or "{}")      # player -> what his game says
@@ -87,11 +96,24 @@ class Kingdoms:
         sieges.on_taken = self.taken
         sieges.why_no_war = self.why_no_war
         sieges.watched = self.watched
+        sieges.side = lambda player: LANDS if self.of(player) is None else FACTION + self.of(player)
+        sieges.busy = busy
         allies.same_side = lambda a, b: self.of(a) is not None and self.of(a) == self.of(b)
+        allies.at_war = lambda a, b: self._other_side(a, b, "wars") is not None
+        allies.truce = lambda a, b: (self._other_side(a, b, "truces") or 0) - int(hub.world_hours)
 
     # ---- who is where ----
     def of(self, slot: int) -> Optional[int]:
         return next((k for k, v in list(self.all.items()) if int(slot) in v["members"]), None)
+
+    def _other_side(self, slot: int, other: int, part: str) -> Optional[int]:
+        """The hour in this kingdom's wars or truces that is about the other's."""
+        k, j = self.of(slot), self.of(other)
+        return None if k is None or j is None else self.all[k][part].get(FACTION + j)
+
+    def name(self, faction: int) -> str:
+        k = self.all.get(faction - FACTION)
+        return k["name"] if k else self.faction_name(faction)
 
     def _row(self) -> dict:
         return {KEY: json.dumps({"day": self._day, "week": self._week, "all": self.all, "home": self.home})}
@@ -116,11 +138,12 @@ class Kingdoms:
     # ---- what the games are told ----
     def news(self, slot: int) -> str:
         """kingdom:colour:king:members:treasury:tax:wars:truces:offers:heir:name;...
-        and troop.faction of every lord who has changed sides."""
+        and troop.faction of every lord who has changed sides,
+        and player.banner of everybody who does not fly the one of his number."""
         def hours(d: Dict[int, int]) -> str:
             return ",".join("%d.%d" % kv for kv in sorted(d.items()))
         k = self.of(slot)
-        return "%d|%d|%s|%s|%d|%s" % (
+        return "%d|%d|%s|%s|%d|%s|%s" % (
             self._version, int(self.hub.world_hours),
             ";".join("%d:%d:%d:%s:%d:%d:%s:%s:%s:%d:%s" % (
                 n, v["color"], v["king"], ",".join(map(str, v["members"])), v["treasury"], v["tax"],
@@ -128,7 +151,27 @@ class Kingdoms:
                      for n, v in sorted(self.all.items())),
             ",".join(map(str, sorted(self.invited.get(slot, ())))),
             self.all[k]["due"].get(slot, 0) if k is not None else 0,
-            hours({**self.home, **{t: FACTION + n for n, v in self.all.items() for t in v["lords"]}}))
+            hours({**self.home, **{t: FACTION + n for n, v in self.all.items() for t in v["lords"]}}), self._flags)
+
+    def _banner(self, slot: int) -> int:
+        """The one he has chosen in the game's own window, or one by his number."""
+        state = str(self.hub.player_state.get(slot, ""))
+        if self._banners.get(slot, (None,))[0] != state:
+            found = _BANNER.search((state.split("|") + [""] * 13)[12])
+            n = int(found[1]) - FIRST_BANNER if found else -1
+            self._banners[slot] = (state, n if n in range(BANNERS) else slot)
+        return self._banners[slot][1]
+
+    def _look_at_banners(self) -> None:
+        flags = []
+        for p in sorted(int(s) for s, state in list(self.hub.player_state.items()) if state):
+            k = self.of(p)
+            head = p if k is None else self.all[k]["king"]
+            if self._banner(head) != head:
+                flags.append("%d.%d" % (p, self._banner(head)))
+        if ",".join(flags) != self._flags:
+            self._flags = ",".join(flags)
+            self._changed(save=False)
 
     def _say(self, slot: int, text: str) -> None:
         if slot in PLAYER_SLOTS and self.hub.link_up(slot):
@@ -170,6 +213,7 @@ class Kingdoms:
         with self._lock:
             self._time()
             self._gone_home()
+            self._look_at_banners()
             for slot in PLAYER_SLOTS + (HOST_SLOT,):
                 if not self.hub.link_up(slot):
                     self._told.pop(slot, None)
@@ -181,10 +225,12 @@ class Kingdoms:
     def why_no_war(self, slot: int, faction: int) -> str:
         """May this player besiege a place of this faction?"""
         k = self.of(slot)
-        if k is None or faction not in NPC_KINGDOMS or faction in self.all[k]["wars"]:
+        if k is None or faction in self.all[k]["wars"] or not self._kingdom(faction):
             return ""
-        return "%s is at peace with %s. The king must declare war first." % (
-            self.all[k]["name"], self.faction_name(faction))
+        return "%s is at peace with %s. The king must declare war first." % (self.all[k]["name"], self.name(faction))
+
+    def _kingdom(self, faction: int) -> bool:
+        return faction in NPC_KINGDOMS or faction - FACTION in self.all
 
     def watched(self, owner: int) -> bool:
         """Is anybody there who could defend this player's land?"""
@@ -237,7 +283,7 @@ class Kingdoms:
         if not any(self.hub.link_up(p) for p in v["members"]):
             return                               # nobody could answer
         for f, since in v["wars"].items():
-            if hour - since >= WANTS_PEACE and f not in v["offers"] and not self.dice.randrange(PEACE_ODDS):
+            if f in NPC_KINGDOMS and hour - since >= WANTS_PEACE and f not in v["offers"] and not self.dice.randrange(PEACE_ODDS):
                 v["offers"][f] = hour + OFFER
                 self._tell(k, "%s is tired of the war and offers peace. The king has %d days to accept." % (
                     self.faction_name(f), OFFER // DAY))
@@ -311,9 +357,18 @@ class Kingdoms:
         return ""
 
     def _brings_wars(self, k: int, slot: int) -> None:
-        """Who took a place from a kingdom is its enemy, also as a member."""
+        """Who took a place from a kingdom is its enemy, also as a member. And
+        the kingdom's enemies are his from now on."""
         for c in self._castles(slot):
             self._at_war(k, self.sieges.owners[c][1])
+        self._part(k)
+
+    def _part(self, k: int) -> None:
+        """Nobody stays the ally of a player his kingdom is at war with."""
+        for f in self.all[k]["wars"]:
+            for p in self.all[k]["members"] if f - FACTION in self.all else []:
+                for other in self.all[f - FACTION]["members"]:
+                    self.allies.part(p, other)
 
     def _do_invite(self, slot: int, rest: str) -> str:
         k, other = self._mine(slot), self._number(rest)
@@ -406,6 +461,9 @@ class Kingdoms:
         for troop in list(self.all[k]["lords"]):
             self._lord_leaves(k, troop, "left")
         members = self.all.pop(k)["members"]
+        for v in self.all.values():              # the next one in its place has done nothing yet
+            for part in ("wars", "truces", "offers"):
+                v[part].pop(FACTION + k, None)
         for invited in self.invited.values():
             invited.discard(k)
         self.sieges.forget_gifts(k)
@@ -516,13 +574,40 @@ class Kingdoms:
 
     def _do_war(self, slot: int, rest: str) -> str:
         k, f = self._mine(slot), self._number(rest)
-        if k is None or f not in NPC_KINGDOMS or f in self.all[k]["wars"]:
+        if k is None or f == FACTION + k or not self._kingdom(f) or f in self.all[k]["wars"]:
             return ""
         left = self.all[k]["truces"].get(f, 0) - int(self.hub.world_hours)
         if left > 0:
             return "You have sworn peace for %d more days." % (left // DAY + 1)
-        self._at_war(k, f)
-        self._everybody("%s has declared war on %s!" % (self.all[k]["name"], self.faction_name(f)))
+        if f in NPC_KINGDOMS:
+            self._at_war(k, f)
+        else:
+            self._between(k, f - FACTION, "wars", int(self.hub.world_hours))
+            self._part(k)
+        self._everybody("%s has declared war on %s!" % (self.all[k]["name"], self.name(f)))
+        self._changed()
+        return ""
+
+    def _between(self, k: int, j: int, part: str, hour: int) -> None:
+        """Two kingdoms of players: it is the same for both."""
+        for a, b in ((k, j), (j, k)):
+            for old in ("wars", "truces", "offers"):
+                self.all[a][old].pop(FACTION + b, None)
+            self.all[a][part][FACTION + b] = hour
+
+    def _peace_between(self, k: int, j: int) -> str:
+        v, them, hour = self.all[k], self.all[j], int(self.hub.world_hours)
+        if FACTION + j not in v["offers"]:
+            if FACTION + k in them["offers"]:
+                return "%s has not answered your offer yet." % them["name"]
+            them["offers"][FACTION + k] = hour + OFFER
+            self._tell(j, "%s offers peace. The king has %d days to accept." % (v["name"], OFFER // DAY))
+            self._changed()
+            return "You have offered peace to %s. The war goes on until they accept." % them["name"]
+        self._between(k, j, "truces", hour + TRUCE)
+        self.sieges.call_off(v["members"], FACTION + j)
+        self.sieges.call_off(them["members"], FACTION + k)
+        self._everybody("%s and %s have made peace." % (v["name"], them["name"]))
         self._changed()
         return ""
 
@@ -537,6 +622,8 @@ class Kingdoms:
         k, f = self._mine(slot), self._number(rest)
         if k is None or f not in self.all[k]["wars"]:
             return ""
+        if f not in NPC_KINGDOMS:
+            return self._peace_between(k, f - FACTION)
         v, hour, them = self.all[k], int(self.hub.world_hours), self.faction_name(f)
         left = v["wars"][f] + MIN_WAR - hour
         if left > 0 and f not in v["offers"]:

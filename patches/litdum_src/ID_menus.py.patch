@@ -1,20 +1,23 @@
 diff --git a/ID_menus.py b/ID_menus.py
-index 3e70c86..f08593c 100644
+index 3e70c86..37098ad 100644
 --- a/ID_menus.py
 +++ b/ID_menus.py
-@@ -274,3 +274,15 @@ menu_litdum_start_map_conversation = 272
+@@ -274,3 +274,18 @@ menu_litdum_start_map_conversation = 272
  menu_start_game_recruitment_type = 273
  menu_recruit_women = 274
  menu_custom_banner = 275
 +menu_training_ground_hire = 276
 +menu_training_ground_hire_amount = 277
 +menu_rp_kingdom = 278
-+menu_rp_siege_camp = 279
-+menu_remote_player_encounter = 280
-+menu_remote_player_fight_wait = 281
-+menu_remote_player_fight_invite = 282
-+menu_remote_player_no_speedup = 283
-+menu_remote_player_in_battle = 284
-+menu_remote_player_fight_ready = 285
-+menu_remote_player_offer = 286
-+menu_remote_player_help_invite = 287
++menu_rp_shared_places = 279
++menu_rp_siege_camp = 280
++menu_remote_player_encounter = 281
++menu_remote_player_fight_wait = 282
++menu_remote_player_fight_invite = 283
++menu_remote_player_no_speedup = 284
++menu_remote_player_in_battle = 285
++menu_remote_player_fight_ready = 286
++menu_remote_player_offer = 287
++menu_remote_player_help_invite = 288
++menu_rp_loot = 289
++menu_rp_loot_end = 290

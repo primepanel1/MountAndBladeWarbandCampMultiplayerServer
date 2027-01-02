@@ -37,7 +37,7 @@ def _junction(src: Path, dst: Path) -> None:
 
 def install_registry_lua(lua_dir: Path) -> None:
     lua_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("location_registry.lua", "spawn_profiles.lua"):
+    for name in ("location_registry.lua", "spawn_profiles.lua", "people.lua"):
         src = P10 / name
         if src.is_file():
             shutil.copy2(src, lua_dir / name)

@@ -54,6 +54,8 @@ RT = P7 + "/runtime"
 BATTLE_RT = "server/battle/runtime"
 RECRUIT = 46      # Swadian recruit
 SERGEANT = 50     # their swords kill, so a surgeon has something to do
+KNIGHT = 55
+VETERANS = True   # the test accounts have an army, not what a new player has
 LORDS = range(261, 381)
 STATUS = "http://127.0.0.1:27100/warband/link/status"
 NO_WINDOW = 0x08000000
@@ -92,10 +94,25 @@ def test_accounts() -> list[str]:
     db.fill(rows)
     for acc in db.accounts():
         db.remove(acc["name"])
-    keys = [db.new_session(db.register(name, secrets.token_urlsafe(12), db.new_invite())["id"], remember=False)
-            for name in ("SmokeA", "SmokeB", "SmokeC")[:len(clients())]]
+    accounts = [db.register(name, secrets.token_urlsafe(12), db.new_invite())
+                for name in ("SmokeA", "SmokeB", "SmokeC")[:len(clients())]]
+    for acc in accounts:            # not the character of who had this place
+        db.save_player(acc["slot"], veteran() if VETERANS else "")
+    keys = [db.new_session(acc["id"], remember=False) for acc in accounts]
     db.close()
     return keys
+
+
+def veteran() -> str:
+    """What a new player has is too little for the battles here. It needs a
+    place on the map (beside Praven): the server calls a state without one a new
+    player's, and nobody is that famous at once."""
+    import audit
+
+    f = audit.START_KNOWN.split("|")
+    f[0], f[1] = "-96363", "27198"
+    f[2], f[3], f[11] = "15000", "%d:24/%d:16/%d:20" % (RECRUIT, SERGEANT, KNIGHT), "2500"
+    return "|".join(f)
 
 
 def trust_the_server() -> None:
@@ -1434,8 +1451,6 @@ def stop() -> None:
     for _name, p in reversed(procs):
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, creationflags=NO_WINDOW)
     time.sleep(2)
-    for name, _p in games:     # losses not taken off yet would hit the restored army
-        (lua_dir(int(name[-1])) / "apply_casualties.txt").unlink(missing_ok=True)
 
 
 def main() -> int:

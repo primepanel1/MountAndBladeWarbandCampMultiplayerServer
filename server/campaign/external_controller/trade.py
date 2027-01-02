@@ -16,6 +16,7 @@ import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 import audit
+from protocol import HOST_SLOT
 
 FIRST_BAG_SLOT = 10          # 0 to 9 are what the player wears
 MAX_CAPACITY = 106           # inventory slots with the best skill
@@ -38,6 +39,32 @@ def trade_no(state: str) -> int:
     return int(parts[10]) if len(parts) > 10 and parts[10].isdigit() else 0
 
 
+def army_of(stacks: str) -> Dict[int, List[int]]:
+    """{troop: [soldiers, of them wounded]} of a state's fourth field."""
+    army: Dict[int, List[int]] = {}
+    for part in stacks.split("/"):
+        if ":" in part:
+            troop, n, *hurt = (int(v) for v in part.split(":"))
+            row = army.setdefault(troop, [0, 0])
+            row[0] += n
+            row[1] += hurt[0] if hurt else 0
+    return army
+
+
+def army_text(army: Dict[int, List[int]]) -> str:
+    return "/".join("%d:%d:%d" % (t, n, w) for t, (n, w) in army.items() if n) or "-"
+
+
+def bag_of(items: str) -> Dict[int, tuple]:
+    """{inventory slot: (item, modifier, amount)} of a state's fifth field."""
+    rows = [tuple(int(v) for v in part.split(":")) for part in items.split("/") if ":" in part]
+    return {r[0]: r[1:] for r in rows}
+
+
+def bag_text(bag: Dict[int, tuple]) -> str:
+    return "/".join("%d:%d:%d:%d" % ((s,) + v) for s, v in sorted(bag.items())) or "-"
+
+
 class Offer:
     """What one player gives: gold, {inventory slot: (item, modifier, amount)}
     and {troop: soldiers}."""
@@ -58,7 +85,7 @@ class Offer:
         return out
 
     def __str__(self) -> str:
-        return "%d|%s|%s" % (self.gold, "/".join("%d:%d:%d:%d" % ((s,) + v) for s, v in sorted(self.items.items())) or "-",
+        return "%d|%s|%s" % (self.gold, bag_text(self.items),
                              "/".join("%d:%d" % v for v in self.soldiers.items()) or "-")
 
     def __bool__(self) -> bool:
@@ -74,11 +101,7 @@ def swapped(state: str, give: Offer, get: Offer, capacity: int, number: int) -> 
         raise Refused("does not have that much gold")
     if gold + get.gold > audit.MAX_INT:
         raise Refused("cannot carry that much gold")
-    bag: Dict[int, tuple] = {}
-    for part in f[4].split("/"):
-        if ":" in part:
-            slot, *what = (int(v) for v in part.split(":"))
-            bag[slot] = tuple(what)
+    bag = bag_of(f[4])
     for slot, what in give.items.items():
         if bag.get(slot) != what:
             raise Refused("no longer has an item of the offer")
@@ -88,13 +111,7 @@ def swapped(state: str, give: Offer, get: Offer, capacity: int, number: int) -> 
         raise Refused("has no room for %d items" % len(get.items))
     for slot, (_from, what) in zip(free, sorted(get.items.items())):
         bag[slot] = what
-    army: Dict[int, List[int]] = {}
-    for part in f[3].split("/"):
-        if ":" in part:
-            troop, n, *hurt = (int(v) for v in part.split(":"))
-            row = army.setdefault(troop, [0, 0])
-            row[0] += n
-            row[1] += hurt[0] if hurt else 0
+    army = army_of(f[3])
     for troop, n in give.soldiers.items():
         row = army.get(troop, [0, 0])
         if row[0] - row[1] < n:                       # the wounded stay
@@ -103,10 +120,30 @@ def swapped(state: str, give: Offer, get: Offer, capacity: int, number: int) -> 
     for troop, n in get.soldiers.items():
         army.setdefault(troop, [0, 0])[0] += n
     f[2] = str(gold + get.gold)
-    f[3] = "/".join("%d:%d:%d" % (t, n, w) for t, (n, w) in army.items() if n) or "-"
-    f[4] = "/".join("%d:%d:%d:%d" % ((s,) + v) for s, v in sorted(bag.items())) or "-"
+    f[3], f[4] = army_text(army), bag_text(bag)
     f[10] = str(number)
     return "|".join(f)
+
+
+def pay(hub, slot: int, state: str, gold: int, what: str, world: Dict[str, str]) -> str:
+    """He pays the world for something: "" or why not. His game has reported
+    its state for this and takes over the new one; world: the rows of the world
+    table that hold what he bought."""
+    with hub.state_lock:
+        if not state or not hub.player_save(slot, state):
+            return "The server did not accept what your game reports. Try again."
+        try:
+            number, new = hub.store.swap(slot, HOST_SLOT, "%s %d" % (what, gold), "-", lambda number: {
+                slot: swapped(hub.player_state[slot], Offer(gold), Offer(), 0, number)}, world)
+        except Refused:
+            return "You do not have that much gold."
+        except Exception as exc:  # noqa: BLE001  nothing was changed
+            hub.log_err("PAY %s by slot %d could not be saved: %r" % (what, slot, exc))
+            return "It could not be saved. Nothing was paid."
+        hub.player_state.update(new)
+    hub.log_ok("PAY %d: slot %d, %s, %d" % (number, slot, what, gold))
+    hub.put_back(slot, now=True)
+    return ""
 
 
 class Trade:

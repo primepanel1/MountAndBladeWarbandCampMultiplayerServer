@@ -14,7 +14,7 @@ from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent / "map"
 PIECES = ("start", "link", "others", "motion", "lords", "centers", "parties", "ticks", "player", "battles", "panel",
-          "sieges", "kingdoms", "taverns", "quests", "social", "screens", "character")
+          "sieges", "kingdoms", "taverns", "quests", "deeds", "social", "screens", "character")
 FILES = tuple(FOLDER / (name + ".lua") for name in PIECES)
 
 
