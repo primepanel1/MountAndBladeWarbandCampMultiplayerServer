@@ -306,7 +306,7 @@ remote_player_scripts = [
      (try_end),
    ]),
 
-  # Peace with the bandits. Renown comes from the server (pstate in lua_dual.lua).
+  # Peace with the bandits. Renown comes from the server (pstate in map/player.lua).
   ("remote_player_apply_peace",
    [
      (try_begin),

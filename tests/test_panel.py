@@ -224,6 +224,21 @@ def test_a_battle_in_the_panel(fight, panel, tmp_path):
     assert s["files"] == {} and not panel.servers["b1"]["files"]      # empty again, the other one untouched
 
 
+def test_a_battle_everybody_left_in_the_panel(fight, panel, tmp_path, monkeypatch):
+    monkeypatch.setattr(battle, "LEFT_SEC", 0.5)
+    panel.on_restart = opens
+    s = panel.servers["b2"]
+
+    def player():
+        while not (tmp_path / "state.txt").is_file() or "running" not in (tmp_path / "state.txt").read_text():
+            time.sleep(0.02)
+        s["files"][fight.LUA + "battle_now.txt"] = b"winner=B\r\narmy=0,0,11,4,1,3,0\r\ntick=40\r\n"
+
+    threading.Thread(target=player, daemon=True).start()
+    assert fight.go() == 0
+    assert (tmp_path / "battle_result.txt").read_text() == "winner=B\narmy=0,0,11,4,1,3,0\n"
+
+
 def test_the_battle_servers_are_remembered(fight, panel, tmp_path):
     api = panel_api.Panel(panel.url, KEY)
     assert [s.id for s in fight.find_servers(api)] == ["b1", "b2"]

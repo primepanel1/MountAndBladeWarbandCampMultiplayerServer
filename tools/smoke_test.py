@@ -5,6 +5,7 @@
     py -3 tools/smoke_test.py --watch 60   watch the running game longer
     py -3 tools/smoke_test.py --battle     also a joint battle against bandits, then a duel (~8 min)
     py -3 tools/smoke_test.py --duel       only the duel (~4 min)
+    py -3 tools/smoke_test.py --leave      both close their battle window in the middle of a fight (~5 min)
     py -3 tools/smoke_test.py --lord       both beat a lord: one is captured, one escapes (~5 min)
     py -3 tools/smoke_test.py --town       player A visits a town (~3 min)
     py -3 tools/smoke_test.py --social     chat, alliance, two trades (one with the line cut), an ally
@@ -270,6 +271,22 @@ def army(slot: int) -> dict:
     return {int(t): int(n) for t, n in re.findall(r"^stack=(\d+),(\d+)", text, re.M)}
 
 
+def go_to(party: str | int, *slots: int) -> None:
+    """Put players next to a party. The server follows such a jump at a rider's
+    speed only (reach.py, Walks): wait until it has them there too."""
+    for slot in slots:
+        cmd(lua_dir(slot), "op|party_relocate_near_party|0,%s,1" % party)
+    began, last = time.time(), None
+    while time.time() - began < 120:
+        time.sleep(1.5)
+        now = [status().get(str(s), {}).get("place") for s in slots]
+        if now == last and None not in now:
+            say("      the server has them there after %d s" % (time.time() - began))
+            return
+        last = now
+    raise RuntimeError("the server never had players %s at party %s" % (slots, party))
+
+
 def battle_status() -> dict:
     return ask_server(STATUS.replace("link", "battle"))
 
@@ -288,9 +305,11 @@ def result_rows() -> dict:
     return rows
 
 
-def run_battle(before: dict, drop: int | None = None, retreat: int | None = None, look=None) -> None:
+def run_battle(before: dict, drop: tuple = (), retreat: int | None = None, look=None) -> None:
     """From the server's go to the soldiers each player has left; with drop,
-    that player's battle window is killed once the fight is on; with retreat,
+    those players' battle windows are killed once the fight is on (the bridge
+    opens them again; if it is everybody, the bridges go first and nobody comes
+    back until the result is there); with retreat,
     that player leaves for good if it is still undecided after 75 s (nobody
     plays the two characters, so the last one standing would never fall)."""
     def lua_log() -> str:
@@ -304,11 +323,16 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
     wait(lambda _st: "army spawn finished" in lua_log(), 150, "both joined and the soldiers are on the field")
     if look:
         look()
-    if drop is not None:
-        log = (LOGS / ("battle_bridge_%d.log" % drop)).read_text(encoding="utf-8", errors="replace")
+    everyone = len(drop) == len(before)
+    if everyone:
+        for name, p in procs:
+            if name.startswith("battle bridge") and p.poll() is None:
+                subprocess.run(["taskkill", "/F", "/PID", str(p.pid)], capture_output=True, creationflags=NO_WINDOW)
+    for slot in drop:
+        log = (LOGS / ("battle_bridge_%d.log" % slot)).read_text(encoding="utf-8", errors="replace")
         pid = re.findall(r"battle client team=\d+ pid=(\d+)", log)[-1]
-        subprocess.run(["taskkill", "/F", "/T", "/PID", pid], capture_output=True, creationflags=NO_WINDOW)
-        say("closed the battle window of " + NAMES[drop])
+        subprocess.run(["taskkill", *([] if everyone else ["/F", "/T"]), "/PID", pid], capture_output=True, creationflags=NO_WINDOW)
+        say("closed the battle window of " + NAMES[slot])
     if retreat is not None:
         end = time.time() + 75
         while time.time() < end and battle_status()["last_result_at"] <= at:
@@ -317,7 +341,11 @@ def run_battle(before: dict, drop: int | None = None, retreat: int | None = None
             flag = GAME / SLOTS[retreat] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "native_cmd.txt"
             flag.write_text("%d|retreat|\n" % time.time_ns(), encoding="ascii")
             say(NAMES[retreat] + " retreats")
-    wait(lambda _st: battle_status()["last_result_at"] > at, 900, "the battle has a result")
+    began = time.time()
+    wait(lambda _st: battle_status()["last_result_at"] > at, 130 if everyone else 900, "the battle has a result")
+    say("      after %d s" % (time.time() - began))
+    if everyone:
+        battle_helpers()
     for ln in lua_log().splitlines():
         if re.search(r"player \d+ is|now obeys|round over|round \d|siege tower|stands at entry|has no player|is back", ln):
             say("      " + ln)
@@ -349,10 +377,13 @@ def battle_helpers() -> None:
         spawn("battle bridge %d" % slot, SLOTS[slot], lit + "start_battle_bridge.py")
 
 
-def attack_together(party: str, drop: int | None = None, helper_sees: str = "") -> None:
+def attack_together(party: str, drop: tuple = (), helper_sees: str = "") -> None:
     """With helper_sees, player B's copy of the party: both go to it first,
     because the server lets nobody attack from afar, and it does not wait."""
     before = {s: army(s) for s in (0, 1)}
+    if helper_sees:
+        go_to(party, 0)
+        go_to(helper_sees, 1)
     for _ in range(6 if helper_sees else 1):
         if helper_sees:
             for slot, copy in ((0, party), (1, helper_sees)):
@@ -373,7 +404,9 @@ def renown(slot: int) -> int:
     return int(stored_rows("players")[slot].split("|")[11])
 
 
-def fight_together() -> None:
+def fight_together(leave: bool = False) -> None:
+    """A battle against a world party; player B's window closes in the middle
+    of it, with leave both do."""
     for slot, n in ((0, 20), (1, 15)):
         cmd(lua_dir(slot), "op|party_add_members|0,%d,%d" % (RECRUIT, n))
         cmd(lua_dir(slot), "op|party_add_members|0,%d,5" % SERGEANT)
@@ -391,7 +424,7 @@ def fight_together() -> None:
     seen = [ln.split() for ln in cmd(lua_dir(1), "near").splitlines() if ln.startswith(target[0] + " ")]
     if not seen:
         raise RuntimeError("player B does not see party %s" % target[0])
-    attack_together(target[2], drop=1, helper_sees=seen[0][2])
+    attack_together(target[2], drop=(0, 1) if leave else (1,), helper_sees=seen[0][2])
 
     def outcome(slot: int) -> str:
         log = (lua_dir(slot) / "poc_status.txt").read_text(encoding="utf-8", errors="replace").splitlines()
@@ -889,9 +922,8 @@ def tournament() -> None:
     town = 22
     if tavern_of(HOST, town)["row"].split(":")[0].split(",")[-1] == "0":
         cmd(lua_dir(HOST), "op|party_set_slot|%d,156,9" % town)
-    for slot in (0, 1):
-        cmd(lua_dir(slot), "op|party_relocate_near_party|0,%d,1" % town)
-    time.sleep(16)
+    go_to(town, 0, 1)
+    time.sleep(14)
     state = GAME / SLOTS[HOST] / BATTLE_RT / "Modules" / "LitdumBattle" / "lua" / "campaign_state.txt"
     before, had, began = {s: army(s) for s in (0, 1)}, [saved_gold(s) for s in (0, 1)], time.time()
     log = lambda s: (lua_dir(s) / "poc_status.txt").read_text(encoding="utf-8", errors="replace")      # noqa: E731
@@ -937,8 +969,7 @@ def lords_join(order) -> None:
         there = lord_of(0, lord)
         if there["party"] == "nil":
             continue
-        cmd(lua_dir(0), "op|party_relocate_near_party|0,%s,1" % there["party"])
-        time.sleep(3)
+        go_to(there["party"], 0)
         order(0, "lord,%d" % lord)
         time.sleep(4)
         asked += 1
@@ -987,9 +1018,8 @@ def siege() -> None:
     castle = min((c for c, r in world.items() if c >= 44 and 15 <= r["faction"] <= 20 and r["state"] == 0
                   and r["defenders"] >= 10 and has_tower(c)), key=lambda c: world[c]["defenders"])
     say("--- castle %d with %d defenders" % (castle, world[castle]["defenders"]))
-    for slot in (0, 1):
-        cmd(lua_dir(slot), "op|party_relocate_near_party|0,%d,1" % castle)
-    time.sleep(14)
+    go_to(castle, 0, 1)
+    time.sleep(12)
     seen = lambda what, *slots: [centers(s)[castle][what] for s in slots]      # noqa: E731
     cmd(lua_dir(0), "siege|1|%d" % castle)
     wait(lambda _st: seen("siege", 0, 1) == [3, 2] and seen("state", 0, 1, HOST) == [5, 5, 5], 20,
@@ -1057,8 +1087,8 @@ def take_castle() -> int:
     castle = min((c for c, r in world.items() if c >= 44 and 15 <= r["faction"] <= 20 and r["state"] == 0),
                  key=lambda c: world[c]["defenders"])
     say("--- castle %d with %d defenders" % (castle, world[castle]["defenders"]))
-    cmd(lua_dir(0), "op|party_relocate_near_party|0,%d,1" % castle)
-    time.sleep(14)
+    go_to(castle, 0)
+    time.sleep(12)
     cmd(lua_dir(0), "siege|1|%d" % castle)
     wait(lambda _st: centers(0)[castle]["siege"] == 3, 20, "player A besieges it")
     for _ in range(6):
@@ -1203,6 +1233,14 @@ def everyone_sees_everyone() -> None:
     say("ok    every game shows the other %d by name" % (len(names) - 1))
 
 
+def prisoners() -> None:
+    """The party of somebody's prisoner is not on the other's map. Player B
+    stays free: in the captivity menu his own map would stand still."""
+    for captive, what in ((1, "player A is a prisoner: gone from B's map"), (0, "free again: back on it")):
+        cmd(lua_dir(0), "gv|g_player_is_captive|%d" % captive)
+        wait(lambda _st, c=captive: others(1)[0]["shown"] != bool(c), 15, what)
+
+
 def walk_apart(seconds: float = 40.0) -> None:
     """Everyone walks his own way; how far behind are the copies elsewhere?"""
     spots = {s: tuple(int(v) for v in (o["x"], o["y"]))
@@ -1313,7 +1351,8 @@ def two_battles() -> None:
 
 
 def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: bool, talk: bool,
-         inn: bool, tasks: bool, walls: bool, crown: bool, oath: bool, games: bool, quick: bool = False) -> None:
+         inn: bool, tasks: bool, walls: bool, crown: bool, oath: bool, games: bool, quick: bool = False,
+         leave: bool = False) -> None:
     say("starting the server")
     spawn("controller", SLOTS[HOST], LIT + "/external_controller/controller.py")
     wait(lambda st: bool(st), 20, "server answers")
@@ -1349,7 +1388,7 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
         quests()
     if visit:
         town()
-    if battle or lord or fight or two or talk or walls or games:
+    if battle or lord or fight or two or talk or walls or games or leave:
         battle_helpers()
     if games:
         tournament()
@@ -1375,6 +1414,9 @@ def play(watch: float, battle: bool, lord: bool, visit: bool, fight: bool, two: 
     if talk:
         time.sleep(25 if battle or lord or fight or two else 0)     # no trade right after a battle
         social()
+    if leave:               # last: after it both are captives
+        prisoners()
+        fight_together(leave=True)
     say("ok    all keep reporting (world hour %s -> %s)" % (first["world_hours"], last["world_hours"]))
 
 
@@ -1403,6 +1445,7 @@ def main() -> int:
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--battle", action="store_true")
     ap.add_argument("--duel", action="store_true")
+    ap.add_argument("--leave", action="store_true")
     ap.add_argument("--lord", action="store_true")
     ap.add_argument("--town", action="store_true")
     ap.add_argument("--players", type=int, choices=(2, 3), default=2)
@@ -1434,7 +1477,7 @@ def main() -> int:
         sys.exit("A server or a game is already running. Close it first.")
     if not running("steam.exe"):
         sys.exit("Steam is not running. Start it first.")
-    if any((args.battle, args.duel, args.lord, args.two, args.social, args.siege, args.town, args.tournament)) and not steam_online():
+    if any((args.battle, args.duel, args.leave, args.lord, args.two, args.social, args.siege, args.town, args.tournament)) and not steam_online():
         sys.exit("Steam is not logged on (no connection, or this network blocks it). Games cannot join a battle then.")
     LOGS = DEV / "_smoke"
     LOGS.mkdir(exist_ok=True)
@@ -1458,7 +1501,7 @@ def main() -> int:
     try:
         config.write_text(json.dumps(dict(json.loads(settings), panel=args.panel), indent=2), encoding="utf-8")
         play(args.watch, args.battle, args.lord, args.town, args.duel, args.two, args.social,
-             args.tavern, args.quests, args.siege, args.kingdom, args.service, args.tournament, args.quick)
+             args.tavern, args.quests, args.siege, args.kingdom, args.service, args.tournament, args.quick, args.leave)
     except KeyboardInterrupt:
         error = "stopped by hand"
     except Exception as exc:        # whatever it was: the games must be closed and the files put back

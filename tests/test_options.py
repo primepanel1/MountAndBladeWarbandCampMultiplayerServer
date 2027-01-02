@@ -49,7 +49,7 @@ def test_the_bytes_are_those_of_this_game():
 def test_cheats_and_edit_mode_are_held_off():
     values = dict(re.findall(r'\{ (0x[0-9a-f]+), "[a-z0-9_]+\*", ([0-9.]+) \}', NATIVE))
     assert values["0xa555f5"] == "0" and values["0xa5562c"] == "0" and len(values) == 8
-    for name in ("game/lua_dual.lua", "game/lua_battle.lua"):      # the map, and battles and towns
+    for name in ("game/map/screens.lua", "game/lua_battle.lua"):      # the map, and battles and towns
         text = (ROOT / name).read_text(encoding="utf-8")
         assert "pcall(N.cut_options)" in text and "  N_.hold_options()\n  native_cmd_poll()" in text
     towns = (ROOT / "server/towns/lua_location.lua").read_text(encoding="utf-8")

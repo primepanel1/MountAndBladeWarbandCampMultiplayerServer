@@ -70,6 +70,6 @@ def ensure_runtime() -> None:
             _copy(item, mod / item.name)
         elif item.name == "lua":
             shutil.copytree(item, mod / "lua", dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("*.log", "battle_result.txt", "native_*"))
+                            ignore=shutil.ignore_patterns("*.log", "battle_result.txt", "battle_now.txt", "native_*"))
         else:
             _link(mod / item.name, item)

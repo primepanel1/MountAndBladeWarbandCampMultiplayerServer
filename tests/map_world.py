@@ -1,11 +1,13 @@
 """A tiny stand-in for the campaign map, to run the mod's client Lua without the
 game: parties that walk to a target, and the module scripts the Lua calls."""
 import math
+import sys
 from pathlib import Path
 
 from lupa.luajit21 import LuaRuntime
 
-LUA = Path(__file__).resolve().parents[1] / "game" / "lua_dual.lua"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "game"))
+import map_lua  # noqa: E402
 
 ENGINE = r"""
 W = { t = 0, parties = {}, next = 300, pos = {}, said = {}, spawns = 0 }
@@ -129,12 +131,12 @@ end
 
 
 class World:
-    def __init__(self, folder, monkeypatch, lua=LUA):
+    def __init__(self, folder, monkeypatch, lua=None):
         monkeypatch.chdir(folder)
         self.dir, self.seq, self.lines = folder, 0, []
         self.rt = LuaRuntime(unpack_returned_tuples=True)
         self.rt.execute(ENGINE)
-        self.rt.execute(Path(lua).read_text(encoding="utf-8"))
+        self.rt.execute(lua or map_lua.text())
         self.W = self.rt.globals().W
         self.G = self.rt.globals().game.gvar
 

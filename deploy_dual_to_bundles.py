@@ -22,7 +22,7 @@ LIT = "game"
 
 # (source relative to dev, destination relative to bundle)
 FILES = (
-    (LIT + "/lua_dual.lua", LIT + "/lua_dual.lua"),
+    (LIT + "/map_lua.py", LIT + "/map_lua.py"),
     # Battle client/dedicated Lua; start_battle_bridge copies it to
     # LitdumBattle/lua/main.lua when a battle client starts.
     (LIT + "/lua_battle.lua", LIT + "/lua_battle.lua"),
@@ -78,7 +78,7 @@ FILES = (
      "server/campaign/external_controller/battle.py"),
     ("server/campaign/external_controller/protocol.py",
      "server/campaign/external_controller/protocol.py"),
-    # Engine-menu clicker (waits for menu_ready.txt, 60 s since 12.12.2026)
+    # Engine-menu clicker (watches menu_ready.txt)
     ("game/menu/start_pause_poc.py", "game/menu/start_pause_poc.py"),
     *((p, p) for p in ("launcher/mount_launcher/" + f for f in (
         "app.py", "services/__init__.py", "services/language.py", "services/pause_poc.py",
@@ -136,9 +136,10 @@ def sources() -> list:
 
 def main() -> int:
     dry = "--dry-run" in sys.argv
-    sys.path.insert(0, str(DEV / "tools"))
+    sys.path[:0] = [str(DEV / "tools"), str(DEV / LIT)]
     import build_launcher
     import get_postgres
+    import map_lua
     import new_folders
 
     old = [n for n in BUNDLES if new_folders.old_names(ROOT / n)]
@@ -159,6 +160,11 @@ def main() -> int:
         for name in tracked:
             if (broot / name).is_file():
                 total += copy(DEV / name, broot / name, dry)
+        if not dry:
+            (broot / LIT / "map").mkdir(exist_ok=True)
+            (broot / LIT / "lua_dual.lua").unlink(missing_ok=True)      # until 2.1.2027: the whole in one file
+        for piece in map_lua.FILES:
+            total += copy(piece, broot / LIT / "map" / piece.name, dry)
         if bundle in CLIENTS:
             if not dry:
                 (broot / "launcher" / "pictures").mkdir(parents=True, exist_ok=True)
@@ -180,9 +186,11 @@ def main() -> int:
                     if f.name == "game_variables.txt":
                         continue
                     total += copy(f, dst_mod / f.name, dry)
-                # Only main.lua is ours (lua_dual.lua). The other lua files
+                # Only main.lua is ours (map_lua.py). The other lua files
                 # come from Phase 10/11 and are deployed with those phases.
-                total += copy(src_mod / "lua" / "main.lua", dst_mod / "lua" / "main.lua", dry)
+                if not dry and map_lua.write(dst_mod / "lua" / "main.lua"):
+                    print("  ", (dst_mod / "lua" / "main.lua").relative_to(ROOT))
+                    total += 1
         for src_mod, homes in FIGHT_MODULES:
             for home in homes:
                 for f in (DEV / src_mod).glob("*.txt"):

@@ -75,11 +75,10 @@ def restore_shared_boot_art() -> None:
 
 
 def _install_lua(mod: Path, player_label: str, seed: str) -> None:
-    lua_src = HERE / "lua_dual.lua"
+    import map_lua
+
     lua_dst = mod / "lua" / "main.lua"
-    lua_dst.parent.mkdir(parents=True, exist_ok=True)
-    if lua_src.is_file():
-        lua_dst.write_bytes(lua_src.read_bytes())
+    map_lua.write(lua_dst)
     kit = HERE / "lua_starter_kit.lua"
     if kit.is_file():
         (mod / "lua" / "starter_kit.lua").write_bytes(kit.read_bytes())

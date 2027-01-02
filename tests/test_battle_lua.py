@@ -532,3 +532,23 @@ def test_the_next_round_never_begins(games):
     games.hit("wounded", 9, team=1)
     games.tick(70)
     assert (games.result["winner"], games.result["rounds"]) == ("draw", 1)
+
+
+def test_what_is_left_behind_when_the_last_player_goes(pair):
+    """An empty server stands still: it has said before how the battle would end."""
+    now = pair.folder / "battle_now.txt"
+    pair.tick(5)
+    first = now.read_text()
+    pair.hit("killed", 3, group=2)
+    pair.hit("killed", 1, team=1)
+    pair.tick(10)
+    assert now.read_text() != first and "tick=" in first            # it moves while somebody is there
+    assert pair.jb.battle.parse_result(now.read_text()) == {"winner": "B", "armies": {
+        0: {11: [1, 3, 0]}, 1: {11: [2, 0, 0], 12: [3, 0, 0]}, -1: {21: [5, 1, 0]}}}
+
+
+def test_nothing_is_said_before_the_soldiers_are_there(tmp_path, monkeypatch):
+    f = Field(tmp_path, monkeypatch, ([0], [1]), armies={"0": [[11, 4]], "1": [[11, 4]]})
+    f.join(1, "PlayerA")
+    f.tick(20)
+    assert not (tmp_path / "battle_now.txt").exists()

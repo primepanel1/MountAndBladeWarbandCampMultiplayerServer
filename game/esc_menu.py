@@ -2,7 +2,7 @@
 """The Esc menu on the map: a board in the launcher's colours on a picture that is another one each time.
 
 The game still makes the buttons itself and takes the clicks;
-game_variables.txt says where they stand. wor_esc_menu() in lua_dual.lua draws
+game_variables.txt says where they stand. wor_esc_menu() in map/panel.lua draws
 the picture, the board and the words over them when the menu opens. It takes the pictures by the names of the
 materials made here. They stand in our own copy of CommonRes, never in the
 game's."""

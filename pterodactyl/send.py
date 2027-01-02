@@ -29,7 +29,7 @@ PARTS = {"battle": ("server/battle/runtime", "LitdumBattle"), "location": ("serv
 SETTINGS = {"battle": "game/LitdumBattle.txt", "location": "server/towns/LocationMP.txt"}
 # A server neither shows nor plays anything, and nothing of past games or of this PC goes along.
 NO_FOLDERS = {"music", "sounds", "textures", "textureshd", "directx", "logs", "loc_logs", "dumps", "appdata", "phase8battle"}
-NO_FILES = re.compile(r"mb_warband_wse2(_p\w+)?\.exe|wse2_launcher\.exe|.*rgl_log\.txt|battle_result\.txt|(connect|join)_pass\.txt"
+NO_FILES = re.compile(r"mb_warband_wse2(_p\w+)?\.exe|wse2_launcher\.exe|.*rgl_log\.txt|battle_(result|now)\.txt|(connect|join)_pass\.txt"
                       r"|native_(cmd|out)\.txt|helpers.*|\w+_pids\.txt|poc_status\.txt|LocationMP_\w+\.txt", re.I)
 MINE = ["setup.sh", "stack.sh", "admin.sh", "remove.sh", "fill.php", "egg-wor-battle.json", "egg-wor-location.json",
         "image/Dockerfile", "image/start.sh", "image/wor_sleep.c", "image/example_battle.txt"]

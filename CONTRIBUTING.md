@@ -73,7 +73,7 @@ If you fix a bug in the server, add a test that fails without the fix.
 - Do not add game, WSE2 or Workshop files, saves, logs or personal settings. `.gitignore` only lets allowed file
   types in; do not use `git add -f`.
 - Do not write your own IP address into the source, use `127.0.0.1`. The real address comes from `config.json`.
-- Open an issue before touching the map motion settings (`SPD` and `NPC_*` in `lua_dual.lua`); they took long tuning.
+- Open an issue before touching the map motion settings (`SPD` and `NPC_*` in `game/map/motion.lua` and `lords.lua`); they took long tuning.
 - The server decides: never change a battle result or the world state by trusting data sent by a client.
 - A new request to the server must not work without a login. Add it to `ENDPOINTS` in `tests/test_guard.py`, and never
   take the player's number from the request: use the slot he logged in as.

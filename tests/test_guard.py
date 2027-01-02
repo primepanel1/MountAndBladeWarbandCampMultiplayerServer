@@ -11,6 +11,7 @@ from fake_player import wait_for
 
 import audit
 import controller
+import reach
 
 STACKS = "11:20:0/12:5:2"
 # Everything the server ever answered over HTTP, and what changes it.
@@ -158,6 +159,25 @@ def test_a_player_cannot_fill_the_pc_with_town_servers(manager):
     assert {"town_6_castle", "town_1_tavern", "town_8_tavern"} <= open_now      # always open, in use, the newest
     assert manager.ensure_ready("town_1_tavern", who=3).port                    # one that runs is no new one
     assert manager.ensure_ready("town_9_tavern", who=4).port                    # another player is not held back
+
+
+def test_a_town_server_that_is_still_starting_has_not_crashed(manager):
+    said, start, looked = [], manager.backend.start, []
+    manager.set_logger(said.append)
+    manager.config["restart_delay_sec"] = 0
+
+    def slow(**where):
+        manager._watchdog_once()                       # the watchdog looks while it loads
+        looked.append(1)
+        return start(**where)
+
+    manager.backend.start = slow
+    st = manager.ensure_ready("town_1_tavern")
+    assert looked == [1] and st.status == "READY" and st.restart_count == 0
+    assert not [line for line in said if "CRASHED" in line]
+    manager.backend.up.clear()                         # and one that really dies comes back
+    manager._watchdog_once()
+    assert [line for line in said if "CRASHED" in line] and st.status == "READY" and st.restart_count == 1
 
 
 def test_unused_town_servers_are_closed(manager):
@@ -359,3 +379,110 @@ def test_the_games_address_has_no_port(tmp_path, monkeypatch):
     monkeypatch.setattr(sa, "DOOR_KEY", tmp_path / "local_door.key")
     urls = [sa.local_url(slot) for slot in (0, 1, HOST)]
     assert len(set(urls)) == 3 and all(u.startswith("http://127.0.0.") and u.count(":") == 1 for u in urls)
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def walks(saved=(10.0, 10.0)):
+    clock = Clock()
+    return reach.Walks(lambda _slot: saved, clock), clock
+
+
+def stands(w, clock, seconds):
+    for _ in range(seconds):
+        w.step(0, (10.0, 10.0))
+        clock.t += 1
+
+
+def test_an_honest_walk_is_followed_to_the_millimetre():
+    w, clock = walks()
+    x = 10.0
+    for _ in range(3000):                        # five minutes at the fastest pace ever seen
+        clock.t += 0.1
+        x += 0.12
+        assert w.step(0, (x, 10.0)) == ((x, 10.0), 0.0)
+    clock.t += 30                                # the connection was gone, he rode on
+    assert w.step(0, (x + 36, 10.0)) == ((x + 36, 10.0), 0.0)
+
+
+def test_a_jump_across_the_map_takes_as_long_as_the_ride():
+    w, clock = walks()
+    stands(w, clock, 11)
+    at, jump = w.step(0, (160.0, 10.0))
+    assert at == (22.0, 10.0) and jump == 150.0  # no more than what he had to spare
+    steps = 0
+    while at != (160.0, 10.0):
+        clock.t += 0.1
+        before = at[0]
+        at, jump = w.step(0, (160.0, 10.0))
+        assert at[0] - before <= 0.26 and jump == 0.0          # and it is told only once
+        steps += 1
+    assert 540 < steps < 560                     # 138 units at 2.5 a second
+    clock.t += 1
+    assert w.step(0, (10.0, 10.0))[1] == 150.0
+
+
+def test_small_hops_do_not_add_up():
+    w, clock = walks()
+    stands(w, clock, 11)
+    x = 10.0
+    for _ in range(100):
+        clock.t += 0.1
+        x += 5.0
+        at, _jump = w.step(0, (x, 10.0))
+    assert at[0] < 10 + 12 + 25.1                # ten seconds: not 500 units
+
+
+def test_waiting_saves_up_no_long_jump():
+    w, clock = walks()
+    stands(w, clock, 600)
+    assert w.step(0, (200.0, 10.0))[0] == (22.0, 10.0)
+    clock.t += 3600                              # an hour without a word
+    assert w.step(0, (500.0, 10.0))[0] == (97.0, 10.0)
+
+
+def test_a_game_that_starts_stands_somewhere_else_for_a_moment():
+    w, clock = walks()
+    w.start(0)
+    clock.t += 1
+    assert w.step(0, (150.0, 90.0)) == ((10.0, 10.0), 0.0)     # the world's start: he is not there
+    clock.t += 1
+    assert w.step(0, (10.1, 10.0)) == ((10.1, 10.0), 0.0)
+
+
+def test_a_new_player_is_put_on_the_map_by_his_game():
+    w, clock = walks(saved=None)
+    assert w.step(0, (150.0, 90.0)) == ((150.0, 90.0), 0.0)
+    clock.t += 5
+    assert w.step(0, (20.0, 20.0)) == ((20.0, 20.0), 0.0)
+    clock.t += reach.Walks.NEW_SEC
+    assert w.step(0, (150.0, 90.0))[1] > 100
+
+
+def test_a_changed_game_cannot_be_where_it_likes(server):
+    controller.DOORS.centers.update({22: (90.0, 90.0)})
+    a = server.join(0, x=10000, y=10000)
+    a.event("PSAVE", "10000|10000|500|" + STACKS + "|-|-|-|-|-|-|0")
+    wait_for(lambda: server.hub.player_state.get(0), what="the save")
+    a.event("HELLO", "lua")
+    wait_for(lambda: server.world.walks._walks[0]["free"] == 0.0, what="the start")
+    server.world.walks._walks[0]["settled"] = 0.0
+    a.x, a.y = 90000, 90000
+    wait_for(lambda: controller.place_of(0) != (10.0, 10.0), what="the false place")
+    assert json.loads(a.ask("/warband/location/ensure/town_1_tavern")[1])["ok"] is False
+    assert a.ask("/warband/poll/0/1090000/1090000/5")[0] == 200            # nor by the other way
+    x, y = controller.place_of(0)
+    assert x < 30 and y < 30
+    a.event("PSAVE", "90000|90000|501|" + STACKS + "|-|-|-|-|-|-|0")      # nor by a new start
+    wait_for(lambda: "|501|" in server.hub.player_state[0], what="the second save")
+    x, y, rest = server.hub.player_state[0].split("|", 2)
+    assert int(x) < 30000 and int(y) < 30000 and rest == "501|" + STACKS + "|-|-|-|-|-|-|0"
+    b = server.join(1, x=10000, y=10000)
+    seen = b.wait_line("O", lambda ln: ln.split("|")[1] == "0").split("|")
+    assert int(seen[3]) < 30000                  # the others see him where he can be

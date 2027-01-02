@@ -294,3 +294,66 @@ def test_off_the_map_the_older_way_takes_over(world):
     world.W.off_map = True
     run(world, [1], 2000)
     assert (world.dir / "link_corr.log").exists() or world.party(1).tx is not None
+
+
+def test_a_prisoner_has_no_party_on_the_others_maps(world):
+    run(world, [1], 500)
+    assert world.party(1).active
+    for pres, shown in ((5, False), (0, True)):
+        world.link(line(1, path(1, 500), pres=pres))
+        for _ in range(10):
+            world.frame()
+        assert world.party(1).active == shown
+    said = [m for m in world.said() if "Name1" in m]
+    assert "taken prisoner" in said[-2] and "free again" in said[-1]
+
+
+def test_the_server_is_told_of_captivity(world):
+    world.link("ME|0|Me")
+    world.frame()
+    for captive, state in ((0, "0"), (1, "5"), (0, "0")):
+        world.G.g_player_is_captive = captive
+        for _ in range(20):
+            world.frame()
+        assert next(ln for ln in world.out() if ln.startswith("ST|")).split("|")[5] == state
+
+
+NATIVE = """
+local M = { available = true, base = 0, clicks = 0, top = 4, names = { [3] = "loading", [4] = "main_menu" } }
+_G.fake_native = M
+function M.screen_name(i) return M.names[i] end
+function M.top_screen() return M.top end
+function M.cut_options() return true end
+function M.hold_options() end
+function M.hook_screen_push(f) M.push = f; return { name = "screen_push" } end
+function M.hook_frames(f) M.frame = f; return 1 end
+function M.click_start()
+  M.clicks = M.clicks + 1
+  return M.works ~= false, "why not"
+end
+return M
+"""
+
+
+def test_the_game_starts_itself_from_the_main_menu(tmp_path, monkeypatch):
+    (tmp_path / "wor_native.lua").write_text(NATIVE)
+    world = World(tmp_path, monkeypatch)
+    native, ready = world.rt.globals().fake_native, tmp_path / "menu_ready.txt"
+    native.push(4)
+    native.works = False
+    for _ in range(10):
+        native.frame(4)
+    assert native.clicks == 1 and not ready.exists()
+    native.push(3)                               # not by our click
+    assert not ready.exists()
+    native.works = True
+    for _ in range(60):
+        native.frame(4)
+    assert native.clicks == 2                    # again after a while
+    world.rt.globals().poc_connect()
+    native.push(3)
+    assert ready.read_text().strip() == "started"
+    for _ in range(30):
+        world.rt.globals().poc_connect()         # the module's own tick does not take that back
+        native.frame(4)
+    assert ready.read_text().strip() == "started" and native.clicks == 2

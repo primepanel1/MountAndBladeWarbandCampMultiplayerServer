@@ -170,7 +170,7 @@ def log_err(msg: str) -> None:
 
 def _empty() -> Dict[str, object]:
     return {"x": None, "y": None, "troops": 0, "updated": 0.0, "hours": 0,
-            "reported": 0, "presence": -1, "sees": -1}
+            "reported": 0, "captive": False, "presence": -1, "sees": -1}
 
 
 # A client counts toward the world clock only while it is still polling.
@@ -183,12 +183,14 @@ PRESENCE_AWAY = 1        # no poll for PRESENCE_AWAY_SEC (menu, popup, alt-tab)
 PRESENCE_OFFLINE = 2     # no poll for PRESENCE_OFFLINE_SEC: hide the party
 PRESENCE_LOCATION = 3    # reported entering a town/castle/village scene
 PRESENCE_BATTLE = 4      # in an accepted battle
-PRESENCE_NAMES = {0: "live", 1: "away", 2: "offline", 3: "location", 4: "battle"}
+PRESENCE_CAPTIVE = 5     # somebody's prisoner: no party of his own on the map
+PRESENCE_NAMES = {0: "live", 1: "away", 2: "offline", 3: "location", 4: "battle", 5: "captive"}
 PRESENCE_AWAY_SEC = 3.0
 PRESENCE_OFFLINE_SEC = 30.0
 # A location scene stops the campaign poll for as long as the player stays.
 PRESENCE_LOCATION_OFFLINE_SEC = 600.0
 REPORTED_LOCATION = 3
+REPORTED_CAPTIVE = 5
 
 
 class WorldState:
@@ -205,7 +207,8 @@ class WorldState:
         self.last_fight: Dict[int, dict] = {}    # player -> {fight, result, at}
         self._next_battle_id = 1
         self._last_served: Dict[int, int] = {}
-        # Test only: /warband/presence/<slot>/<0..4 | -1 to clear>
+        self.walks = reach.Walks(lambda slot: saved_place(slot))
+        # Test only: /warband/presence/<slot>/<0..5 | -1 to clear>
         self.presence_override: Dict[str, int] = {}
 
     def note_poll(self, slot: int, x_fixed: int, y_fixed: int, n: int, hours: int = 0,
@@ -215,16 +218,21 @@ class WorldState:
         msgs = []
         with self._lock:
             st = self.players[key]
-            st["x"] = mx
-            st["y"] = my
+            (st["x"], st["y"]), jump = self.walks.step(int(slot), (mx, my))
+            if jump:
+                msgs.append("POSITION %s: his game says he is %.0f map units from where he can be; "
+                            "he is followed at a rider's speed" % (key, jump))
             st["troops"] = n
             st["updated"] = time.time()
             if hours > 0:
                 st["hours"] = int(hours)
             # Only the HTTP poll reports location entry; the link's state line
-            # must not wipe that flag on its way into the scene.
+            # must not wipe that flag on its way into the scene. Captivity is
+            # on that line only.
             if source == "http":
                 st["reported"] = int(reported)
+            else:
+                st["captive"] = int(reported) == REPORTED_CAPTIVE
             if sees >= 0:
                 prev = st.get("sees", -1)
                 st["sees"] = int(sees)
@@ -242,6 +250,10 @@ class WorldState:
                 msgs.append(self._fmt_locked())
         for msg in msgs:
             log_ok(msg)
+
+    def starts_again(self, slot: int) -> None:
+        with self._lock:
+            self.walks.start(int(slot))
 
     def next_battle_id_locked(self) -> int:
         self._next_battle_id += 1
@@ -291,7 +303,7 @@ class WorldState:
         best, best_d = -1, 0.0
         for s in PLAYER_SLOTS:
             st = self.players[slot_name(s)]
-            if s == int(slot) or st["x"] is None or self._presence_locked(slot_name(s)) == PRESENCE_OFFLINE:
+            if s == int(slot) or st["x"] is None or self._presence_locked(slot_name(s)) in (PRESENCE_OFFLINE, PRESENCE_CAPTIVE):
                 continue
             d = 0.0 if me["x"] is None else (me["x"] - st["x"]) ** 2 + (me["y"] - st["y"]) ** 2
             if best < 0 or d < best_d:
@@ -406,8 +418,10 @@ class WorldState:
             # The sidecar link keeps beating while the game sits in a menu, so
             # a silent but running game is "away", never "offline".
             if LINK is not None and LINK.game_alive(slot):
-                return PRESENCE_AWAY
+                return PRESENCE_CAPTIVE if st.get("captive") else PRESENCE_AWAY
             return PRESENCE_OFFLINE
+        if st.get("captive"):
+            return PRESENCE_CAPTIVE
         if age >= PRESENCE_AWAY_SEC:
             return PRESENCE_AWAY
         return PRESENCE_LIVE
@@ -1295,6 +1309,15 @@ def on_join(slot: int, kind: str, data: str) -> None:
                 LINK.send_event(s, "MSG", "[WoR] %s is coming to help you." % WORLD.name_of(slot))
 
 
+def saved_place(slot: int):
+    """(x, y) in a player's last save, or None: a new player."""
+    fields = str(LINK.player_state.get(int(slot), "")).split("|", 2) if LINK is not None else []
+    try:
+        return fixed_to_map(int(fields[0]), int(fields[1]))
+    except (ValueError, IndexError):
+        return None
+
+
 def place_of(slot: int):
     """(x, y) of a player on the map, or None."""
     with WORLD._lock:
@@ -1325,6 +1348,8 @@ def faction_name(faction: int) -> str:
 def attach_link(hub) -> None:
     global LINK, TRADES, ALLIES, SIEGES, KINGDOMS, ARENA, DOORS
     LINK = hub
+    hub.place_of = place_of
+    hub.on_hello.append(WORLD.starts_again)
     reach.Encounters(hub, place_of)
     DOORS = reach.Doors(place_of, reach.load_centers(HOST_MODULE / "parties.txt"), always_open())
     TRADES = trade.Trades(hub, lambda s: WORLD.name_of(s), why_no_trade)

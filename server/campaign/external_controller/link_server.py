@@ -18,7 +18,8 @@ Line protocol, UTF-8, fields split by "|":
                                   (poll, duel, stacks, battle status, towns);
                                   answered with RS|id|status|base64
     HB|lua_age_ms|game_alive      sidecar heartbeat, once a second
-    ST|x|y|n|hours|state|view     player state from the Lua tick (fixed ints)
+    ST|x|y|n|hours|state|view     player state from the Lua tick (fixed ints;
+                                  state 5: he is somebody's prisoner)
     EV|id|type|data               event from this client; answered with ACK|id
     EA|id                         this client applied server event <id>
 
@@ -59,11 +60,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import audit
+import reach
 import realm
 import store as store_mod
 import trade
 import wor_tls
-from protocol import HOST_SLOT, PLAYER_SLOTS
+from protocol import HOST_SLOT, PLAYER_SLOTS, fixed_to_map
 from store import Denied
 from wor_version import VERSION, misfit
 
@@ -264,6 +266,7 @@ class LinkHub:
         self.tickers: List[Callable[[], None]] = []          # run a few times a second
         self.save_rules: List[Callable[[int, str], str]] = []    # why a state is not kept, or ""
         self.on_hello: List[Callable[[int], None]] = []      # a player's game has (re)started
+        self.place_of: Callable[[int], Optional[tuple]] = lambda _slot: None     # where a player is (controller)
         self.log_ok = log_ok
         self.log_err = log_err
         self._lock = threading.Lock()
@@ -506,6 +509,7 @@ class LinkHub:
     def status(self) -> Dict[str, object]:
         now = time.time()
         out: Dict[str, object] = {}
+        places = {slot: self.place_of(slot) for slot in PLAYER_SLOTS}
         with self._lock:
             for slot in ALL_SLOTS:
                 hb = self._hb.get(slot)
@@ -517,6 +521,7 @@ class LinkHub:
                     "pending_events": len(self._outbox[slot]),
                     "st_count": self.st_count.get(slot, 0),
                     "screen": self.client_screen.get(slot, ("", 0.0))[0],
+                    "place": places.get(slot),
                     "tx": dict(self._conns[slot].tx) if slot in self._conns else None,
                 }
             out["npc"] = {"owner": self.npc_owner, "epoch": self.npc_epoch}
@@ -612,9 +617,19 @@ class LinkHub:
                 if why:                     # his game is about to correct it
                     self.log_err("SAVE slot %s not kept: %s" % (slot, why))
                     return False
+            data = self._where_he_is(slot, data)
             self.player_state[slot] = data
             self.store.save_player(slot, data)
             return True
+
+    def _where_he_is(self, slot: int, data: str) -> str:
+        """A save keeps the place the server believes (reach.Walks): else a new
+        start of the game would be a way to be anywhere."""
+        at = self.place_of(slot)
+        x, y, rest = data.split("|", 2)
+        if at is None or reach.near(at, fixed_to_map(int(x), int(y)), reach.Walks.SPARE):
+            return data
+        return "%d|%d|%s" % (round(at[0] * 1000), round(at[1] * 1000), rest)
 
     def _fix(self, slot: int, old: str) -> None:
         """Put the game back to the last good state, once per correction."""

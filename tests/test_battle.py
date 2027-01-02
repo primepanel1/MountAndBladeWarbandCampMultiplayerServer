@@ -359,3 +359,25 @@ def test_the_dead_are_written_once_where_the_game_runs(tmp_path, monkeypatch):
     bridge.apply_casualties(0, "winner=B\narmy=0,0,11,20,15,3,2\n")
     assert not spare.exists()
     assert (runs / "apply_casualties.txt").read_text() == "remove=11,3\nwound=11,2\n"
+
+
+def test_a_battle_everybody_left_ends(tmp_path):
+    """The battle server stands still once it is empty; nobody waits 20 minutes for it."""
+    at = [0.0]
+    watch = battle.Watch(lambda: at[0])
+    for second in range(0, 200, 5):                   # somebody is there: it moves
+        at[0] = second
+        assert watch.look("winner=B\ntick=%d\n" % second) is None
+    at[0] += battle.LEFT_SEC - 1                      # he may still come back
+    assert watch.look("winner=B\ntick=195\n") is None
+    at[0] += 1
+    assert watch.look("winner=B\ntick=195\n") == "winner=B\n"
+
+
+def test_a_battle_nobody_came_to_ends():
+    at = [0.0]
+    watch = battle.Watch(lambda: at[0])
+    at[0] = battle.NOBODY_SEC - 1
+    assert watch.look(None) is None
+    at[0] += 1
+    assert watch.look("") == ""

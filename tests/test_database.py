@@ -176,7 +176,11 @@ def test_a_folder_with_letters_windows_does_not_know(tmp_path, monkeypatch, shor
     assert db.load_world() == {"a": "\u0131"}
     db.close()
     assert pg_server.stop(data)
-    shutil.rmtree(home)
+
+    def gone():             # its last process lets go of the files a moment after pg_ctl says it has stopped
+        shutil.rmtree(home, ignore_errors=True)
+        return not home.exists()
+    wait_for(gone, timeout=30, what="the files of PostgreSQL to be free")
 
 
 def test_an_old_database_that_cannot_be_read_changes_nothing(db, tmp_path):

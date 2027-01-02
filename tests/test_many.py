@@ -19,7 +19,7 @@ BIAS = controller.COORD_BIAS
 def place(server, slot, x, army="11:20:0"):
     """A player on the map at x (map units), with an army."""
     p = server.join(slot, x=x * 1000, y=0, n=20)
-    p.event("PSAVE", "0|0|100|" + army)
+    p.event("PSAVE", "%d|0|100|" % p.x + army)       # where he stands: the server would believe it
     wait_for(lambda: server.hub.player_state.get(slot) and server.world.players[
         controller.slot_name(slot)]["x"] is not None, what="player %d on the map" % slot)
     return p
@@ -53,6 +53,16 @@ def test_a_place_is_only_shown_once_it_was_used(server, monkeypatch):
     b.close()
     # Gone players stay listed as offline, so the games can hide them.
     a.wait_line("O", lambda ln: ln.split("|")[7] == str(controller.PRESENCE_OFFLINE), timeout=15)
+
+
+def test_a_prisoner_is_nobodys_neighbour(server):
+    a, b, c = (place(server, s, s) for s in range(3))
+    b.state = controller.REPORTED_CAPTIVE
+    a.wait_line("O", lambda ln: ln.startswith("O|1|") and ln.endswith("|%d" % controller.PRESENCE_CAPTIVE))
+    with server.world._lock:
+        assert server.world.nearest_locked(0) == 2           # not the prisoner, who is closer
+    b.state = 0
+    a.wait_line("O", lambda ln: ln.startswith("O|1|") and ln.endswith("|%d" % controller.PRESENCE_LIVE))
 
 
 def test_a_challenge_reaches_the_player_it_names(server):

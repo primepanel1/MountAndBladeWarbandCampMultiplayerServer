@@ -604,18 +604,35 @@ def _left_menu(pid: int, ready: Path, seconds: float) -> bool:
     return True
 
 
-def click_engine_menu(pid: int, ready: Path) -> int:
-    """Hit the hidden fullscreen Start New Game, then leave the mouse alone.
+def _started_itself(pid: int, ready: Path, seconds: float) -> bool:
+    """The game's own Lua presses the button (link.start in map/screens.lua) and then
+    writes "started" into menu_ready.txt: no mouse, no window in front."""
+    end = time.time() + seconds
+    while True:
+        try:
+            if ready.read_text(encoding="utf-8", errors="replace").strip() == "started":
+                return True
+        except OSError:
+            pass
+        if time.time() > end or not _pid_alive(pid):
+            return False
+        time.sleep(0.1)
+
+
+def click_engine_menu(pid: int, ready: Path, in_front: bool = True) -> int:
+    """Wait until the game has started itself; if it does not, hit the hidden
+    fullscreen Start New Game with the mouse, then leave the mouse alone.
 
     Extra clicks after the map loads land on Praven (screen center) and steal
-    the cursor. Lua already skips the skill wizard.
+    the cursor. Lua already skips the skill wizard. in_front: a player's game
+    is brought to the front, the world host's is not.
     """
     _dpi_aware()
     try:
         CLICK_LOG.write_text("clicker start pid=%s ready=%s\n" % (pid, ready), encoding="utf-8")
     except OSError:
         pass
-    deadline = time.time() + 90.0
+    deadline = time.time() + 600.0          # a slow or busy computer needs minutes
     while time.time() < deadline:
         if not _pid_alive(pid):
             _log("game pid died before menu")
@@ -623,13 +640,17 @@ def click_engine_menu(pid: int, ready: Path) -> int:
         hwnd = _find_game_hwnd(pid)
         if hwnd:
             _apply_game_icon(hwnd)
-            waited = time.time()
-            while time.time() - waited < 60.0 and not ready.is_file():
+            while time.time() < deadline and not ready.is_file():
                 if not _pid_alive(pid):
                     return 1
                 time.sleep(0.15)
             if not ready.is_file():
                 _log("menu_ready missing; skip clicks so the map is not hit")
+                return 1
+            if _started_itself(pid, ready, 3.0):
+                if in_front:
+                    _foreground(_find_game_hwnd(pid) or hwnd)
+                _log("the game started itself, no click needed")
                 return 0
             saved = _cursor_pos()
             hwnd = _find_game_hwnd(pid) or hwnd
@@ -651,13 +672,16 @@ def click_engine_menu(pid: int, ready: Path) -> int:
                 _click_client_center(hwnd)
             # 31.12.2026: both clicks came to nothing and the server waited forever.
             for n in range(10):
-                if _left_menu(pid, ready, 3.0):
+                if _started_itself(pid, ready, 0.0) or _left_menu(pid, ready, 3.0):
                     break
                 _log("still in the menu: click again (%d)" % (n + 1))
                 hwnd = _find_game_hwnd(pid) or hwnd
                 _foreground(hwnd)
                 _click_client_center(hwnd)
             user32.SetCursorPos(saved[0], saved[1])
+            if not _left_menu(pid, ready, 3.0):
+                _log("still in the menu after every click: click into the game yourself")
+                return 1
             _log("clicked Start New Game, cursor restored")
             return 0
         time.sleep(0.2)
@@ -779,5 +803,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "--click-menu":
-        raise SystemExit(click_engine_menu(int(sys.argv[2]), Path(sys.argv[3])))
+        raise SystemExit(click_engine_menu(int(sys.argv[2]), Path(sys.argv[3]), "--stay-back" not in sys.argv[4:]))
     raise SystemExit(main())

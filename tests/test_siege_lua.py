@@ -136,6 +136,18 @@ def test_my_siege_and_its_menu_text(m):
     assert m.at(SIEGE) == 0
 
 
+@pytest.mark.parametrize("local,world,hours", [(24, 10, 8), (10, 20, 0)])
+def test_the_ladders_are_ready_by_the_servers_clock(m, local, world, hours):
+    """Every evening each game skips the night at a moment of its own."""
+    m.news("45:18:0:0:0:")
+    m.g.game.op.store_current_hours = m.rt.eval("function() return %d end" % local)
+    m.link("CLK|%d" % world)
+    m.later(200)
+    text = m.g.wor_siege_text(CASTLE)
+    assert ("ready in %d hours" % hours if hours else "ladders are ready") in text
+    assert (m.at(READY) <= local) == (hours == 0)        # what opens the assault in the menu
+
+
 def test_the_siege_of_somebody_else(m):
     m.news()
     m.news("45:18:0:0:1:")

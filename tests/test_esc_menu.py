@@ -10,7 +10,7 @@ from conftest import DEV, load_module
 sys.path[:0] = [str(DEV / "game"), str(DEV / "game" / "menu")]
 import esc_menu  # noqa: E402
 
-LUA = (DEV / "game" / "lua_dual.lua").read_text(encoding="utf-8")
+LUA = (DEV / "game" / "map" / "panel.lua").read_text(encoding="utf-8")
 
 
 def test_the_buttons_stand_on_the_board_and_saving_is_gone(tmp_path):
@@ -85,7 +85,7 @@ def test_a_common_folder_that_is_the_games_own_is_left_alone(tmp_path, monkeypat
 
 @pytest.fixture
 def lua(tmp_path):
-    """The Esc part of lua_dual.lua with a made-up game; every overlay is kept in shown."""
+    """The Esc part of map/panel.lua with a made-up game; every overlay is kept in shown."""
     rt = pytest.importorskip("lupa.luajit21").LuaRuntime()
     (tmp_path / "esc_menu.txt").write_text("14\n0.055 0.195 0.29 0.52\n0.225 0.058\n0.455 Return to Game\n0.38 Options\n0.305 Quit Game\n")
     part = LUA[LUA.index("do -- a block: the whole file"):LUA.index("local function panel_lines()")]

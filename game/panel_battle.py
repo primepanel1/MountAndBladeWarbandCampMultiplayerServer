@@ -22,6 +22,7 @@ import panel_api  # noqa: E402
 
 LUA = "game/Modules/LitdumBattle/lua/"
 OPEN_SEC, ROUND_SEC, LOOK_SEC = 60.0, 20 * 60.0, 1.5
+LEFT_LOOKS = 5       # every so many looks: is anybody still there (the panel allows only so many requests)
 
 
 def _say(state: str) -> None:
@@ -51,11 +52,17 @@ def bring_helpers(panel, server, battle_id, done: set) -> None:
 
 
 def wait_result(panel, server, battle_id) -> str | None:
-    end, helped = time.time() + ROUND_SEC, set()
+    end, helped, looks, watch = time.time() + ROUND_SEC, set(), 0, battle.Watch()
     while time.time() < end:
+        looks += 1
         try:
             bring_helpers(panel, server, battle_id, helped)
             text = panel.read(server, LUA + "battle_result.txt")
+            if not text and looks % LEFT_LOOKS == 0:
+                left = watch.look(panel.read(server, LUA + battle.NOW_NAME))
+                if left is not None:
+                    print("everybody has left the battle" if left else "nobody came to the battle", flush=True)
+                    return left or None
         except panel_api.PanelError as exc:      # the battle goes on without the panel
             print("panel: %s" % exc, flush=True)
             text = None

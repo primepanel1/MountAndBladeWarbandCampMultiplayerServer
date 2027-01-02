@@ -19,7 +19,7 @@ STARTS = itertools.count(1)
 
 
 class Game:
-    """What the player's game does with the events, as lua_dual.lua does it."""
+    """What the player's game does with the events, as map/social.lua does it."""
 
     def __init__(self, server, slot, state=None):
         self.server, self.slot = server, slot
@@ -75,9 +75,7 @@ def owned(server):
 
 def two(server):
     a, b = Game(server, 0, A), Game(server, 1, B)
-    for g in (a, b):
-        g.p.x, g.p.y = 100000, 100000
-    wait_for(lambda: all(controller.WORLD.players[controller.slot_name(s)]["x"] == 100 for s in (0, 1)),
+    wait_for(lambda: all(controller.WORLD.players[controller.slot_name(s)]["x"] == 0 for s in (0, 1)),
              what="both on the map")
     return a, b
 

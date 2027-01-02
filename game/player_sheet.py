@@ -1,6 +1,6 @@
 """What the server keeps of a player, in words: for the launcher.
 
-The text is the game's own report (pstate.read in lua_dual.lua; its fields are
+The text is the game's own report (pstate.read in map/player.lua; its fields are
 described in audit.py). The names come from the module's files, in the game's
 language where the module has it.
 """

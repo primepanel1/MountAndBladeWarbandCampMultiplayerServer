@@ -1,7 +1,7 @@
 # Kingdoms of the players
 
 Players who own a castle or a town can found a kingdom together. Open the camp menu and choose "Your kingdom".
-There is room for four. The rules are in `kingdom.py`; the map side is `wor_king` in `lua_dual.lua`.
+There is room for four. The rules are in `kingdom.py`; the map side is `game/map/kingdoms.lua`.
 
 ## Members
 

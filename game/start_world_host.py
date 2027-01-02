@@ -111,10 +111,10 @@ def start_game() -> subprocess.Popen:
     proc = subprocess.Popen([str(EXE), "--module", MODULE, "--no-intro"], cwd=str(RT))
     write_pid(proc.pid)
     log("world host game pid=%d" % proc.pid)
-    # Clicks Start New Game once menu_ready.txt appears (needs the window
-    # in front for a moment); the module then skips to the map by itself.
+    # The game presses Start New Game itself; this only watches, and clicks
+    # with the mouse if that came to nothing. The module then skips to the map.
     subprocess.Popen([sys.executable, str(POC), "--click-menu", str(proc.pid),
-                      str(LUA / "menu_ready.txt")], cwd=str(POC.parent))
+                      str(LUA / "menu_ready.txt"), "--stay-back"], cwd=str(POC.parent))
     return proc
 
 

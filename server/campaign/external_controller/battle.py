@@ -19,6 +19,9 @@ from protocol import BATTLE_PLAYERS, letter
 FILE_NAME = "battle.json"
 WHERE_NAME = "where.json"      # address and port, when the battle is not on this PC (panel_battle.py)
 IDLE, CHALLENGED, GATHERING, ACCEPTED = "idle", "challenged", "gathering", "accepted"
+NOW_NAME = "battle_now.txt"    # the battle server's Lua: how the battle would end now
+LEFT_SEC = 75.0                # a game that was lost needs about 30 s to be back; the Lua waits 45
+NOBODY_SEC = 300.0             # and this long for the first player to come at all
 NPC_OWNER = -1
 SKILL_SURGERY, SURGERY_PERCENT = 10, 4      # per point, as the skill's text in the game says
 Stacks = List[Tuple[int, int]]
@@ -138,6 +141,26 @@ def parse_result(text: str) -> dict:
             for i, v in enumerate((alive, dead, wounded)):
                 row[i] += v
     return out
+
+
+class Watch:
+    """Has everybody left the battle? An empty battle server stands still, and
+    the Lua that would end the battle with it. But while somebody is there it
+    writes every few seconds how the battle would end (NOW_NAME), so when that
+    has not moved for a while, it is the result."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.text, self.at = clock, "", clock()
+
+    def look(self, text: str | None) -> str | None:
+        """The newest NOW_NAME -> None while the battle goes on, its result
+        once it is abandoned, "" if nobody ever came."""
+        text, now = (text or "").strip(), self.clock()
+        if text and text != self.text:
+            self.text, self.at = text, now
+        if now - self.at < (LEFT_SEC if self.text else NOBODY_SEC):
+            return None
+        return "".join(line + "\n" for line in self.text.splitlines() if not line.startswith("tick="))
 
 
 def surgery(fight: dict, text: str) -> str:

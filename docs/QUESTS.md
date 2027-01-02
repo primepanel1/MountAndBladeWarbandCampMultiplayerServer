@@ -8,7 +8,7 @@ the end in a real two-player session is noted at the bottom.
 
 - **Quest parties** (looters, a spy, a caravan to escort, runaway serfs, cattle ...) exist only on the map of their
   owner. Party slot `slot_party_rp_rep` is 3 for them, and fights against them are fought in the owner's own game.
-- **Saving.** `lua_dual.lua` (`wor_quest`) sends the text, slots, `$qst_` values and parties of all open quests to the
+- **Saving.** `game/map/quests.lua` (`wor_quest`) sends the text, slots, `$qst_` values and parties of all open quests to the
   server (`QST`), which stores them next to the character. After a restart the game gets them back (`QRESTORE`).
 - **Closed quests** are refused by `script_cf_remote_player_quest_open`, so nobody offers them.
 

@@ -1,6 +1,6 @@
 -- Location presence for Litdum dual campaign.
 -- Writes location_presence.txt for Phase10 bridge. No connect/sleep.
--- Loaded via dofile from lua_dual.lua.
+-- Loaded via dofile from map/start.lua.
 
 local PRESENCE_FILE = "location_presence.txt"
 local SLOT_FILE = "player_slot.txt"

@@ -227,3 +227,48 @@ def test_nobody_is_asked_for_his_side_or_soldier(tmp_path, folder, name):
 def test_the_battle_does_not_open_them_itself():
     lua = (ROOT / "game/lua_battle.lua").read_text(encoding="utf-8")
     assert "TEAM_SELECT" not in lua and "TROOP_SELECT" not in lua
+
+
+ASKS = (0x4D8924, "8b8e9c00000085c9747e8b0168000001008b405cffd084c0")
+
+
+@pytest.fixture
+def start_button(game):
+    """"Start a New Game" of the main menu: its address in the made-up memory."""
+    image, menu = game.at["image"], game.at["screen"] + 0x600
+    ctypes.memmove(image(ASKS[0]), bytes.fromhex(ASKS[1]), len(ASKS[1]) // 2)
+    button = game.parts[1]
+    game.put(image(0x9F0000) + 0x5C, image(EVENT[0]))
+    game.put(button, image(0x9F0000))
+    game.put(menu + 0x9C, button)
+    game.put(game.at["stack"], MENU)
+    return button
+
+
+def clicked(button):
+    return ctypes.c_uint32.from_address(button + 0xD8).value
+
+
+def test_the_game_starts_without_the_mouse(game, start_button):
+    game.put(start_button + 0xD8, 2)             # the mouse is over it: that mark stays
+    assert game.click_start() is True and clicked(start_button) == 0x10002
+    assert game.click_start() is True and clicked(start_button) == 0x10002
+
+
+def test_nothing_is_clicked_outside_the_main_menu(game, start_button):
+    game.put(game.at["stack"], LIST)
+    assert game.click_start()[0] is False and clicked(start_button) == 0
+
+
+def test_an_engine_we_do_not_know_is_not_clicked(game, start_button):
+    game.put(game.at["image"](0x9F0000) + 0x5C, 0x1234)
+    assert game.click_start() == (False, "not a button")
+    game.put(game.at["image"](ASKS[0]), 0)
+    assert game.click_start() == (False, "another engine version") and clicked(start_button) == 0
+
+
+@pytest.mark.skipif(not EXES, reason="the game is not here")
+@pytest.mark.parametrize("exe", EXES, ids=lambda p: p.parts[-3])
+def test_the_main_menu_asks_its_button_as_we_think(exe, game):
+    asks = game.MENU_ASKS
+    assert (asks[1], asks[2]) == ASKS and reader(exe)(asks[1], len(asks[2]) // 2).hex() == asks[2]

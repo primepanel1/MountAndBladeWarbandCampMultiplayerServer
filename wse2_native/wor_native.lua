@@ -464,6 +464,31 @@ function M.deafen()
   end
 end
 
+-- ---- "Start a New Game" without the mouse ----
+-- The main menu keeps its buttons at +0x98 (tutorial), +0x9c (start a new game),
+-- +0xa0 (multiplayer) ... and asks each of them in its own frame: +0x5c of the
+-- button with 0x10000, "were you clicked since the last frame?" (MENU_ASKS).
+-- The same mark put there by us, before that frame, is a click: it needs no
+-- mouse, no window in front and no screen.
+M.MENU_ASKS = { 0x4d8924, "8b8e9c00000085c9747e8b0168000001008b405cffd084c0" }
+M.START_BUTTON, M.PART_ASK_SLOT, M.CLICKED = 0x9c, 0x5c, 0x10000
+
+-- Call it from the frame hook of the main menu. true: the button has the click.
+function M.click_start()
+  local idx = M.top_screen()
+  if not idx or M.screen_name(idx) ~= "main_menu" then return false, "not in the main menu" end
+  if not (starts(M.MENU_ASKS[1], M.MENU_ASKS[2]) and starts(M.PART_EVENT_VA, "558bec8b91d8000000568b750885d6")) then
+    return false, "another engine version"
+  end
+  local button = M.u32(M.screen(idx), M.START_BUTTON)
+  if button == 0 then return false, "no such button" end
+  local methods = ffi.cast("uint8_t*", M.u32(ffi.cast("uint8_t*", button)))
+  if M.to_va(M.u32(methods, M.PART_ASK_SLOT)) ~= M.PART_EVENT_VA then return false, "not a button" end
+  local mark = ffi.cast("uint32_t*", ffi.cast("uint8_t*", button) + 0xd8)
+  if math.floor(mark[0] / M.CLICKED) % 2 == 0 then mark[0] = mark[0] + M.CLICKED end
+  return true
+end
+
 -- From now on these screens are never seen. Needs hook_screen_push and hook_frames.
 function M.hide_server_list()
   if not (starts(M.PART_HIDE_VA, "83896c01000001c3") and starts(M.PART_ADD_VA, "558bec568bf18d4508508d8e70020000")

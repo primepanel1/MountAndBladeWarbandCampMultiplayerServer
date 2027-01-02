@@ -71,6 +71,8 @@ local mission_ever = false
 local native_ui_on = false
 local play_wait_logged = 0
 local RESULT_FILE = "battle_result.txt"
+-- How the battle would end if its last player left now (say_how_it_stands).
+local NOW_FILE, NOW_TICKS = "battle_now.txt", 5
 local QUIT_FILE = "quit_now.txt"
 
 -- LHS ops need game.op so the first lua arg is not eaten as <destination>.
@@ -723,11 +725,8 @@ local function round_ended_flag()
   return ok and v and v ~= 0
 end
 
-local function write_battle_result(winner, st)
-  if result_written then
-    return
-  end
-  result_written = true
+-- The losses so far, as the controller reads them (battle.parse_result).
+local function result_lines(winner, st)
   local lines = { "winner=" .. winner, "vanished=" .. vanished_n }
   if st.rounds then
     lines[#lines + 1] = "rounds=" .. (winner == "A" and st.round or st.round - 1)
@@ -737,11 +736,40 @@ local function write_battle_result(winner, st)
     local wounded = math.min(a.wounded or 0, a.count - killed)
     lines[#lines + 1] = "army=" .. table.concat({ a.owner, a.team, a.troop, a.count, a.count - killed, killed, wounded }, ",")
   end
-  local ok, f = pcall(io.open, RESULT_FILE, "w")
+  return lines
+end
+
+local function write_lines(file, lines)
+  local ok, f = pcall(io.open, file, "w")
   if ok and f then
     f:write(table.concat(lines, "\n") .. "\n")
     f:close()
   end
+end
+
+-- An empty server stands still, and this script with it: once the last player
+-- is gone nobody here can end the battle. Whoever waits for the result takes
+-- this one when it no longer moves (battle.Watch).
+local function say_how_it_stands(st)
+  if result_written or tick_n % NOW_TICKS ~= 0 or not (spawn_begun or st.pause or (st.round or 1) > 1) then
+    return
+  end
+  local on = {}
+  for _, h in pairs(st.humans) do
+    on[h.team] = true
+  end
+  local lines = result_lines(on[0] and on[1] and "draw" or on[0] and "B" or "A", st)
+  lines[#lines + 1] = "tick=" .. tick_n
+  write_lines(NOW_FILE, lines)
+end
+
+local function write_battle_result(winner, st)
+  if result_written then
+    return
+  end
+  result_written = true
+  local lines = result_lines(winner, st)
+  write_lines(RESULT_FILE, lines)
   status("BATTLE RESULT " .. table.concat(lines, " "))
   local okq, q = pcall(io.open, QUIT_FILE, "w")
   if okq and q then
@@ -1318,6 +1346,7 @@ local function dedicated_tick()
     end
   end
   bring_helpers(st)
+  say_how_it_stands(st)
   if not result_written and between_rounds(st, humans) then
     return
   end

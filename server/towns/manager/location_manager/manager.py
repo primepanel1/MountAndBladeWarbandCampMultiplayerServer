@@ -357,15 +357,14 @@ class LocationManager:
         max_r = int(self.config.get("max_restarts", 5))
         delay = float(self.config.get("restart_delay_sec", 3))
         for st in self.list_states():
-            if st.status not in (Status.READY, Status.RUNNING, Status.STARTING):
+            # One that is being started is start_location's: it has no process
+            # yet, and says itself if it does not come up.
+            if st.status not in (Status.READY, Status.RUNNING):
                 continue
             port_ok = self.backend.port_ready(st.port) if st.port else False
             alive = bool(st.process_id and self.backend.is_alive(st.process_id))
             if port_ok:
                 # Port live = instance OK even if pid drifted.
-                if st.status == Status.STARTING:
-                    with self._lock:
-                        st.status = Status.READY
                 continue
             if alive and not port_ok:
                 # Process up but not bound yet — wait.

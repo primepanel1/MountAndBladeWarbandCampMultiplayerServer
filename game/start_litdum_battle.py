@@ -251,11 +251,21 @@ def wait_lua(needle: str, timeout: float) -> bool:
 
 
 def wait_battle_result(timeout: float) -> Path | None:
+    from join_battle import battle      # the server's own rules, not in a player's folder
+
     path = MOD / "lua" / "battle_result.txt"
+    now_file, watch = MOD / "lua" / battle.NOW_NAME, battle.Watch()
     deadline = time.time() + timeout
     last_note = 0.0
     while time.time() < deadline:
         if path.is_file() and path.stat().st_size > 0:
+            return path
+        left = watch.look(now_file.read_text(encoding="utf-8", errors="replace") if now_file.is_file() else None)
+        if left is not None:
+            blog("everybody has left the battle" if left else "nobody came to the battle")
+            if not left:
+                return None
+            path.write_text(left, encoding="utf-8")
             return path
         now = time.time()
         if now - last_note >= 15:

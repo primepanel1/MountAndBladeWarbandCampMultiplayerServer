@@ -271,7 +271,7 @@ pause_poc_presentations = [
   ]),
 
   # The engine runs this one under its own Esc menu: the picture and the board
-  # behind the buttons (game/esc_menu.py, wor_esc_menu in lua_dual.lua).
+  # behind the buttons (game/esc_menu.py, wor_esc_menu in map/panel.lua).
   ("game_escape", prsntf_read_only|prsntf_manual_end_only, 0, [
     (ti_on_presentation_load, [
       (presentation_set_duration, 999999),

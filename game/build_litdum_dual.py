@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MS = ROOT / "litdum_src"
+import map_lua  # noqa: E402
 from install_paths import workshop_dir  # noqa: E402
 
 sys.path.insert(0, str(ROOT.parent / "tools"))
@@ -116,12 +117,9 @@ def compile_campaign():
                                    "rp_local_slot = 0\nrp_enabled = 1\n")
     if rc:
         return rc
-    lua_src = ROOT / "lua_dual.lua"
     lua_dst = out / "lua" / "main.lua"
-    lua_dst.parent.mkdir(parents=True, exist_ok=True)
-    if lua_src.is_file():
-        lua_dst.write_bytes(lua_src.read_bytes())
-        print("installed lua", lua_dst)
+    map_lua.write(lua_dst)
+    print("installed lua", lua_dst)
     # Phase 11 seamless location request (used by location_mp_enter_* / Zendar).
     req_src = ROOT.parent / "server/towns/manager" / "lua" / "lua_request_location.lua"
     if req_src.is_file():

@@ -6,6 +6,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 import types
 
 import pytest
@@ -412,6 +413,59 @@ def test_a_click_that_came_to_nothing_is_seen(tmp_path):
     with log.open("a") as f:
         f.write("22:40:25 SCREEN push 3 loading\n")
     assert not clicker._still_in_menu(ready) and clicker._left_menu(os.getpid(), ready, 0.2)
+
+
+@pytest.fixture
+def clicker(tmp_path, monkeypatch):
+    """The program that watches the main menu, without windows and a mouse."""
+    mod = load_module("menu_clicker", DEV / "game" / "menu" / "start_pause_poc.py")
+    done = types.SimpleNamespace(clicks=0, front=0, alive=True, on_click=lambda: None, ready=tmp_path / "menu_ready.txt")
+
+    def click(_hwnd):
+        done.clicks += 1
+        done.on_click()
+        return True
+    monkeypatch.setattr(mod, "user32", types.SimpleNamespace(SetCursorPos=lambda *_: None))
+    monkeypatch.setattr(mod, "CLICK_LOG", tmp_path / "click.log")
+    monkeypatch.setattr(mod, "time", types.SimpleNamespace(time=time.monotonic, sleep=lambda _s: time.sleep(0.001)))
+    for name, value in {"_dpi_aware": lambda: None, "_cursor_pos": lambda: (0, 0), "_find_game_hwnd": lambda _pid: 7,
+                        "_window_title": lambda _h: "", "_apply_game_icon": lambda _h: None, "_click_client_center": click,
+                        "_foreground": lambda _h: setattr(done, "front", done.front + 1),
+                        "_pid_alive": lambda _pid: done.alive}.items():
+        monkeypatch.setattr(mod, name, value)
+    done.run = lambda **kw: mod.click_engine_menu(1, done.ready, **kw)
+    done.log = lambda: (tmp_path / "click.log").read_text(encoding="utf-8")
+    done.mod = mod
+    return done
+
+
+def test_a_game_that_started_itself_is_not_clicked(clicker):
+    clicker.ready.write_text("started\n")
+    assert clicker.run() == 0 and (clicker.clicks, clicker.front) == (0, 1)
+    assert clicker.run(in_front=False) == 0 and (clicker.clicks, clicker.front) == (0, 1)      # the world host's
+
+
+def test_a_game_that_did_not_start_itself_gets_the_mouse(clicker, monkeypatch):
+    watch = clicker.mod._started_itself
+    monkeypatch.setattr(clicker.mod, "_started_itself", lambda pid, ready, _s: watch(pid, ready, 0.05))
+    monkeypatch.setattr(clicker.mod, "_left_menu", lambda pid, ready, _s: not clicker.mod._still_in_menu(ready))
+    log = clicker.ready.parent / "poc_status.txt"
+    log.write_text("22:40:21 SCREEN push 4 main_menu\n")
+    clicker.ready.write_text("1\n")
+
+    def sixth():
+        if clicker.clicks == 6:
+            log.write_text("22:40:21 SCREEN push 4 main_menu\n22:40:25 SCREEN push 3 loading\n")
+    clicker.on_click = sixth
+    assert clicker.run() == 0 and clicker.clicks == 6
+    clicker.on_click, clicker.clicks = lambda: None, 0
+    log.write_text("22:40:21 SCREEN push 4 main_menu\n")
+    assert clicker.run() == 1 and clicker.clicks == 12 and "still in the menu after every click" in clicker.log()
+
+
+def test_a_game_that_closes_ends_the_watch(clicker):
+    clicker.alive = False
+    assert clicker.run() == 1 and clicker.clicks == 0
 
 
 def test_the_window_speaks_english_too():

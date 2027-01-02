@@ -15,7 +15,7 @@ are the same, so update both.
 |---|---|
 | The server's owner | Everything on the server. The files in `server/campaign/secrets`, `pgdata` and `backups` belong to nobody else. |
 | The world host (runs next to the server) | What happens in the world: lords, parties, sieges, diplomacy. It logs in with a key that is new at every start, and only from the same PC. |
-| A player | His own position, money, items, soldiers and experience, within what the server's checks allow. Nothing that belongs to another player or to the world. |
+| A player | His own way on the map, money, items, soldiers and experience, within what the server's checks allow. Nothing that belongs to another player or to the world. |
 | Other programs on a player's PC | They run as the same Windows user as the game, so they are not kept out. Web pages open in a browser are. |
 
 ## What protects what
@@ -54,8 +54,9 @@ are the same, so update both.
 
 ## Known limits
 
-- A player's position comes from his own game. A changed client can claim to be somewhere else and then attack or enter a
-  town there.
+- A player's position comes from his own game. The server follows him there no faster than a party can ride
+  (`reach.py`, `Walks`), so a changed client that claims to be somewhere else is only there once it could have ridden
+  the whole way. It can still ride about twice as fast as an honest player, and straight across mountains.
 - Small, patient cheating with money, items or experience stays below the limits of the cheat check.
 - Battles and towns use the engine's own UDP traffic. It is not encrypted, and the engine sends the join password over it.
 - The other players of a battle can read a player's joining name once he is in it. While he is there nobody can use it;
@@ -74,7 +75,7 @@ An outside reader went through the code of 0.5.0. These are the findings and wha
 |---|---|---|---|
 | 1 | The first login sent the password before the server was known | Fixed | `test_login.py`: `test_a_server_nobody_vouched_for_learns_nothing` |
 | 2 | Without a world host a player's PC could write the world | Fixed: off unless switched on; tables are checked for their form; players no longer move the world's clock | `test_link.py`: `test_with_a_world_host_installed_...`, `test_players_cannot_push_the_clock_...` |
-| 3 | A fight could be started against a party far away | Fixed, except for a false position (see above) | `test_battle.py`: `test_nobody_attacks_what_he_has_not_met` |
+| 3 | A fight could be started against a party far away | Fixed, also for a false position (see above) | `test_battle.py`: `test_nobody_attacks_what_he_has_not_met`, `test_guard.py`: `test_a_changed_game_cannot_be_where_it_likes` |
 | 4 | A web page could send requests to the local net link | Fixed | `test_tables.py`: `test_no_web_page_gets_through_the_local_door` |
 | 5 | A place in a battle went by a name everybody could guess | Fixed, except for a player who drops out (see above) | `test_battle_lua.py`: `test_a_guessed_name_gets_no_place` |
 | 6 | A player could have any number of town servers started | Fixed | `test_guard.py`: `test_a_player_cannot_fill_the_pc_with_town_servers` |

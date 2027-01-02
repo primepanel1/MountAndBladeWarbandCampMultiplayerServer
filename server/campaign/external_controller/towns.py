@@ -1,6 +1,6 @@
 """Taverns and tournaments that all players share, and each player's quests.
 
-The world owner decides who sits in which town (table NT, see lua_dual.lua).
+The world owner decides who sits in which town (table NT, see game/map/taverns.lua).
 What the players did with it is kept here and told to every game (event TAV):
 how many mercenaries of a town are gone, whose companion somebody is, and
 which tournaments a player has already been in.

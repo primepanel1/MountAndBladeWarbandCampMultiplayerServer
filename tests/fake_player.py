@@ -65,6 +65,7 @@ class FakePlayer:
         self.slot, self.x, self.y, self.n, self.hours = slot, x, y, n, hours
         self.ack = ack
         self.live = live              # False: connected, but the game sends no state
+        self.state = 0                # 5: somebody's prisoner
         self.lines: list[str] = []
         self.events: list[tuple[str, str, str]] = []   # every delivery: (id, type, data)
         self._next = 1
@@ -128,7 +129,7 @@ class FakePlayer:
                     return
             if self.live:
                 try:
-                    self.send("ST|%d|%d|%d|%d|0|0" % (self.x, self.y, self.n, self.hours))
+                    self.send("ST|%d|%d|%d|%d|%d|0" % (self.x, self.y, self.n, self.hours, self.state))
                 except OSError:
                     return
             time.sleep(0.1)

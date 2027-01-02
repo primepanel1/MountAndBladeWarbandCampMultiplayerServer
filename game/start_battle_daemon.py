@@ -81,7 +81,7 @@ def reset_round_lua() -> None:
     lua = MOD / "lua"
     lua.mkdir(parents=True, exist_ok=True)
     (lua / "poc_status.txt").write_text("reset\n", encoding="ascii")
-    for name in ("battle_result.txt", "quit_now.txt", "helpers.txt"):
+    for name in ("battle_result.txt", battle.NOW_NAME, "quit_now.txt", "helpers.txt"):
         p = lua / name
         if p.is_file():
             try:

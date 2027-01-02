@@ -51,6 +51,7 @@ server/campaign/patch_phase7_module.py
 server/campaign/setup_runtime.py
 server/campaign/start_phase7.py
 server/towns/PHASE10.txt
+game/lua_dual.lua
 server/towns/manager/PHASE11.txt
 start_client_classic.bat
 start_console_hub.bat

@@ -28,13 +28,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import map_lua
+
 HERE = Path(__file__).resolve().parent            # dev/game
 DEV = HERE.parent
 SRC_RT = DEV / "server/campaign" / "runtime"
 SRC_MOD = HERE / "runtime" / "Modules" / "LitdumSrcA"
 NATIVE_DLL = DEV / "wse2_native" / "out" / "lua51.dll"
 NATIVE_LUA = DEV / "wse2_native" / "wor_native.lua"
-LUA_MAIN = HERE / "lua_dual.lua"
 PAUSE_POC = DEV / "game/menu" / "start_pause_poc.py"
 
 HOST_MODULE = "LitdumSrcW"
@@ -110,7 +111,7 @@ def main() -> int:
     bundle = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else (DEV.parent / "server")
     rt = bundle / "server/campaign" / "runtime"
     log("world host -> %s" % rt)
-    for need in (SRC_RT / "mb_warband_wse2.exe", SRC_MOD / "scripts.txt", NATIVE_DLL, LUA_MAIN):
+    for need in (SRC_RT / "mb_warband_wse2.exe", SRC_MOD / "scripts.txt", NATIVE_DLL, *map_lua.FILES):
         if not need.is_file():
             log("missing %s" % need)
             return 1
@@ -158,7 +159,7 @@ def main() -> int:
         if (SRC_MOD / name).exists():
             log("  %-20s %s" % (HOST_MODULE + "/" + name, junction(mod / name, SRC_MOD / name)))
     lua = mod / "lua"
-    n += put_file(LUA_MAIN, lua / "main.lua")
+    n += map_lua.write(lua / "main.lua")
     n += put_file(NATIVE_LUA, lua / "wor_native.lua")
     for name in LUA_CODE_FILES:
         if (SRC_MOD / "lua" / name).is_file():
@@ -177,8 +178,7 @@ def main() -> int:
     # 5. the scripts that run it
     if bundle.resolve() != DEV.resolve():
         lit = bundle / "game"
-        for name in ("start_world_host.py", "start_net_link.py", "server_access.py", "launcher_server.py",
-                     "lua_dual.lua"):
+        for name in ("start_world_host.py", "start_net_link.py", "server_access.py", "launcher_server.py"):
             if (HERE / name).is_file():
                 put_file(HERE / name, lit / name)
     log("world host ready: %s --module %s" % (rt / HOST_EXE, HOST_MODULE))

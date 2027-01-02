@@ -149,7 +149,7 @@ code: for a server on the internet, invite only people you trust.
 | You changed | Then run |
 |---|---|
 | `launcher_new\ui`, `launcher_new\src-tauri` | `py -3 wor.py launcher`, then `py -3 wor.py deploy` |
-| `lua_dual.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 wor.py deploy` |
+| `game\map\*.lua`, `lua_battle.lua`, server/client `.py` files | `py -3 wor.py deploy` |
 | `game\litdum_src\*.py` (module source) | `py -3 wor.py build`, then `py -3 wor.py deploy` |
 | The battle or town modules (`LitdumBattle`, `LocationMP`) | `py -3 wor.py setup --rebuild --no-bundles`, then `py -3 wor.py deploy` |
 
@@ -181,7 +181,7 @@ file does this by itself when it updates an installation.
 
 | Folder | Purpose |
 |---|---|
-| `game\` | The player's side: map Lua (`lua_dual.lua`), battle Lua (`lua_battle.lua`), the link to the server, the bridges into battles and towns, build scripts |
+| `game\` | The player's side: map Lua (`map\`, put together by `map_lua.py`), battle Lua (`lua_battle.lua`), the link to the server, the bridges into battles and towns, build scripts |
 | `game\menu\` | Starts the game and clicks through its menu; the new character |
 | `launcher_new\` | The launcher, `WarOfRealms.exe`: its window (Rust and Tauri, `src-tauri\` and `ui\`) and `helper.py`, which logs in and starts the game |
 | `launcher\` | The launcher before it (PyQt5), pictures and languages |
